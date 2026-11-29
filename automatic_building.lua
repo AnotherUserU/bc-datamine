@@ -264,7 +264,8 @@ local function repackCoast(list)
   local cursor, newU, misfit = 1, {}, {}
   for _, b in ipairs(list) do
     local w = tonumber(b.w) or 2
-    local x = cursor
+    -- posisi dari blueprint dipertahankan; hanya digeser kalau menabrak halangan atau gedung sebelumnya
+    local x = math.max(cursor, b.u - w / 2)
     local r = blockedAt(x, x + w)
     while r and x + w <= 599 do
       x = r[2] + 2
