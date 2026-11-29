@@ -572,6 +572,45 @@ local function tick()
     or ("Membangun tahap %d %s..."):format(stage, stageName(stage))
 end
 
+-- ===== lahan: beli semua chunk dulu (LandChunkRemotes.PurchaseChunk, sama dengan tombol beli lahan) =====
+-- InvokeServer bisa menunggu selamanya, jadi diberi batas waktu.
+local Chunks = require(RS:WaitForChild("LandChunks"))
+local function invokeTimeout(remote, timeout, ...)
+  local args, done, ok, res = { ... }, false, false, nil
+  task.spawn(function()
+    ok, res = pcall(remote.InvokeServer, remote, table.unpack(args))
+    done = true
+  end)
+  local t0 = os.clock()
+  while not done and os.clock() - t0 < timeout do task.wait(0.1) end
+  if not done then return false, "tidak dijawab server" end
+  return ok, res
+end
+local function unlockedCount() return Chunks.GetUnlockedCount(Chunks.GetPlayerMask(lp, plot)) end
+local function buyChunks()
+  local remotes = RS:FindFirstChild("LandChunkRemotes")
+  local buy = remotes and remotes:FindFirstChild("PurchaseChunk")
+  if not buy then return end
+  for _ = 1, Chunks.ChunkCount do
+    local mask, bought = Chunks.GetPlayerMask(lp, plot), false
+    for x = 1, Chunks.GridSize do
+      for z = 1, Chunks.GridSize do
+        if current() and running and not Chunks.IsUnlocked(mask, x, z) and Chunks.HasUnlockedNeighbor(mask, x, z) then
+          st.status = ("Membeli lahan (%d,%d)..."):format(x, z)
+          local ok, res = invokeTimeout(buy, 8, x, z)
+          note("beli lahan (%d,%d): %s", x, z, ok and (type(res) == "table" and tostring(res.message or res.ok) or tostring(res))
+            or tostring(res))
+          bought = true
+          task.wait(1)
+          mask = Chunks.GetPlayerMask(lp, plot)
+        end
+      end
+    end
+    if not bought then break end
+  end
+  note("lahan terbuka: %d/%d", unlockedCount(), Chunks.ChunkCount)
+end
+
 -- plot, rotasi (deteksi laut kalau belum dipilih), daftar kerja, pratinjau
 local function prepare(redetect, skipPreview)
   plot = plot or PlotUtil.GetOwnedPlot(lp.UserId)
@@ -592,7 +631,14 @@ end
 
 local function runLoop()
   if not prepare(false, true) then running = false return end
+  buyChunks()
+  local lastBuy = os.clock()
   while current() and running do
+    -- lahan belum terbuka semua (pembelian gagal / server sibuk): coba beli lagi tiap 30 detik
+    if os.clock() - lastBuy > 30 and unlockedCount() < Chunks.ChunkCount then
+      lastBuy = os.clock()
+      pcall(buyChunks)
+    end
     local ok, err = pcall(tick)
     if not ok then note("error: %s", tostring(err)) end
     task.wait(K.TICK)
