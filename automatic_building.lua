@@ -173,10 +173,15 @@ local function standing(t, u, v)
 end
 
 -- ===== daftar kerja dari blueprint =====
-local items, roads, stageTotal = {}, {}, {}
+local items, roads, stageTotal, previewList = {}, {}, {}, {}
 local function buildLists()
-  items, roads, stageTotal = {}, {}, {}
+  items, roads, stageTotal, previewList = {}, {}, {}, {}
+  local swap = math.floor((state.rot or 0) / 90) % 2 == 1   -- putar 90/270: lebar & dalam bertukar
   for _, b in ipairs(bp.buildings) do
+    local pu, pv = transform(b.u, b.v)
+    local w, d = tonumber(b.w) or 2, tonumber(b.d) or 2
+    if swap then w, d = d, w end
+    previewList[#previewList + 1] = { u = pu, v = pv, w = w, d = d, phase = b.phase, pocket = b.pocket, t = b.t }
     if not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
       items[#items + 1] = { t = b.t, u = u, v = v, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
@@ -235,6 +240,48 @@ local function roadRuns(miss)
   end
   return runs
 end
+-- ===== pratinjau: kotak transparan di tanah (hanya terlihat olehmu, tidak bisa diklik / ditabrak) =====
+local PREVIEW_NAME = "BCBlueprintPreview"
+local PHASE_COLOR = {
+  steel = Color3.fromRGB(167, 123, 214), income = Color3.fromRGB(91, 141, 239),
+  port = Color3.fromRGB(47, 181, 159), military = Color3.fromRGB(95, 196, 138),
+}
+local previewOn = false
+local function clearPreview()
+  local old = workspace:FindFirstChild(PREVIEW_NAME)
+  if old then old:Destroy() end
+end
+local function previewPart(folder, cf, size, color, transparency)
+  local p = Instance.new("Part")
+  p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+  p.Material, p.Color, p.Transparency = Enum.Material.SmoothPlastic, color, transparency
+  p.Size, p.CFrame = size, cf
+  p.Parent = folder
+end
+local function showPreview()
+  clearPreview()
+  if not (plot and bp) then return end
+  local folder = Instance.new("Folder")
+  folder.Name = PREVIEW_NAME
+  local n = 0
+  for _, it in ipairs(previewList) do
+    local color = it.pocket and Color3.fromRGB(229, 98, 77) or PHASE_COLOR[it.phase] or Color3.fromRGB(224, 164, 88)
+    previewPart(folder, CFrame.new(toWorld(it.u, it.v) + Vector3.new(0, 0.35, 0)),
+      Vector3.new(math.max(0.4, it.w - 0.3), 0.4, math.max(0.4, it.d - 0.3)), color, 0.45)
+    n = n + 1
+    if n % 400 == 0 then task.wait() end
+  end
+  for _, run in ipairs(roadRuns(roads)) do
+    local a, b = run.cells[1], run.cells[#run.cells]
+    local len = #run.cells * 2
+    local size = run.rot == 0 and Vector3.new(len, 0.2, 2) or Vector3.new(2, 0.2, len)
+    previewPart(folder, CFrame.new(toWorld((a.u + b.u) / 2, (a.v + b.v) / 2) + Vector3.new(0, 0.2, 0)), size,
+      Color3.fromRGB(60, 66, 72), 0.35)
+  end
+  folder.Parent = workspace
+  note("pratinjau: %d gedung/kantong + jalan (rotasi %d%s)", #previewList, state.rot or 0, state.mirror and ", cermin" or "")
+end
+
 local roadTried = {}
 local function sendRoads()
   local miss = missingRoads()
@@ -372,17 +419,26 @@ local function tick()
     or ("Membangun tahap %d %s..."):format(stage, stageName(stage))
 end
 
-local function runLoop()
-  plot = PlotUtil.GetOwnedPlot(lp.UserId)
-  if not plot then st.status = "Plot tidak ditemukan." running = false return end
+-- plot, rotasi (deteksi laut kalau belum dipilih), daftar kerja, pratinjau
+local function prepare(redetect, skipPreview)
+  plot = plot or PlotUtil.GetOwnedPlot(lp.UserId)
+  if not plot then st.status = "Plot tidak ditemukan." return false end
   half = plot.Size * 0.5
-  if not state.rot then
+  if redetect or not state.rot then
     local side, n = seaSide()
     state.rot = side and side.rot or 0
     saveState()
     note("laut terdeteksi di sisi %s (%d titik air) -> rotasi %d", side and side.name or "?", n, state.rot)
   end
-  buildLists()
+  if bp then
+    buildLists()
+    if previewOn and not skipPreview then showPreview() end
+  end
+  return true
+end
+
+local function runLoop()
+  if not prepare(false, true) then running = false return end
   while current() and running do
     local ok, err = pcall(tick)
     if not ok then note("error: %s", tostring(err)) end
@@ -406,7 +462,7 @@ end)
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCBlueprintBuild", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(340, 300), UDim2.new(0, 12, 0, 120)
+frame.Size, frame.Position = UDim2.fromOffset(340, 330), UDim2.new(0, 12, 0, 120)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(22, 24, 30), 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -433,9 +489,10 @@ local startBtn = button(10, 32, 320, 30, "MULAI")
 local rotBtn = button(10, 68, 104, 26, "PUTAR")
 local mirBtn = button(118, 68, 104, 26, "CERMIN")
 local seaBtn = button(226, 68, 104, 26, "DETEKSI LAUT")
-local statsLbl = label(100, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
-local statusLbl = label(148, 44, 12)
-local logLbl = label(194, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
+local prevBtn = button(10, 98, 320, 26, "PRATINJAU")
+local statsLbl = label(130, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
+local statusLbl = label(178, 44, 12)
+local logLbl = label(224, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
 local tab = Instance.new("TextButton")
 tab.Position, tab.Size, tab.Text, tab.Visible = UDim2.new(0, 12, 0, 120), UDim2.fromOffset(80, 26), "BUILD", false
 tab.BackgroundColor3, tab.TextColor3, tab.BorderSizePixel = Color3.fromRGB(22, 24, 30), Color3.new(1, 1, 1), 0
@@ -455,23 +512,38 @@ table.insert(conns, startBtn.MouseButton1Click:Connect(function()
   st.status = "Mulai..."
   task.spawn(runLoop)
 end))
+-- ubah orientasi lalu gambar ulang pratinjau (tidak bisa saat sedang membangun)
+local busyPrep = false
+local function reorient(fn)
+  if not guard() or running or busyPrep then return end
+  busyPrep = true
+  task.spawn(function()
+    fn()
+    saveState()
+    pcall(prepare, false)
+    st.status = ("Rotasi %d derajat, laut di sisi %s%s. Cek pratinjau, lalu MULAI."):format(state.rot or 0,
+      SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, state.mirror and ", cermin" or "")
+    busyPrep = false
+  end)
+end
 table.insert(conns, rotBtn.MouseButton1Click:Connect(function()
-  if not guard() or running then return end
-  state.rot = ((state.rot or 0) + 90) % 360
-  saveState()
-  st.status = "Rotasi blueprint: " .. state.rot .. " derajat (laut di sisi " .. SIDES[state.rot / 90 + 1].name .. ")"
+  reorient(function() state.rot = ((state.rot or 0) + 90) % 360 end)
 end))
 table.insert(conns, mirBtn.MouseButton1Click:Connect(function()
-  if not guard() or running then return end
-  state.mirror = not state.mirror
-  saveState()
-  st.status = "Cermin: " .. (state.mirror and "ON" or "OFF")
+  reorient(function() state.mirror = not state.mirror end)
 end))
 table.insert(conns, seaBtn.MouseButton1Click:Connect(function()
-  if not guard() or running then return end
-  state.rot = nil
-  saveState()
-  st.status = "Sisi laut dideteksi ulang saat MULAI."
+  reorient(function() state.rot = nil end)
+end))
+table.insert(conns, prevBtn.MouseButton1Click:Connect(function()
+  if not guard() or busyPrep then return end
+  previewOn = not previewOn
+  if previewOn then
+    busyPrep = true
+    task.spawn(function() pcall(showPreview) busyPrep = false end)
+  else
+    clearPreview()
+  end
 end))
 local function togglePanel()
   local show = not frame.Visible
@@ -487,11 +559,24 @@ gui.Parent = GUI_PARENT
 local function stop()
   alive, running = false, false
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+  pcall(clearPreview)
   pcall(function() gui:Destroy() end)
 end
 G.BC_BPBUILD = { stop = stop }
 
-if not bp then st.status = "File " .. K.BP_FILE .. " belum ada di folder workspace executor." end
+if not bp then
+  st.status = "File " .. K.BP_FILE .. " belum ada di folder workspace executor."
+else
+  -- langsung tampilkan pratinjau supaya posisi & arah laut bisa dicek sebelum MULAI
+  previewOn = true
+  task.spawn(function()
+    busyPrep = true
+    local ok, err = pcall(prepare, false)
+    busyPrep = false
+    st.status = ok and ("Pratinjau: rotasi %d, laut di sisi %s. Cocok? Tekan MULAI. Kalau belum, PUTAR."):format(
+      state.rot or 0, SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name) or ("Gagal menyiapkan: " .. tostring(err))
+  end)
+end
 task.spawn(function()
   while current() and gui.Parent do
     pcall(function()
@@ -499,6 +584,7 @@ task.spawn(function()
       startBtn.BackgroundColor3 = running and Color3.fromRGB(170, 60, 60) or Color3.fromRGB(40, 150, 80)
       rotBtn.Text = "PUTAR: " .. (state.rot and (state.rot .. "°") or "auto")
       mirBtn.Text = "CERMIN: " .. (state.mirror and "ON" or "OFF")
+      prevBtn.Text = busyPrep and "Menggambar pratinjau..." or ("PRATINJAU: " .. (previewOn and "ON" or "OFF"))
       statsLbl.Text = st.stats
       statusLbl.Text = st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "")
       logLbl.Text = table.concat(st.log, "\n")
