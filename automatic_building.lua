@@ -238,8 +238,12 @@ local function repackCoast(list)
       misfit[#misfit + 1] = b.t
     end
   end
-  local blockedLen = 0
-  for _, r in ipairs(coastBlocked) do blockedLen = blockedLen + (r[2] - r[1]) end
+  local blockedLen, spans = 0, {}
+  for _, r in ipairs(coastBlocked) do
+    blockedLen = blockedLen + (r[2] - r[1])
+    spans[#spans + 1] = ("u %d-%d"):format(r[1], r[2])
+  end
+  if #spans > 0 then note("halangan pantai (koordinat blueprint, laut bawah): %s", table.concat(spans, ", ")) end
   coastReport = ("Pantai: %d halangan (%d stud). %s"):format(#coastBlocked, blockedLen,
     #misfit == 0 and "Semua port/dock muat." or ("TIDAK MUAT: " .. table.concat(misfit, ", ")))
   return newU, misfit
