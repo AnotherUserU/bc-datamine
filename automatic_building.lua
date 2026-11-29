@@ -556,6 +556,7 @@ local P0 = {
   GENERATORS = { "WindTurbine", "HauntedWindmill", "SolarPanel" },
   WATER = "Water Tower",
   PENDING = 90,              -- detik: gedung baru dianggap masih memakai jatah listrik
+  MAX_GEN = 80,              -- pembangkit maksimal per putaran
 }
 local function stat(name)
   local ls = lp:FindFirstChild("leaderstats")
@@ -733,39 +734,64 @@ local function houseResidents()
   return math.max(n, planned)
 end
 
+-- gedung sementara yang baru dikirim: energy = jatah listrik yang akan dipakai, supply = listrik yang akan datang
 local p0Pending = {}
 local function p0PendingEnergy()
   local now, sum, keep = os.clock(), 0, {}
   for _, p in ipairs(p0Pending) do
-    if now - p.at < P0.PENDING then keep[#keep + 1] = p sum = sum + p.energy end
+    if now - p.at < P0.PENDING then keep[#keep + 1] = p sum = sum + (p.energy or 0) - (p.supply or 0) end
   end
   p0Pending = keep
   return sum
 end
+local function pendingCount(t)
+  local n, now = 0, os.clock()
+  for _, p in ipairs(p0Pending) do if p.t == t and now - p.at < P0.PENDING then n = n + 1 end end
+  return n
+end
 
--- pasang 1 layanan (pembangkit / Water Tower) di lahan kosong terdekat ke titik (u,v)
-local function placeService(t, u, v, entries)
+-- pasang SEKALIGUS sampai `count` layanan (pembangkit / Water Tower) di lahan kosong terdekat ke (u,v).
+-- Tapak kecil (Solar, Wind) diisi beberapa unit per lahan. Batas jumlah game (mis. Wind 20) dihormati.
+local function placeService(t, u, v, entries, count)
+  count = count or 1
   local tw, td = footprint(t)
-  if not tw then return false end
-  local best, bestD
+  local c = cat(t)
+  if not (tw and c) then return 0 end
+  local okL, lim = pcall(Catalog.GetPlacementLimit, c, lp)
+  if okL and lim then count = math.min(count, lim - ownCount(t) - pendingCount(t)) end
+  if count <= 0 then return 0 end
+  local free = {}
   for _, lot in ipairs(lots) do
     if not lotBusy(lot) then
-      local pos = lotPositions(lot, tw, td)[1]
-      if pos then
-        local dd = (pos.u - u) ^ 2 + (pos.v - v) ^ 2
-        if not bestD or dd < bestD then best, bestD = { lot = lot, pos = pos }, dd end
+      local list = lotPositions(lot, tw, td)
+      if #list > 0 then
+        free[#free + 1] = { lot = lot, list = list, d = (list[1].u - u) ^ 2 + (list[1].v - v) ^ 2 }
       end
     end
   end
-  if not best then return false end
-  lotPlanned[best.lot] = os.clock()
-  entries[#entries + 1] = { t = t, p = toWorld(best.pos.u, best.pos.v), r = 0 }
-  note("fase 0: layanan %s di (%.0f, %.0f)", t, best.pos.u, best.pos.v)
-  return true
+  table.sort(free, function(a, b) return a.d < b.d end)
+  local n = 0
+  for _, f in ipairs(free) do
+    if n >= count then break end
+    lotPlanned[f.lot] = os.clock()
+    for _, pos in ipairs(f.list) do
+      if n < count then
+        entries[#entries + 1] = { t = t, p = toWorld(pos.u, pos.v), r = 0 }
+        p0Pending[#p0Pending + 1] = { at = os.clock(), t = t, supply = c.energySupply or 0 }
+        n = n + 1
+      end
+    end
+  end
+  if n > 0 then note("fase 0: %d x %s dekat (%.0f, %.0f)", n, t, u, v) end
+  return n
 end
+-- pembangkit berikutnya: yang terbuka dan masih punya sisa batas (termasuk yang baru dikirim)
 local function nextGenerator()
   for _, g in ipairs(P0.GENERATORS) do
-    if canBuildT(g) and footprint(g) then return g end
+    if canBuildT(g) and footprint(g) then
+      local okL, lim = pcall(Catalog.GetPlacementLimit, cat(g), lp)
+      if not (okL and lim) or ownCount(g) + pendingCount(g) < lim then return g end
+    end
   end
   return nil
 end
@@ -784,7 +810,8 @@ local function phase0(entries)
   if not (it and tw) then return status .. " | ukuran " .. t .. " belum terbaca" end
   local energy, water, globalWater = sources()
   local energyLeft = stat("EnergyAvailable") - p0PendingEnergy() - P0.ENERGY_MARGIN
-  local budget = (it.energyDemand or 0) > 0 and math.floor(energyLeft / it.energyDemand) or P0.BATCH
+  local demand = it.energyDemand or 0
+  local budget = demand > 0 and math.floor(energyLeft / demand) or P0.BATCH
   local placed, need = 0, nil
   for _, lot in ipairs(lots) do
     if placed >= math.min(P0.BATCH, budget) then break end
@@ -793,7 +820,7 @@ local function phase0(entries)
       local okAll = #list > 0
       for _, pos in ipairs(list) do
         local needW = it.waterRequired and not globalWater and not covered(water, pos.u, pos.v, true)
-        local needE = (it.energyDemand or 0) > 0 and not covered(energy, pos.u, pos.v, true)
+        local needE = demand > 0 and not covered(energy, pos.u, pos.v, true)
         if needW or needE then okAll = false need = need or { w = needW, e = needE, u = pos.u, v = pos.v } break end
       end
       if okAll then
@@ -801,33 +828,43 @@ local function phase0(entries)
         for _, pos in ipairs(list) do
           if placed < math.min(P0.BATCH, budget) then
             entries[#entries + 1] = { t = t, p = toWorld(pos.u, pos.v), r = 0 }
-            p0Pending[#p0Pending + 1] = { at = os.clock(), energy = it.energyDemand or 0 }
+            p0Pending[#p0Pending + 1] = { at = os.clock(), t = t, energy = demand }
             placed = placed + 1
           end
         end
       end
     end
   end
-  -- layanan: area belum terjangkau air/listrik, atau listrik kurang
-  local genPlaced = false
+  -- air: area belum terjangkau, atau ada warga yang belum terlayani
+  local ref = need or (lots[1] and lots[1].item)
   if need and need.w and not covered(water, need.u, need.v, false) and canBuildT(P0.WATER) then
-    placeService(P0.WATER, need.u, need.v, entries)
+    placeService(P0.WATER, need.u, need.v, entries, 1)
   end
-  if need and need.e and not covered(energy, need.u, need.v, false) then
-    local g = nextGenerator()
-    if g then genPlaced = placeService(g, need.u, need.v, entries) end
+  if (tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0) > 0 and canBuildT(P0.WATER) and ref then
+    placeService(P0.WATER, ref.u, ref.v, entries, 2)
   end
-  if not genPlaced and budget < 10 and (it.energyDemand or 0) > 0 and #p0Pending < 40 then
-    local g = nextGenerator()
-    local ref = lots[1] and lots[1].item
-    if g and ref then placeService(g, ref.u, ref.v, entries) end
+  -- listrik: hitung kekurangan untuk satu batch penuh, lalu pasang pembangkit SEKALIGUS sebanyak itu
+  local gens = 0
+  if demand > 0 and ref then
+    local want = demand * math.min(P0.BATCH, #lots) - math.max(0, energyLeft)
+    local uncovered = need and need.e and not covered(energy, need.u, need.v, false)
+    if want > 0 or uncovered then
+      for _ = 1, #P0.GENERATORS do
+        local g = nextGenerator()
+        if not g then break end
+        local supply = math.max(1, (cat(g).energySupply or 1))
+        local n = math.min(P0.MAX_GEN, math.max(uncovered and 1 or 0, math.ceil(math.max(0, want) / supply)))
+        local got = placeService(g, ref.u, ref.v, entries, n)
+        gens = gens + got
+        want = want - got * supply
+        uncovered = false
+        if want <= 0 or got == 0 then break end
+      end
+    end
   end
-  if (tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0) > 0 and canBuildT(P0.WATER) and lots[1] then
-    placeService(P0.WATER, lots[1].item.u, lots[1].item.v, entries)
-  end
-  return ("%s | %s x%d%s"):format(status, t, placed, placed == 0 and " (menunggu listrik/air)" or "")
+  return ("%s | %s x%d%s%s"):format(status, t, placed, gens > 0 and (", pembangkit x%d"):format(gens) or "",
+    placed == 0 and " (menunggu listrik/air)" or "")
 end
-
 -- penduduk dari gedung BLUEPRINT saja (kapasitas x 1,2)
 local function blueprintPop()
   local n = 0
