@@ -162,7 +162,8 @@ local function readOwn()
         if STEEL_HOLDERS[t] and m:GetAttribute("Destroyed") ~= true then
           steelStock = steelStock + math.max(0, tonumber(m:GetAttribute("SteelStored")) or 0)
         end
-        if t == "Road" then
+        -- semua jenis jalan dihitung jalan: game mengganti ubin di persimpangan jadi "Road T-Junction" dll
+        if t == "Road" or tostring(t):find("Road") then
           roadHave[(math.floor(u + 0.5)) .. ":" .. (math.floor(v + 0.5))] = true
         else
           own[t] = own[t] or {}
@@ -692,6 +693,27 @@ local function runLoop()
   end
   if st.status:find("Membangun") or st.status:find("Menunggu") then st.status = "Dihentikan." end
 end
+
+-- jawaban server untuk tiap penempatan: RoadPlaced(template, ..., requestId, berhasil, alasan)
+-- dikumpulkan per jenis + alasan, lalu diringkas ke log tiap ±10 detik
+local serverResults, lastResultNote = {}, 0
+pcall(function()
+  local placed = Remotes:FindFirstChild("RoadPlaced")
+  if placed then
+    table.insert(conns, placed.OnClientEvent:Connect(function(template, _, _, _, ok, reason)
+      local key = ("%s: %s"):format(tostring(template), ok == false and ("DITOLAK - " .. tostring(reason or "?")) or "ok")
+      serverResults[key] = (serverResults[key] or 0) + 1
+      if os.clock() - lastResultNote > 10 then
+        lastResultNote = os.clock()
+        local parts = {}
+        for k, n in pairs(serverResults) do parts[#parts + 1] = ("%s x%d"):format(k, n) end
+        table.sort(parts)
+        note("server: %s", table.concat(parts, " | "))
+        serverResults = {}
+      end
+    end))
+  end
+end)
 
 -- peringatan dari game
 pcall(function()
