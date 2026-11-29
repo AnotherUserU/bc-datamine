@@ -16,7 +16,7 @@ local lp = Players.LocalPlayer
 local K = {
   SELF_URL = "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua",
   -- script lain yang dijalankan ulang otomatis setelah rejoin (kosongkan kalau sudah ada di autoexec)
-  AUTOLOAD = { "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/hub.lua" },
+  AUTOLOAD = { "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/main.lua" },
   REJOIN_DELAY = 5,        -- detik setelah terputus sebelum mencoba masuk lagi
   REJOIN_RETRY = 20,       -- detik antar-percobaan kalau belum berhasil
 }
