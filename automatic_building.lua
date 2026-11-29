@@ -173,16 +173,96 @@ local function standing(t, u, v)
 end
 
 -- ===== daftar kerja dari blueprint =====
+-- ===== pantai: hindari benda yang menghalangi (leaderboard, monumen, papan) =====
+-- Di koordinat blueprint pantai ada di v = 600 (laut ke arah v besar). Pantai dipindai per 2 stud sepanjang u;
+-- bagian yang ada benda (bukan tanah, air, bangunan, atau plot) dicatat sebagai halangan. Port, dry dock, dan
+-- Desalination lalu disusun ulang ke kanan dengan urutan sama, melompati halangan.
+local COAST_V0, COAST_V1 = 596, 702        -- rentang v blueprint yang dipakai bangunan pantai
+local coastBlocked, coastReport = {}, ""
+local function scanCoast()
+  coastBlocked = {}
+  local swap = math.floor((state.rot or 0) / 90) % 2 == 1
+  local params = OverlapParams.new()
+  params.FilterType = Enum.RaycastFilterType.Exclude
+  local ignore = { Placed, workspace.Terrain }
+  for _, name in ipairs({ "BCBlueprintPreview", "Plots", "MissileFlights" }) do
+    local f = workspace:FindFirstChild(name)
+    if f then ignore[#ignore + 1] = f end
+  end
+  for _, p in ipairs(Players:GetPlayers()) do if p.Character then ignore[#ignore + 1] = p.Character end end
+  params.FilterDescendantsInstances = ignore
+  local depth = COAST_V1 - COAST_V0
+  local size = swap and Vector3.new(depth, 60, 2) or Vector3.new(2, 60, depth)
+  local runStart
+  for u = 1, 599, 2 do
+    local pu, pv = transform(u, (COAST_V0 + COAST_V1) / 2)
+    local hit = false
+    local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(toWorld(pu, pv) + Vector3.new(0, 30, 0)), size, params)
+    for _, part in ipairs(ok and parts or {}) do
+      -- abaikan benda raksasa (tanah / pulau / laut) dan yang tak terlihat
+      if part.Size.Magnitude < 250 and part.Transparency < 0.95 then hit = true break end
+    end
+    if hit and not runStart then runStart = u - 1 end
+    if not hit and runStart then coastBlocked[#coastBlocked + 1] = { runStart, u - 1 } runStart = nil end
+  end
+  if runStart then coastBlocked[#coastBlocked + 1] = { runStart, 600 } end
+end
+local function blockedAt(a, b)
+  for _, r in ipairs(coastBlocked) do
+    if a < r[2] + 1 and r[1] - 1 < b then return r end
+  end
+  return nil
+end
+-- posisi u baru (titik tengah) untuk bangunan pantai, urut dari kiri; nil = tidak muat
+local function repackCoast(list)
+  table.sort(list, function(a, b) return a.u < b.u end)
+  local cursor, newU, misfit = 1, {}, {}
+  for _, b in ipairs(list) do
+    local w = tonumber(b.w) or 2
+    local x = cursor
+    local r = blockedAt(x, x + w)
+    while r and x + w <= 599 do
+      x = r[2] + 2
+      r = blockedAt(x, x + w)
+    end
+    if x + w <= 599 then
+      newU[b] = x + w / 2
+      cursor = x + w + 1
+    else
+      misfit[#misfit + 1] = b.t
+    end
+  end
+  local blockedLen = 0
+  for _, r in ipairs(coastBlocked) do blockedLen = blockedLen + (r[2] - r[1]) end
+  coastReport = ("Pantai: %d halangan (%d stud). %s"):format(#coastBlocked, blockedLen,
+    #misfit == 0 and "Semua port/dock muat." or ("TIDAK MUAT: " .. table.concat(misfit, ", ")))
+  return newU, misfit
+end
+
 local items, roads, stageTotal, previewList = {}, {}, {}, {}
 local function buildLists()
   items, roads, stageTotal, previewList = {}, {}, {}, {}
   local swap = math.floor((state.rot or 0) / 90) % 2 == 1   -- putar 90/270: lebar & dalam bertukar
+  pcall(scanCoast)
+  local coastal = {}
   for _, b in ipairs(bp.buildings) do
+    if not b.pocket and b.v + (tonumber(b.d) or 0) / 2 > 600.5 then coastal[#coastal + 1] = b end
+  end
+  local isCoastal = {}
+  for _, b in ipairs(coastal) do isCoastal[b] = true end
+  local newU = repackCoast(coastal)
+  note("%s", coastReport)
+  for _, orig in ipairs(bp.buildings) do
+    local b = orig
+    local misfit = isCoastal[orig] and not newU[orig]   -- tidak muat di pantai: tidak dibangun
+    if newU[orig] then b = setmetatable({ u = newU[orig] }, { __index = orig }) end
     local pu, pv = transform(b.u, b.v)
     local w, d = tonumber(b.w) or 2, tonumber(b.d) or 2
     if swap then w, d = d, w end
-    previewList[#previewList + 1] = { u = pu, v = pv, w = w, d = d, phase = b.phase, pocket = b.pocket, t = b.t }
-    if not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
+    if not misfit then
+      previewList[#previewList + 1] = { u = pu, v = pv, w = w, d = d, phase = b.phase, pocket = b.pocket, t = b.t }
+    end
+    if not misfit and not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
       items[#items + 1] = { t = b.t, u = u, v = v, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
         steel = (function() local ok, s = pcall(Catalog.GetSteelCost, b.t) return ok and s or 0 end)() }
@@ -270,6 +350,14 @@ local function showPreview()
       Vector3.new(math.max(0.4, it.w - 0.3), 0.4, math.max(0.4, it.d - 0.3)), color, 0.45)
     n = n + 1
     if n % 400 == 0 then task.wait() end
+  end
+  -- halangan di pantai (leaderboard dll): kotak kuning
+  local swap = math.floor((state.rot or 0) / 90) % 2 == 1
+  for _, r in ipairs(coastBlocked) do
+    local pu, pv = transform((r[1] + r[2]) / 2, (COAST_V0 + COAST_V1) / 2)
+    local along, depth = math.max(2, r[2] - r[1]), COAST_V1 - COAST_V0
+    previewPart(folder, CFrame.new(toWorld(pu, pv) + Vector3.new(0, 1.5, 0)),
+      swap and Vector3.new(depth, 3, along) or Vector3.new(along, 3, depth), Color3.fromRGB(232, 212, 77), 0.5)
   end
   for _, run in ipairs(roadRuns(roads)) do
     local a, b = run.cells[1], run.cells[#run.cells]
@@ -521,8 +609,8 @@ local function reorient(fn)
     fn()
     saveState()
     pcall(prepare, false)
-    st.status = ("Rotasi %d derajat, laut di sisi %s%s. Cek pratinjau, lalu MULAI."):format(state.rot or 0,
-      SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, state.mirror and ", cermin" or "")
+    st.status = ("Rotasi %d derajat, laut di sisi %s%s. %s"):format(state.rot or 0,
+      SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, state.mirror and ", cermin" or "", coastReport)
     busyPrep = false
   end)
 end
@@ -573,8 +661,8 @@ else
     busyPrep = true
     local ok, err = pcall(prepare, false)
     busyPrep = false
-    st.status = ok and ("Pratinjau: rotasi %d, laut di sisi %s. Cocok? Tekan MULAI. Kalau belum, PUTAR."):format(
-      state.rot or 0, SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name) or ("Gagal menyiapkan: " .. tostring(err))
+    st.status = ok and ("Pratinjau: rotasi %d, laut di sisi %s. %s"):format(
+      state.rot or 0, SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, coastReport) or ("Gagal menyiapkan: " .. tostring(err))
   end)
 end
 task.spawn(function()
