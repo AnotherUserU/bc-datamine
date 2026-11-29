@@ -869,6 +869,36 @@ local function phase0(entries)
   return ("%s | %s x%d%s%s"):format(status, t, placed, gens > 0 and (", pembangkit x%d"):format(gens) or "",
     placed == 0 and " (menunggu listrik/air)" or "")
 end
+-- Gedung BLUEPRINT yang sudah terbuka tapi belum terjangkau air/listrik (mis. Mine sebelum ada Coal Power Plant):
+-- pasang Water Tower / pembangkit di lahan sementara terdekat. Satu area per putaran supaya tidak berlebihan.
+local function coverBlueprint(list, entries)
+  buildLots()
+  local energy, water, globalWater = sources()
+  for i, it in ipairs(list) do
+    if i > 40 then break end
+    local c = cat(it.t)
+    if c then
+      local needW = c.waterRequired and not globalWater and not covered(water, it.u, it.v, false)
+      local needE = (c.energyDemand or 0) > 0 and not covered(energy, it.u, it.v, false)
+      if needW and canBuildT(P0.WATER) then placeService(P0.WATER, it.u, it.v, entries, 1) end
+      if needE then
+        local g = nextGenerator()
+        if g then
+          local supply = math.max(1, cat(g).energySupply or 1)
+          -- cukup untuk gedung-gedung sejenis yang menunggu di sekitar sini (maks 20 pembangkit)
+          local want = 0
+          for _, o in ipairs(list) do
+            if math.abs(o.u - it.u) < 60 and math.abs(o.v - it.v) < 60 then want = want + ((cat(o.t) or {}).energyDemand or 0) end
+          end
+          placeService(g, it.u, it.v, entries, math.min(20, math.max(1, math.ceil(want / supply))))
+        end
+      end
+      if needW or needE then return true end
+    end
+  end
+  return false
+end
+
 -- penduduk dari gedung BLUEPRINT saja (kapasitas x 1,2)
 local function blueprintPop()
   local n = 0
@@ -987,6 +1017,8 @@ local function tick()
     end
   end
   local nBlueprint = #entries
+  -- gedung blueprint yang terbuka tapi belum terjangkau air/listrik -> Water Tower / pembangkit sementara di dekatnya
+  if cand[1] then pcall(coverBlueprint, cand, p0Entries) end
   for _, e in ipairs(p0Entries) do entries[#entries + 1] = e end   -- gedung sementara Fase 0 ikut dikirim
   for i = 1, #entries, K.SEND_LIMIT do
     if not (current() and running) then return end
