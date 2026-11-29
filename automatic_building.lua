@@ -164,7 +164,7 @@ local function readOwn()
         end
         -- semua jenis jalan dihitung jalan: game mengganti ubin di persimpangan jadi "Road T-Junction" dll
         if t == "Road" or tostring(t):find("Road") then
-          roadHave[(math.floor(u + 0.5)) .. ":" .. (math.floor(v + 0.5))] = true
+          roadHave[(math.floor(u + 0.5)) .. ":" .. (math.floor(v + 0.5))] = m
         else
           own[t] = own[t] or {}
           local key = cellOf(u, v)
@@ -333,7 +333,7 @@ local function buildLists()
     end
     if not misfit and not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
-      items[#items + 1] = { t = b.t, u = u, v = v, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
+      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
         steel = (function() local ok, s = pcall(Catalog.GetSteelCost, b.t) return ok and s or 0 end)() }
       stageTotal[b.stage] = (stageTotal[b.stage] or 0) + 1
     end
@@ -453,6 +453,40 @@ local function showPreview()
   note("pratinjau: %d gedung/kantong + jalan (rotasi %d%s)", #previewList, state.rot or 0, state.mirror and ", cermin" or "")
 end
 
+-- Jalan milikku yang TIDAK ada di blueprint tapi menimpa lahan gedung blueprint yang belum berdiri
+-- (mis. blueprint diperbarui: jalan pantai di depan Desalination diputus) -> dihapus pakai DeleteSelection.
+local lastRoadClean = 0
+local function cleanBlockingRoads()
+  if os.clock() - lastRoadClean < 20 then return 0 end
+  lastRoadClean = os.clock()
+  local wanted = {}
+  for _, r in ipairs(roads) do wanted[r.u .. ":" .. r.v] = true end
+  local victims = {}
+  for key, model in pairs(roadHave) do
+    if not wanted[key] and typeof(model) == "Instance" and model.Parent then
+      local ru, rv = key:match("^(%-?%d+):(%-?%d+)$")
+      ru, rv = tonumber(ru), tonumber(rv)
+      for _, it in ipairs(items) do
+        if not it.done and math.abs(it.u - ru) < it.w / 2 + 1 and math.abs(it.v - rv) < it.d / 2 + 1 then
+          victims[#victims + 1] = model
+          break
+        end
+      end
+    end
+  end
+  if #victims == 0 then return 0 end
+  local remote = Remotes:FindFirstChild("DeleteSelection")
+  if not remote then return 0 end
+  for i = 1, #victims, 64 do
+    local chunk = {}
+    for j = i, math.min(i + 63, #victims) do chunk[#chunk + 1] = victims[j] end
+    pcall(remote.FireServer, remote, chunk)
+    task.wait(0.3)
+  end
+  note("hapus %d ubin jalan di luar blueprint yang menimpa lahan gedung", #victims)
+  return #victims
+end
+
 local roadTried = {}
 local function sendRoads()
   local miss = missingRoads()
@@ -547,6 +581,7 @@ local function tick()
     if shown == 0 then note("DIAG: tidak ada gedung milikku yang meleset (gedung non-jalan: %d jenis)", (function()
       local n = 0 for _ in pairs(own) do n = n + 1 end return n end)()) end
   end
+  pcall(cleanBlockingRoads)
   local roadMiss, roadSent = sendRoads()
   local roadPct = #roads > 0 and (#roads - roadMiss) / #roads or 1
   -- tahap aktif = tahap terendah yang belum lengkap
