@@ -376,6 +376,19 @@ local PHASE_COLOR = {
   steel = Color3.fromRGB(167, 123, 214), income = Color3.fromRGB(91, 141, 239),
   port = Color3.fromRGB(47, 181, 159), military = Color3.fromRGB(95, 196, 138),
 }
+-- warna per jenis gedung, sama persis dengan peta kota.html (KINDS di public/blueprint.js)
+local TEMPLATE_HEX = {
+  CoalPowerPlant = "6b6b6b", SteelMill = "a77bd6", Mine = "8d6e52", MediumRefinery = "c98a2e", Oilpump = "d4c25a",
+  WaterDesalinationPlant = "3fa7d6", ["Skyline Tower"] = "5b8def", ["Slim Apartment Tower"] = "e0a458",
+  ["RowHouseUS1.1"] = "b98d4e", House = "8f7550", MediumPort = "2e6c96", SmallPort = "4f8fbd",
+  ["Shipyard Drydock"] = "24577a", LargeMilitaryFactory = "c4503a", ["Medium Military Warehouse"] = "9a5a3c",
+  SmallMilitaryWarehouse = "b77a55", ["Military HQ"] = "7d2f22", ["City Hall"] = "d9b44a", Barracks = "a0806a",
+  MilitaryCarStorage = "8a7060", ["Early Warning Radar"] = "f07ab0",
+}
+local function templateColor(t)
+  local hex = TEMPLATE_HEX[t]
+  return hex and Color3.fromHex(hex) or nil
+end
 local previewOn = false
 local function clearPreview()
   local old = workspace:FindFirstChild(PREVIEW_NAME)
@@ -395,7 +408,8 @@ local function showPreview()
   folder.Name = PREVIEW_NAME
   local n = 0
   for _, it in ipairs(previewList) do
-    local color = it.pocket and Color3.fromRGB(229, 98, 77) or PHASE_COLOR[it.phase] or Color3.fromRGB(224, 164, 88)
+    local color = it.pocket and Color3.fromRGB(229, 98, 77) or templateColor(it.t) or PHASE_COLOR[it.phase]
+      or Color3.fromRGB(224, 164, 88)
     previewPart(folder, CFrame.new(toWorld(it.u, it.v) + Vector3.new(0, 0.35, 0)),
       Vector3.new(math.max(0.4, it.w - 0.3), 0.4, math.max(0.4, it.d - 0.3)), color, 0.45)
     n = n + 1
