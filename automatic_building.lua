@@ -178,10 +178,19 @@ end
 -- bagian yang ada benda (bukan tanah, air, bangunan, atau plot) dicatat sebagai halangan. Port, dry dock, dan
 -- Desalination lalu disusun ulang ke kanan dengan urutan sama, melompati halangan.
 local COAST_V0, COAST_V1 = 596, 702        -- rentang v blueprint yang dipakai bangunan pantai
-local coastBlocked, coastReport = {}, ""
+local coastBlocked, coastReport, coastObjects = {}, "", {}
+-- kebalikan transform: koordinat plot -> koordinat blueprint (laut bawah)
+local function untransform(u, v)
+  local P = K.PLOT
+  for _ = 1, math.floor((state.rot or 0) / 90) % 4 do u, v = v, P - u end
+  if state.mirror then u = P - u end
+  return u, v
+end
+-- Pemindaian presisi: semua part di zona pantai (sepanjang 600 stud, dari jalan pantai ke laut) diambil sekaligus,
+-- dikelompokkan per model, lalu bounding box tiap model dihitung dari 8 sudut tiap part dan diubah ke koordinat
+-- blueprint. Yang dihitung halangan: benda terlihat yang lebih tinggi dari tanah (papan, monumen, tiang).
 local function scanCoast()
-  coastBlocked = {}
-  local swap = math.floor((state.rot or 0) / 90) % 2 == 1
+  coastBlocked, coastObjects = {}, {}
   local params = OverlapParams.new()
   params.FilterType = Enum.RaycastFilterType.Exclude
   local ignore = { Placed, workspace.Terrain }
@@ -191,27 +200,57 @@ local function scanCoast()
   end
   for _, p in ipairs(Players:GetPlayers()) do if p.Character then ignore[#ignore + 1] = p.Character end end
   params.FilterDescendantsInstances = ignore
-  local depth = COAST_V1 - COAST_V0
-  local size = swap and Vector3.new(depth, 60, 2) or Vector3.new(2, 60, depth)
-  local runStart
-  for u = 1, 599, 2 do
-    local pu, pv = transform(u, (COAST_V0 + COAST_V1) / 2)
-    local hit = false
-    local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(toWorld(pu, pv) + Vector3.new(0, 30, 0)), size, params)
-    local ground = plot.Position.Y + plot.Size.Y * 0.5
-    for _, part in ipairs(ok and parts or {}) do
-      -- halangan = benda yang menjulang di atas tanah (papan, monumen). Abaikan benda raksasa, yang tak terlihat,
-      -- dan lantai/pasir datar (puncaknya hampir rata dengan tanah).
-      local top = part.Position.Y + part.Size.Y * 0.5
-      if part.Size.Magnitude < 250 and part.Transparency < 0.95 and top > ground + 2 and part.Size.Y > 1 then
-        hit = true
-        break
-      end
-    end
-    if hit and not runStart then runStart = u - 1 end
-    if not hit and runStart then coastBlocked[#coastBlocked + 1] = { runStart, u - 1 } runStart = nil end
+  local ground = plot.Position.Y + plot.Size.Y * 0.5
+  -- kotak zona pantai di dunia: dari sudut-sudut zona blueprint (u 0..600, v COAST_V0..COAST_V1)
+  local lo, hi
+  for _, c in ipairs({ { 0, COAST_V0 }, { K.PLOT, COAST_V0 }, { 0, COAST_V1 }, { K.PLOT, COAST_V1 } }) do
+    local w = toWorld(transform(c[1], c[2]))
+    lo = lo and Vector3.new(math.min(lo.X, w.X), 0, math.min(lo.Z, w.Z)) or w
+    hi = hi and Vector3.new(math.max(hi.X, w.X), 0, math.max(hi.Z, w.Z)) or w
   end
-  if runStart then coastBlocked[#coastBlocked + 1] = { runStart, 600 } end
+  local center = Vector3.new((lo.X + hi.X) / 2, ground + 40, (lo.Z + hi.Z) / 2)
+  local size = Vector3.new(hi.X - lo.X, 80, hi.Z - lo.Z)
+  local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(center), size, params)
+  local groups = {}
+  for _, part in ipairs(ok and parts or {}) do
+    local top = part.Position.Y + part.Size.Y * 0.5
+    if part.Size.Magnitude < 250 and part.Transparency < 0.95 and top > ground + 0.3 then
+      -- kelompok = model teratas di bawah workspace (satu leaderboard = satu kelompok)
+      local root = part
+      while root.Parent and root.Parent ~= workspace do root = root.Parent end
+      local g = groups[root] or { name = root.Name, u0 = math.huge, u1 = -math.huge, v0 = math.huge, v1 = -math.huge, top = -math.huge }
+      groups[root] = g
+      local h = part.Size * 0.5
+      for _, sx in ipairs({ -1, 1 }) do
+        for _, sz in ipairs({ -1, 1 }) do
+          local corner = part.CFrame:PointToWorldSpace(Vector3.new(sx * h.X, 0, sz * h.Z))
+          local bu, bv = untransform(toLocal(corner))
+          g.u0, g.u1 = math.min(g.u0, bu), math.max(g.u1, bu)
+          g.v0, g.v1 = math.min(g.v0, bv), math.max(g.v1, bv)
+        end
+      end
+      g.top = math.max(g.top, top - ground)
+    end
+  end
+  for _, g in pairs(groups) do
+    if g.v1 > COAST_V0 and g.v0 < COAST_V1 and g.u1 > 0 and g.u0 < K.PLOT then
+      coastObjects[#coastObjects + 1] = g
+      coastBlocked[#coastBlocked + 1] = { math.floor(g.u0), math.ceil(g.u1) }
+    end
+  end
+  table.sort(coastObjects, function(a, b) return a.u0 < b.u0 end)
+  -- gabungkan rentang yang bertumpuk
+  table.sort(coastBlocked, function(a, b) return a[1] < b[1] end)
+  local merged = {}
+  for _, r in ipairs(coastBlocked) do
+    local last = merged[#merged]
+    if last and r[1] <= last[2] + 1 then last[2] = math.max(last[2], r[2]) else merged[#merged + 1] = { r[1], r[2] } end
+  end
+  coastBlocked = merged
+  for _, g in ipairs(coastObjects) do
+    note("halangan presisi: %s | u %.1f - %.1f | v %.1f - %.1f | tinggi %.1f (koordinat blueprint, laut bawah)",
+      g.name, g.u0, g.u1, g.v0, g.v1, g.top)
+  end
 end
 local function blockedAt(a, b)
   for _, r in ipairs(coastBlocked) do
