@@ -168,7 +168,9 @@ local function readOwn()
           own[t] = own[t] or {}
           local key = cellOf(u, v)
           own[t][key] = own[t][key] or {}
-          table.insert(own[t][key], { u = u, v = v })
+          local okP, pv = pcall(m.GetPivot, m)
+          table.insert(own[t][key], { u = u, v = v, gx = gx, gz = gz, pivot = okP and pv.Position or nil,
+            rot = m:GetAttribute("RoadRotationDegrees") })
         end
       end
     end
@@ -515,6 +517,35 @@ local function tick()
     end
   end
   -- jalan dulu (semuanya tahap Fondasi)
+  -- DIAGNOSA: gedung milikku yang tidak cocok dengan blueprint -> catat posisi & jarak ke blueprint terdekat
+  if os.clock() - (st.lastDiag or 0) > 60 then
+    st.lastDiag = os.clock()
+    local shown = 0
+    for t, grid in pairs(own) do
+      for _, list in pairs(grid) do
+        for _, p in ipairs(list) do
+          if shown < 8 then
+            local best, bestD
+            for _, it in ipairs(items) do
+              if it.t == t then
+                local dd = math.sqrt((it.u - p.u) ^ 2 + (it.v - p.v) ^ 2)
+                if not bestD or dd < bestD then best, bestD = it, dd end
+              end
+            end
+            if not bestD or bestD > K.MATCH then
+              shown = shown + 1
+              note("DIAG %s | grid %s,%s | pivot %s | u,v %.1f,%.1f | rot %s | blueprint terdekat %s",
+                t, tostring(p.gx), tostring(p.gz), p.pivot and ("%.1f,%.1f"):format(p.pivot.X, p.pivot.Z) or "?",
+                p.u, p.v, tostring(p.rot),
+                best and ("%.1f,%.1f (jarak %.1f, r %d)"):format(best.u, best.v, bestD, best.r) or "tidak ada jenis ini")
+            end
+          end
+        end
+      end
+    end
+    if shown == 0 then note("DIAG: tidak ada gedung milikku yang meleset (gedung non-jalan: %d jenis)", (function()
+      local n = 0 for _ in pairs(own) do n = n + 1 end return n end)()) end
+  end
   local roadMiss, roadSent = sendRoads()
   local roadPct = #roads > 0 and (#roads - roadMiss) / #roads or 1
   -- tahap aktif = tahap terendah yang belum lengkap
