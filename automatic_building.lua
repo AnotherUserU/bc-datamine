@@ -198,9 +198,15 @@ local function scanCoast()
     local pu, pv = transform(u, (COAST_V0 + COAST_V1) / 2)
     local hit = false
     local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(toWorld(pu, pv) + Vector3.new(0, 30, 0)), size, params)
+    local ground = plot.Position.Y + plot.Size.Y * 0.5
     for _, part in ipairs(ok and parts or {}) do
-      -- abaikan benda raksasa (tanah / pulau / laut) dan yang tak terlihat
-      if part.Size.Magnitude < 250 and part.Transparency < 0.95 then hit = true break end
+      -- halangan = benda yang menjulang di atas tanah (papan, monumen). Abaikan benda raksasa, yang tak terlihat,
+      -- dan lantai/pasir datar (puncaknya hampir rata dengan tanah).
+      local top = part.Position.Y + part.Size.Y * 0.5
+      if part.Size.Magnitude < 250 and part.Transparency < 0.95 and top > ground + 2 and part.Size.Y > 1 then
+        hit = true
+        break
+      end
     end
     if hit and not runStart then runStart = u - 1 end
     if not hit and runStart then coastBlocked[#coastBlocked + 1] = { runStart, u - 1 } runStart = nil end
