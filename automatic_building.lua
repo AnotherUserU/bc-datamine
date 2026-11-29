@@ -1,77 +1,91 @@
--- Build and Conquer: AUTO BUILD tahap 1 (naik ke city level 5). INTERNAL (Delta). Script terpisah.
--- Mulai dari plot kosong (pakai Delete All dulu). Uang tidak dihemat. Urutan kerja tiap putaran:
---   1. Beli semua chunk lahan (LandChunkRemotes.PurchaseChunk, sama dengan tombol beli lahan).
---   2. Air & listrik DULU: Water Tower dan pembangkit (Wind -> Haunted Windmill -> Solar) di dekat area
---      yang akan dibangun. Gedung baru hanya dipasang kalau sudah dalam jangkauan air & listrik yang SELESAI
---      dibangun, dan kalau sisa listrik cukup.
---   3. Hunian: House sampai penghuni rumah 2.500 (syarat level 4), lalu apartemen terbaik yang sudah
---      ter-unlock (populasi per listrik) sampai populasi 20.000 / city level 5.
--- Tata letak: jalan mendatar tiap 14 stud + jalan tegak tiap 100 stud, gedung di sela jalan dengan jarak 1
--- stud (aman dari snap grid server), semua dalam 4 stud dari jalan.
--- Memakai remote yang sama dengan tombol Place di game (BuildPlacementRemotes.PlaceBatch).
--- Log: bc_build_log.txt. Jalankan ulang = versi lama berhenti.
+-- Build and Conquer: AUTOMATIC BUILDING dari BLUEPRINT. INTERNAL (Potassium).
+-- Membangun plot persis seperti blueprint kota.html (file bc_blueprint.json di folder workspace executor),
+-- tahap demi tahap. Plot sebaiknya kosong dulu (Delete All).
+--   * Bisa dilanjutkan: progres dihitung dari gedung yang BENAR-BENAR berdiri di plot (dicocokkan ke
+--     blueprint), jadi menjalankan ulang setelah keluar / crash / rejoin langsung melanjutkan.
+--   * Bisa diputar 0/90/180/270 + cermin supaya sisi laut blueprint cocok dengan plot. Sisi laut dideteksi
+--     otomatis saat script dibuka (tombol LAUT untuk mendeteksi ulang).
+--   * Jalan dipasang dengan TARIK (seperti tool Line di game, sampai 128 ubin sekali tarik).
+--   * Urutan khusus: Coal Power Plant baru dipasang setelah semua Mine + 4 Medium Refinery berdiri.
+--     Kalau belum ada listrik sama sekali, 1 Coal Power Plant terdekat dipasang dulu sebagai pemancing.
+--   * Tahap Pertahanan (AA, drone, kantong missile) dilewati: butuh amunisi, dipasang belakangan.
+--   * Tiap putaran: kirim banyak sekaligus, lalu cocokkan ulang. Yang belum berdiri dicoba lagi dengan jeda
+--     yang makin panjang. Gedung yang butuh steel menunggu sampai stok steel cukup.
+-- Remote sama dengan game: BuildPlacementRemotes.PlaceBatch (gedung) dan PlaceRoad (tarikan jalan).
+-- Log: bc_bpbuild_log.txt. Home = buka/tutup panel. Jalankan ulang = versi lama berhenti.
 if game.GameId ~= 10757247806 then return end
 local G = (getgenv and getgenv()) or _G
-if G.BC_BUILDER then pcall(G.BC_BUILDER.stop) G.BC_BUILDER = nil end
+if G.BC_BPBUILD then pcall(G.BC_BPBUILD.stop) G.BC_BPBUILD = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
-local RUN_ID = ("%04x"):format(math.random(0, 0xffff))
-GUI_PARENT:SetAttribute("BCBuilderRun", RUN_ID)
-G.BCBuilderRun = RUN_ID   -- dicek dari thread tombol: thread itu tidak boleh menyentuh gethui (capability)
 for _, old in ipairs(GUI_PARENT:GetChildren()) do
-  if old.Name == "BCBuilder" then old:Destroy() end
+  if old.Name == "BCBlueprintBuild" then old:Destroy() end
 end
+local RUN_ID = ("%04x"):format(math.random(0, 0xffff))
+G.BCBpBuildRun = RUN_ID
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
+local Http = game:GetService("HttpService")
+local UIS = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 local Placed = workspace:WaitForChild("PlacedRoads")
-local function req(name) return require(RS:WaitForChild(name, 10)) end
-local Catalog, PlotUtil, Chunks, Avail = req("BuildCatalog"), req("PlotUtil"), req("LandChunks"), req("BuildAvailability")
-local BuildRemotes = RS:WaitForChild("BuildPlacementRemotes")
-local PlaceBatch = BuildRemotes:WaitForChild("PlaceBatch")
+local Catalog = require(RS:WaitForChild("BuildCatalog"))
+local PlotUtil = require(RS:WaitForChild("PlotUtil"))
+local Remotes = RS:WaitForChild("BuildPlacementRemotes")
+local PlaceBatch, PlaceRoad = Remotes:WaitForChild("PlaceBatch"), Remotes:WaitForChild("PlaceRoad")
 
 local K = {
-  LOG_FILE = "bc_build_log.txt",
-  TICK = 3,                 -- detik antar-putaran
-  BATCH = 40,               -- gedung per putaran
+  BP_FILE = "bc_blueprint.json",
+  STATE_FILE = "bc_bpbuild_state.json",
+  LOG_FILE = "bc_bpbuild_log.txt",
+  PLOT = 600,
+  TICK = 4,                 -- detik antar-putaran
+  BATCH = 192,              -- gedung dikirim per putaran (3 x 64)
   SEND_LIMIT = 64,          -- entri per PlaceBatch (sama dengan game)
-  SEND_GAP = 0.4,
-  ROAD_PITCH = 14,          -- jalan mendatar tiap 14 stud (blok 12 stud)
-  ROAD_V_PITCH = 100,       -- jalan tegak tiap 100 stud
-  ROAD_REACH = 4,           -- jarak maks tepi gedung ke tepi jalan (roadAccessRadius)
-  GAP = 1,                  -- jarak antar-gedung (aman dari snap)
-  HOUSE = "House",
-  HOUSE_TARGET = 2600,      -- penghuni rumah (syarat level 4 = 2.500, +buffer)
-  TARGET_LEVEL = 5,
-  WIND_MAX = 20,
-  ENERGY_MARGIN = 40,       -- sisa listrik minimal sebelum menambah gedung
-  WATER = "Water Tower",
-  GENERATORS = { "WindTurbine", "HauntedWindmill", "SolarPanel" },
-  PENDING_TIME = 90,        -- detik: gedung baru dianggap masih memakan jatah listrik
-  VERIFY_TIME = 25,         -- detik: gedung yang dikirim dianggap "sedang diproses" sebelum dihitung ulang
-  MAX_ATTEMPTS = 3,         -- slot ditolak server sebanyak ini -> diblokir
-  STATE_FILE = "bc_build_state.json",
-  -- tahap 2A: industri steel (Mine maks mengikuti batas game, Steelworks dibanyakkan supaya cepat)
-  STEEL_QUOTA = { { "Mine", "max" }, { "SteelMill", 12 } },
-  UPGRADE_PER_TICK = 8,
+  SEND_GAP = 0.35,
+  ROAD_RUNS = 40,           -- tarikan jalan per putaran
+  ROAD_MAX = 128,           -- ubin per tarikan (batas game)
+  ROAD_GAP = 0.15,
+  MATCH = 1.6,              -- stud: gedung dianggap cocok dengan blueprint kalau sedekat ini
+  RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
+  RETRY_MAX = 180,
+  SKIP_STAGES = { [13] = true },   -- Pertahanan: dilewati dulu
+  REFINERY_BEFORE_CPP = 4,
+  KEY_PANEL = Enum.KeyCode.Home,
 }
 
 local alive, running = true, false
 local conns = {}
-local st = { status = "Siap. Plot harus kosong / sesuai rencana. Tekan MULAI.", log = {}, warn = "", stats = "" }
-local function current() return alive and G.BCBuilderRun == RUN_ID end
+local st = { status = "Siap.", stats = "", warn = "", log = {} }
+local function current() return alive and G.BCBpBuildRun == RUN_ID end
 local logLines = {}
 local function note(fmt, ...)
   local ok, s = pcall(string.format, fmt, ...)
   s = os.date("%H:%M:%S ") .. (ok and s or tostring(fmt))
   table.insert(st.log, 1, s)
-  while #st.log > 10 do table.remove(st.log) end
+  while #st.log > 8 do table.remove(st.log) end
   logLines[#logLines + 1] = s
   pcall(writefile, K.LOG_FILE, table.concat(logLines, "\n") .. "\n")
 end
 
--- ===== plot & koordinat lokal (u,v = 0..600 dari pojok plot) =====
+-- ===== state (rotasi & cermin) =====
+local state = { rot = nil, mirror = false }
+pcall(function()
+  local d = Http:JSONDecode(readfile(K.STATE_FILE))
+  if type(d) == "table" then state.rot, state.mirror = tonumber(d.rot), d.mirror == true end
+end)
+local function saveState() pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end) end
+
+-- ===== blueprint =====
+local bp
+do
+  local ok, d = pcall(function() return Http:JSONDecode(readfile(K.BP_FILE)) end)
+  if ok and type(d) == "table" and type(d.buildings) == "table" then bp = d end
+end
+
+-- ===== plot & koordinat =====
+-- u,v = 0..600 dari pojok plot (u = sumbu X lokal plot, v = sumbu Z lokal plot).
 local plot, half
 local function toWorld(u, v)
   local p = plot.CFrame:PointToWorldSpace(Vector3.new(u - half.X, 0, v - half.Z))
@@ -81,256 +95,265 @@ local function toLocal(pos)
   local p = plot.CFrame:PointToObjectSpace(pos)
   return p.X + half.X, p.Z + half.Z
 end
-local function chunkOf(u, v)
-  local size = plot.Size.X / Chunks.GridSize
-  return math.floor(u / size) + 1, math.floor(v / size) + 1
+-- blueprint -> plot: cermin (u -> 600-u) lalu putar 90 derajat sebanyak rot/90 kali: (u,v) -> (600-v, u)
+local function transform(u, v)
+  local P = K.PLOT
+  if state.mirror then u = P - u end
+  for _ = 1, math.floor((state.rot or 0) / 90) % 4 do u, v = P - v, u end
+  return u, v
 end
-local chunkMask = 0          -- di-cache tiap putaran (readCity) dan sesudah beli chunk
-local function unlocked(u, v)
-  local cx, cz = chunkOf(u, v)
-  return cx >= 1 and cz >= 1 and cx <= Chunks.GridSize and cz <= Chunks.GridSize
-    and Chunks.IsUnlocked(chunkMask, cx, cz)
-end
-
--- ===== data gedung =====
-local itemCache, footCache = {}, {}
-local function item(t)
-  if itemCache[t] == nil then itemCache[t] = Catalog.GetItemByTemplateName(t) or false end
-  return itemCache[t] or nil
-end
-local function isUnlockedT(t)
-  local it = item(t)
-  if not it or it.devOnly then return false end
-  local ok, res = pcall(Avail.IsUnlocked, lp, it)
-  return ok and res == true
-end
--- ukuran tapak (lebar u, dalam v) dari placementFootprint atau model template game
-local function footprint(t)
-  if footCache[t] then return footCache[t][1], footCache[t][2] end
-  local it = item(t)
-  local fp = it and it.placementFootprint
-  if typeof(fp) == "Vector2" then
-    footCache[t] = { math.ceil(fp.X), math.ceil(fp.Y) }
-    return footCache[t][1], footCache[t][2]
-  end
-  local folder = RS:FindFirstChild("PlacedDetail")
-  local model = folder and folder:FindFirstChild(t)
-  if not model then
-    local remote = RS:FindFirstChild("BuildTemplateInterestRemotes")
-    remote = remote and remote:FindFirstChild("RequestTemplate")
-    if remote then pcall(remote.FireServer, remote, t) end
-    model = folder and folder:WaitForChild(t, 6)
-  end
-  if not model then return nil end
-  local ok, size = pcall(model.GetExtentsSize, model)
-  if not ok then return nil end
-  footCache[t] = { math.max(1, math.floor(size.X + 0.7)), math.max(1, math.floor(size.Z + 0.7)) }
-  return footCache[t][1], footCache[t][2]
+local function transformRot(r)
+  return ((r or 0) + (state.rot or 0)) % 180
 end
 
-local Http = game:GetService("HttpService")
-local state = { layout = {}, blocked = {} }
-local function saveState()
-  pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end)
-end
-local function loadState()
-  local ok, data = pcall(function() return Http:JSONDecode(readfile(K.STATE_FILE)) end)
-  if ok and type(data) == "table" then
-    state.layout = type(data.layout) == "table" and data.layout or {}
-    state.blocked = type(data.blocked) == "table" and data.blocked or {}
+-- ===== deteksi sisi laut =====
+-- Raycast ke bawah di 5 titik, 40 stud di luar tiap sisi plot; sisi dengan air terbanyak = laut.
+-- Blueprint dibuat dengan laut di BAWAH (v besar): bawah = 0, kiri = 90, atas = 180, kanan = 270.
+local SIDES = { { name = "bawah", rot = 0 }, { name = "kiri", rot = 90 }, { name = "atas", rot = 180 }, { name = "kanan", rot = 270 } }
+local function seaSide()
+  local params = RaycastParams.new()
+  params.FilterType = Enum.RaycastFilterType.Include
+  params.FilterDescendantsInstances = { workspace.Terrain }
+  local best, bestN = nil, 0
+  for _, s in ipairs(SIDES) do
+    local n = 0
+    for i = 1, 5 do
+      local t = i * 100
+      local pt = ({ bawah = { t, 640 }, kiri = { -40, t }, atas = { t, -40 }, kanan = { 640, t } })[s.name]
+      local u, v = pt[1], pt[2]
+      local origin = toWorld(u, v) + Vector3.new(0, 300, 0)
+      local hit = workspace:Raycast(origin, Vector3.new(0, -600, 0), params)
+      if hit and hit.Material == Enum.Material.Water then n = n + 1 end
+    end
+    if n > bestN then best, bestN = s, n end
   end
+  return best, bestN
 end
--- ===== keadaan kota (dibaca ulang tiap putaran) =====
-local occ, roadSet, own = {}, {}, {}
-local pending = {}            -- { t, energy } gedung yang baru dikirim
-local function cellKey(u, v) return u .. ":" .. v end
-local function markRect(u0, v0, w, d)
-  for u = math.floor(u0), math.ceil(u0 + w) - 1 do
-    for v = math.floor(v0), math.ceil(v0 + d) - 1 do occ[cellKey(u, v)] = true end
-  end
-end
-local function readCity()
-  occ, roadSet, own = {}, {}, { count = {}, energy = {}, water = {}, globalWater = false, models = {} }
-  chunkMask = Chunks.GetPlayerMask(lp, plot)
-  for _, b in ipairs(state.blocked) do markRect(b[1], b[2], b[3], b[4]) end
+
+-- ===== bangunan milik sendiri =====
+local own, roadHave, steelStock
+local STEEL_HOLDERS = { SteelMill = true, StandardFactory = true, MilitaryFactory = true, LargeMilitaryFactory = true }
+local function cellOf(u, v) return math.floor(u / 8) .. ":" .. math.floor(v / 8) end
+local function readOwn()
+  own, roadHave, steelStock = {}, {}, 0
   for _, m in ipairs(Placed:GetChildren()) do
     if m:IsA("Model") and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
       local t = m:GetAttribute("RoadTemplateName")
-      local okP, cf = pcall(m.GetPivot, m)
-      local okS, size = pcall(m.GetExtentsSize, m)
-      if t and okP and okS then
+      local ok, cf = pcall(m.GetPivot, m)
+      if t and ok then
         local u, v = toLocal(cf.Position)
-        markRect(u - size.X / 2, v - size.Z / 2, size.X, size.Z)
-        own.count[t] = (own.count[t] or 0) + 1
-        own.models[t] = own.models[t] or {}
-        table.insert(own.models[t], m)
-        local it = item(t)
-        local ready = m:GetAttribute("UnderConstruction") ~= true
-        if it and it.kind == "Road" then roadSet[cellKey(math.floor(u + 0.5), math.floor(v + 0.5))] = true end
-        if it and (it.energySupply or 0) > 0 and it.energyRange then
-          own.energy[#own.energy + 1] = { u = u, v = v, r = it.energyRange, ready = ready }
+        -- stok steel dihitung sama seperti game (BuildTools): gedung penyimpan steel yang tidak hancur
+        if STEEL_HOLDERS[t] and m:GetAttribute("Destroyed") ~= true then
+          steelStock = steelStock + math.max(0, tonumber(m:GetAttribute("SteelStored")) or 0)
         end
-        if it and it.waterGlobalSupply and ready then own.globalWater = true end
-        if it and (it.waterSupplyRange or 0) > 0 then
-          own.water[#own.water + 1] = { u = u, v = v, r = it.waterSupplyRange, ready = ready }
+        if t == "Road" then
+          roadHave[(math.floor(u + 0.5)) .. ":" .. (math.floor(v + 0.5))] = true
+        else
+          own[t] = own[t] or {}
+          local key = cellOf(u, v)
+          own[t][key] = own[t][key] or {}
+          table.insert(own[t][key], { u = u, v = v })
         end
       end
     end
   end
 end
-local function covered(list, u, v, needReady)
-  for _, s in ipairs(list) do
-    -- jangkauan berbentuk kotak (tooltip game: range 150 = area 300x300), sisakan 5% untuk aman
-    if (s.ready or not needReady) and math.abs(s.u - u) <= s.r * 0.95 and math.abs(s.v - v) <= s.r * 0.95 then
-      return true
-    end
-  end
-  return false
-end
-local function stat(name)
-  local ls = lp:FindFirstChild("leaderstats")
-  local s = ls and ls:FindFirstChild(name)
-  return s and tonumber(s.Value) or 0
-end
-local function pendingEnergy()
-  local now, sum, keep = os.clock(), 0, {}
-  for _, p in ipairs(pending) do
-    if now - p.at < K.PENDING_TIME then keep[#keep + 1] = p sum = sum + p.energy end
-  end
-  pending = keep
-  return sum
-end
-
--- ===== tata letak per chunk (tersimpan di file, jadi bisa dilanjutkan) =====
--- Tiap chunk punya jarak jalan mendatar (pitch) dan titik awal (origin v). Chunk yang sudah berisi bangunan
--- tahap 1 memakai pola lama (pitch 14 dari v=0). Chunk baru mengikuti gedung pertama yang dipasang di sana:
--- pitch = 2 x dalam gedung + 3, jadi dua baris gedung saling membelakangi dengan satu jalan di antaranya.
-local function chunkKey(cx, cz) return cx .. ":" .. cz end
-local function layoutAt(u, v)
-  local cx, cz = chunkOf(u, v)
-  return state.layout[chunkKey(cx, cz)] or { pitch = K.ROAD_PITCH, origin = 0 }
-end
-
--- ===== jalan =====
--- jalan mendatar: pusat v = origin + pitch*k + 1; jalan tegak: pusat u = 100m+1. Ubin 2x2, pusat ganjil.
-local function isRoadCell(u, v)
-  local L = layoutAt(u, v)
-  return (v - L.origin) % L.pitch < 2 or u % K.ROAD_V_PITCH < 2
-end
-local queueRoads = {}
-local function wantRoad(u, v)   -- u,v = pusat ubin (ganjil)
-  local key = cellKey(u, v)
-  if roadSet[key] or queueRoads[key] or not unlocked(u, v) then return end
-  queueRoads[key] = { u = u, v = v }
-end
--- pastikan jalan di sekitar blok (u0..u1) pada pita atas & bawah blok k, plus jalan tegak terdekat
-local function ensureRoadsFor(u0, u1, k, L)
-  for _, bandV in ipairs({ L.origin + L.pitch * k + 1, L.origin + L.pitch * (k + 1) + 1 }) do
-    for u = math.floor((u0 - 4) / 2) * 2 + 1, u1 + 4, 2 do wantRoad(u, bandV) end
-  end
-  local vu = math.floor(u0 / K.ROAD_V_PITCH) * K.ROAD_V_PITCH + 1
-  for v = L.origin + L.pitch * k + 1, L.origin + L.pitch * (k + 1) + 1, 2 do wantRoad(vu, v) end
-end
-
--- ===== mencari tempat =====
-local function freeRect(u0, v0, w, d)
-  for u = u0, u0 + w - 1 do
-    for v = v0, v0 + d - 1 do
-      if occ[cellKey(u, v)] or isRoadCell(u, v) or not unlocked(u, v) then return false end
-    end
-  end
-  return true
-end
--- baris-baris yang dekat jalan untuk gedung sedalam d di blok k
-local function rowsInBlock(k, d, L)
-  L = L or { pitch = K.ROAD_PITCH, origin = 0 }
-  local top, bottom, rows, seen = L.origin + L.pitch * k + 2, L.origin + L.pitch * (k + 1), {}, {}
-  if d > bottom - top then return rows end
-  local v = top
-  while v + d <= bottom and v - top <= K.ROAD_REACH do
-    rows[#rows + 1] = v seen[v] = true
-    v = v + d + K.GAP
-  end
-  v = bottom - d
-  while v >= top and bottom - (v + d) <= K.ROAD_REACH do
-    local clash = false
-    for _, r in ipairs(rows) do if v < r + d + K.GAP and r < v + d + K.GAP then clash = true end end
-    if not clash then rows[#rows + 1] = v end
-    v = v - d - K.GAP
-  end
-  return rows
-end
--- urutan chunk: chunk awal dulu, lalu yang terdekat
-local function chunkOrder()
-  local sx, sz = Chunks.GetStartChunk(plot)
-  local list = {}
-  for x = 1, Chunks.GridSize do
-    for z = 1, Chunks.GridSize do list[#list + 1] = { x = x, z = z, d = math.abs(x - sx) + math.abs(z - sz) } end
-  end
-  table.sort(list, function(a, b) return a.d < b.d end)
-  return list
-end
--- semua slot kosong untuk tapak w x d, berurutan dari chunk awal. Kembalikan { u0, v0, k }.
-local scanSteps = 0
-local function yieldSometimes()   -- loop pencarian panjang: beri jeda supaya game tidak membeku
-  scanSteps = scanSteps + 1
-  if scanSteps % 3000 == 0 then task.wait() end
-end
--- chunk belum punya tata letak: kalau sudah ada bangunan/jalan di sana pakai pola lama, kalau kosong
--- pakai pitch yang pas untuk gedung sedalam d (dicatat & disimpan)
-local function chunkHasStuff(cu0, cv0, size)
-  for u = cu0, cu0 + size - 1, 2 do
-    for v = cv0, cv0 + size - 1, 2 do
-      if occ[cellKey(u, v)] then return true end
-    end
-  end
-  return false
-end
-local function layoutForChunk(c, cu0, cv0, size, d)
-  local key = chunkKey(c.x, c.z)
-  if state.layout[key] then return state.layout[key] end
-  local L
-  if chunkHasStuff(cu0, cv0, size) then
-    L = { pitch = K.ROAD_PITCH, origin = 0 }
-  else
-    L = { pitch = math.max(K.ROAD_PITCH, 2 * d + 3), origin = cv0 }
-  end
-  state.layout[key] = L
-  saveState()
-  note("tata letak chunk (%d,%d): jalan tiap %d stud", c.x, c.z, L.pitch)
-  return L
-end
-local function slots(w, d, maxCount)
-  local out, size = {}, plot.Size.X / Chunks.GridSize
-  for _, c in ipairs(chunkOrder()) do
-    local cu0, cv0 = (c.x - 1) * size, (c.z - 1) * size
-    local L = unlocked(cu0 + 1, cv0 + 1) and (state.layout[chunkKey(c.x, c.z)]
-      or layoutForChunk(c, cu0, cv0, size, d))
-    if L and d <= L.pitch - 2 then
-      for k = math.floor((cv0 - L.origin) / L.pitch), math.floor((cv0 + size - L.origin) / L.pitch) do
-        for _, v0 in ipairs(rowsInBlock(k, d, L)) do
-          if v0 >= cv0 and v0 + d <= cv0 + size then
-            local u = cu0
-            while u + w <= cu0 + size do
-              yieldSometimes()
-              if freeRect(u, v0, w, d) then
-                out[#out + 1] = { u0 = u, v0 = v0, k = k, L = L }
-                if #out >= maxCount then return out end
-                u = u + w + K.GAP
-              else
-                u = u + 1
-              end
-            end
-          end
-        end
+local function standing(t, u, v)
+  local grid = own[t]
+  if not grid then return false end
+  local cx, cz = math.floor(u / 8), math.floor(v / 8)
+  for dx = -1, 1 do
+    for dz = -1, 1 do
+      for _, p in ipairs(grid[(cx + dx) .. ":" .. (cz + dz)] or {}) do
+        if math.abs(p.u - u) <= K.MATCH and math.abs(p.v - v) <= K.MATCH then return true end
       end
     end
   end
-  return out
+  return false
 end
 
--- ===== mengirim =====
-local function send(entries)
+-- ===== daftar kerja dari blueprint =====
+local items, roads, stageTotal = {}, {}, {}
+local function buildLists()
+  items, roads, stageTotal = {}, {}, {}
+  for _, b in ipairs(bp.buildings) do
+    if not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
+      local u, v = transform(b.u, b.v)
+      items[#items + 1] = { t = b.t, u = u, v = v, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
+        steel = (function() local ok, s = pcall(Catalog.GetSteelCost, b.t) return ok and s or 0 end)() }
+      stageTotal[b.stage] = (stageTotal[b.stage] or 0) + 1
+    end
+  end
+  for _, rd in ipairs(bp.roads) do
+    local u, v = transform(rd[1], rd[2])
+    roads[#roads + 1] = { u = math.floor(u + 0.5), v = math.floor(v + 0.5) }
+  end
+  note("blueprint: %d gedung, %d ubin jalan, rotasi %d%s", #items, #roads, state.rot or 0, state.mirror and " + cermin" or "")
+end
+local function stageName(n)
+  for _, s in ipairs(bp.stages or {}) do if s.stage == n then return s.name end end
+  return "?"
+end
+
+-- ===== jalan: tarik per baris / kolom =====
+local function missingRoads()
+  local miss = {}
+  for _, r in ipairs(roads) do
+    if not roadHave[r.u .. ":" .. r.v] then miss[#miss + 1] = r end
+  end
+  return miss
+end
+-- kelompokkan ubin jadi tarikan lurus: baris mendatar dulu (minimal 3 ubin), sisanya kolom tegak
+local function roadRuns(miss)
+  local set, runs = {}, {}
+  for _, r in ipairs(miss) do set[r.u .. ":" .. r.v] = r end
+  local function take(r, du, dv)
+    local run, u, v = {}, r.u, r.v
+    while set[u .. ":" .. v] and #run < K.ROAD_MAX do
+      run[#run + 1] = { u = u, v = v }
+      u, v = u + du, v + dv
+    end
+    return run
+  end
+  table.sort(miss, function(a, b) if a.v ~= b.v then return a.v < b.v end return a.u < b.u end)
+  for _, r in ipairs(miss) do
+    if set[r.u .. ":" .. r.v] and not set[(r.u - 2) .. ":" .. r.v] then
+      local run = take(r, 2, 0)
+      if #run >= 3 then
+        for _, c in ipairs(run) do set[c.u .. ":" .. c.v] = nil end
+        runs[#runs + 1] = { cells = run, rot = 0 }
+      end
+    end
+  end
+  table.sort(miss, function(a, b) if a.u ~= b.u then return a.u < b.u end return a.v < b.v end)
+  for _, r in ipairs(miss) do
+    if set[r.u .. ":" .. r.v] and not set[r.u .. ":" .. (r.v - 2)] then
+      local run = take(r, 0, 2)
+      for _, c in ipairs(run) do set[c.u .. ":" .. c.v] = nil end
+      runs[#runs + 1] = { cells = run, rot = 90 }
+    end
+  end
+  return runs
+end
+local roadTried = {}
+local function sendRoads()
+  local miss = missingRoads()
+  if #miss == 0 then return 0, 0 end
+  local runs, sent, now = roadRuns(miss), 0, os.clock()
+  local cost = (Catalog.GetItemByTemplateName("Road") or {}).cost or 10
+  local gui = lp.PlayerGui:FindFirstChild("BuildModeGui")
+  for _, run in ipairs(runs) do
+    if sent >= K.ROAD_RUNS or not (current() and running) then break end
+    local key = run.cells[1].u .. ":" .. run.cells[1].v .. ":" .. run.rot
+    local tr = roadTried[key] or { tries = 0, nextTry = 0 }
+    if now >= tr.nextTry then
+      local cells = {}
+      for _, c in ipairs(run.cells) do cells[#cells + 1] = toWorld(c.u, c.v) end
+      pcall(PlaceRoad.FireServer, PlaceRoad, cells, run.rot, "Road", cost * #cells,
+        gui and gui:GetAttribute("PlacementRequestId"))
+      tr.tries = tr.tries + 1
+      tr.nextTry = now + math.min(K.RETRY_MAX, K.RETRY_BASE * tr.tries)
+      roadTried[key] = tr
+      sent = sent + 1
+      task.wait(K.ROAD_GAP)
+    end
+  end
+  return #miss, sent
+end
+
+-- ===== gedung =====
+-- urutan dalam tahap: air & listrik dulu, lalu Mine & Refinery, lalu gedung lain, hunian terakhir
+local ORDER = { WaterDesalinationPlant = 1, Mine = 2, MediumRefinery = 3, CoalPowerPlant = 4 }
+local function orderOf(t)
+  if ORDER[t] then return ORDER[t] end
+  local it = Catalog.GetItemByTemplateName(t)
+  return (it and it.category == "Housing") and 9 or 5
+end
+local function countStanding(t)
+  local n = 0
+  for _, it in ipairs(items) do if it.t == t and it.done then n = n + 1 end end
+  return n
+end
+local function totalOf(t)
+  local n = 0
+  for _, it in ipairs(items) do if it.t == t then n = n + 1 end end
+  return n
+end
+local bootstrapped = false
+local function hasPower()
+  for _, t in ipairs({ "CoalPowerPlant", "WindTurbine", "HauntedWindmill", "SolarPanel", "NuclearPowerPlant" }) do
+    if own[t] and next(own[t]) then return true end
+  end
+  return false
+end
+
+local function tick()
+  readOwn()
+  local doneAll, totalAll, stageDone = 0, 0, {}
+  for _, it in ipairs(items) do
+    it.done = standing(it.t, it.u, it.v)
+    totalAll = totalAll + 1
+    if it.done then
+      doneAll = doneAll + 1
+      stageDone[it.stage] = (stageDone[it.stage] or 0) + 1
+    end
+  end
+  -- jalan dulu (semuanya tahap Fondasi)
+  local roadMiss, roadSent = sendRoads()
+  local roadPct = #roads > 0 and (#roads - roadMiss) / #roads or 1
+  -- tahap aktif = tahap terendah yang belum lengkap
+  local stage
+  for n = 1, 20 do
+    if stageTotal[n] and (stageDone[n] or 0) < stageTotal[n] then stage = n break end
+  end
+  local overall = (doneAll + (#roads - roadMiss)) / math.max(1, totalAll + #roads)
+  st.stats = ("Total %d%% | Jalan %d%% (%d/%d) | Gedung %d/%d | Steel %d"):format(math.floor(overall * 100),
+    math.floor(roadPct * 100), #roads - roadMiss, #roads, doneAll, totalAll, steelStock)
+  if not stage then
+    if roadMiss == 0 then
+      st.status = "Blueprint selesai (tanpa tahap Pertahanan)."
+      running = false
+    end
+    return
+  end
+  st.stats = st.stats .. ("\nTahap %d %s: %d/%d (%d%%)"):format(stage, stageName(stage), stageDone[stage] or 0,
+    stageTotal[stage], math.floor((stageDone[stage] or 0) / stageTotal[stage] * 100))
+  -- syarat Coal Power Plant: semua Mine + 4 Medium Refinery sudah berdiri
+  local minesOk = countStanding("Mine") >= totalOf("Mine")
+  local refOk = countStanding("MediumRefinery") >= math.min(K.REFINERY_BEFORE_CPP, totalOf("MediumRefinery"))
+  local cppGate = minesOk and refOk
+  local powered = hasPower()
+  -- kandidat: tahap aktif; Mine & Refinery (tahap mana pun) ikut ditarik ke depan sebelum Coal Power Plant
+  local now, cand = os.clock(), {}
+  for _, it in ipairs(items) do
+    if not it.done and now >= it.nextTry then
+      local pull = not cppGate and (it.t == "Mine" or it.t == "MediumRefinery")
+      if it.stage == stage or pull then cand[#cand + 1] = it end
+    end
+  end
+  table.sort(cand, function(a, b)
+    local oa, ob = orderOf(a.t), orderOf(b.t)
+    if oa ~= ob then return oa < ob end
+    return a.stage < b.stage
+  end)
+  local entries, steelLeft, waitingSteel, heldCpp = {}, steelStock, 0, 0
+  for _, it in ipairs(cand) do
+    if #entries >= K.BATCH then break end
+    local ok = true
+    if it.t == "CoalPowerPlant" and not cppGate then
+      -- belum boleh, kecuali pemancing: belum ada listrik sama sekali -> 1 Coal Power Plant
+      if powered or bootstrapped then ok = false heldCpp = heldCpp + 1 else bootstrapped = true
+        note("belum ada listrik: 1 Coal Power Plant dipasang dulu sebagai pemancing") end
+    end
+    if ok and it.steel > 0 then
+      if it.steel > steelLeft then ok = false waitingSteel = waitingSteel + 1 else steelLeft = steelLeft - it.steel end
+    end
+    if ok then
+      entries[#entries + 1] = { t = it.t, p = toWorld(it.u, it.v), r = it.r }
+      it.tries = it.tries + 1
+      it.nextTry = now + math.min(K.RETRY_MAX, K.RETRY_BASE * it.tries)
+    end
+  end
   for i = 1, #entries, K.SEND_LIMIT do
     if not (current() and running) then return end
     local chunk = {}
@@ -338,402 +361,52 @@ local function send(entries)
     pcall(PlaceBatch.FireServer, PlaceBatch, chunk)
     task.wait(K.SEND_GAP)
   end
-end
-local function flushRoads()
-  local list = {}
-  for key, r in pairs(queueRoads) do
-    list[#list + 1] = { t = "Road", p = toWorld(r.u, r.v), r = 0 }
-    roadSet[key] = true
+  if #entries > 0 or roadSent > 0 then
+    note("tahap %d: kirim %d gedung, %d tarikan jalan%s%s", stage, #entries, roadSent,
+      waitingSteel > 0 and (", %d menunggu steel"):format(waitingSteel) or "",
+      heldCpp > 0 and (", %d Coal Power Plant menunggu Mine/Refinery"):format(heldCpp) or "")
   end
-  queueRoads = {}
-  if #list > 0 then
-    send(list)
-    note("jalan: %d ubin", #list)
-  end
-end
--- tapak yang dipakai: sisi panjang sejajar jalan (diputar 90 derajat kalau perlu) supaya blok tidak terlalu dalam
-local function orient(t)
-  local w, d = footprint(t)
-  if not w then return nil end
-  if d > w then return d, w, 90 end
-  return w, d, 0
-end
--- slot yang gagal berkali-kali (server menolak) diblokir & disimpan, supaya tidak dicoba terus
-local attempts = {}
-local function place(t, slot, w, d, entries, rot)
-  local key = ("%s@%d:%d"):format(t, slot.u0, slot.v0)
-  attempts[key] = (attempts[key] or 0) + 1
-  markRect(slot.u0, slot.v0, w + K.GAP, d + K.GAP)
-  if attempts[key] > K.MAX_ATTEMPTS then
-    state.blocked[#state.blocked + 1] = { slot.u0, slot.v0, w, d }
-    saveState()
-    note("slot (%d,%d) untuk %s ditolak %d kali, dilewati", slot.u0, slot.v0, t, K.MAX_ATTEMPTS)
-    return false
-  end
-  ensureRoadsFor(slot.u0, slot.u0 + w, slot.k, slot.L or layoutAt(slot.u0, slot.v0))
-  entries[#entries + 1] = { t = t, p = toWorld(slot.u0 + w / 2, slot.v0 + d / 2), r = rot or 0 }
-  local it = item(t)
-  pending[#pending + 1] = { at = os.clock(), t = t, energy = it and it.energyDemand or 0,
-    workers = it and it.workersRequired or 0 }
-  return true
-end
-local function pendingOf(t, field)
-  local now, n = os.clock(), 0
-  for _, p in ipairs(pending) do
-    if now - p.at < K.VERIFY_TIME and (not t or p.t == t) then n = n + (field and p[field] or 1) end
-  end
-  return n
-end
-
--- ===== layanan: air & listrik =====
-local function limitOf(t)
-  local ok, lim = pcall(Catalog.GetPlacementLimit, item(t), lp)
-  return ok and lim or nil
-end
-local function canBuild(t)
-  if not isUnlockedT(t) then return false end
-  local lim = limitOf(t)
-  return not lim or (own.count[t] or 0) < lim
-end
-local function nextGenerator()
-  for _, t in ipairs(K.GENERATORS) do
-    if canBuild(t) and footprint(t) then return t end
-  end
-  return nil
-end
--- pasang satu layanan sedekat mungkin ke titik (u,v) yang butuh jangkauan
-local function placeServiceNear(t, u, v, entries)
-  local w, d, rot = orient(t)
-  if not w then return false end
-  local best, bestD
-  for _, s in ipairs(slots(w, d, 400)) do
-    local dist = (s.u0 + w / 2 - u) ^ 2 + (s.v0 + d / 2 - v) ^ 2
-    if not bestD or dist < bestD then best, bestD = s, dist end
-  end
-  if not best or not place(t, best, w, d, entries, rot) then return false end
-  own.count[t] = (own.count[t] or 0) + 1
-  local it = item(t)
-  local list = (it.waterSupplyRange or 0) > 0 and own.water or own.energy
-  list[#list + 1] = { u = best.u0 + w / 2, v = best.v0 + d / 2, r = it.waterSupplyRange or it.energyRange or 0, ready = false }
-  note("layanan: %s di (%.0f, %.0f)", t, best.u0, best.v0)
-  return true
-end
-
--- ===== pilih hunian =====
-local function bestApartment()
-  local level, best, bestScore = stat("CityLevel"), nil, -1
-  for _, it in pairs(Catalog.Items) do
-    if type(it) == "table" and it.category == "Housing" and it.subcategory == "Apartments" and not it.devOnly
-      and (it.minimumCityLevel or 1) <= level and canBuild(it.templateName) then
-      local pop = it.effects and it.effects.population or 0
-      local w, d = footprint(it.templateName)
-      if pop > 0 and w and d <= K.ROAD_PITCH - 2 and (it.energyDemand or 0) > 0 then
-        local score = pop / it.energyDemand + pop / (w * d) * 0.01
-        if score > bestScore then best, bestScore = it.templateName, score end
-      end
-    end
-  end
-  return best
-end
--- rumah (Residential) terbaik yang SUDAH ter-unlock: populasi terbanyak
-local function bestHouse()
-  local best, bestPop = nil, -1
-  for _, it in pairs(Catalog.Items) do
-    if type(it) == "table" and it.category == "Housing" and it.subcategory == "Residential" and not it.devOnly
-      and canBuild(it.templateName) then
-      local pop = it.effects and it.effects.population or 0
-      if pop > bestPop and footprint(it.templateName) then best, bestPop = it.templateName, pop end
-    end
-  end
-  return best
-end
--- kenapa gedung terkunci (teks syarat dari game), untuk panel
-local function lockReason(t)
-  local it = item(t)
-  if not it then return t .. ": tidak ada di katalog" end
-  local ok, text = pcall(Avail.RequirementText, lp, it)
-  return t .. ": " .. (ok and text ~= "" and text or "terkunci")
-end
-local function targetHousing()
-  local houseRes = tonumber(lp:GetAttribute("HouseResidents")) or 0
-  local houseResPlanned = 0
-  for t, n in pairs(own.count) do
-    local it = item(t)
-    if it and it.category == "Housing" and it.subcategory == "Residential" then
-      houseResPlanned = houseResPlanned + n * (it.effects and it.effects.population or 0)
-    end
-  end
-  local house = bestHouse()
-  if math.max(houseRes, houseResPlanned) < K.HOUSE_TARGET and house then return house end
-  return bestApartment() or house
-end
-
--- ===== beli chunk =====
--- InvokeServer bisa menunggu selamanya kalau server tidak menjawab, jadi diberi batas waktu
-local function invokeTimeout(remote, timeout, ...)
-  local args, done, ok, res = { ... }, false, false, nil
-  task.spawn(function()
-    ok, res = pcall(remote.InvokeServer, remote, table.unpack(args))
-    done = true
-  end)
-  local t0 = os.clock()
-  while not done and os.clock() - t0 < timeout do task.wait(0.1) end
-  if not done then return false, "tidak dijawab server" end
-  return ok, res
-end
-local function brief(v)
-  if type(v) ~= "table" then return tostring(v) end
-  local parts = {}
-  for k, x in pairs(v) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(x) end
-  return "{" .. table.concat(parts, ", ") .. "}"
-end
-local function buyChunks()
-  local remotes = RS:FindFirstChild("LandChunkRemotes")
-  local buy = remotes and remotes:FindFirstChild("PurchaseChunk")
-  if not buy then return end
-  local tried = {}
-  for _ = 1, Chunks.ChunkCount do
-    local mask, bought = Chunks.GetPlayerMask(lp, plot), false
-    for x = 1, Chunks.GridSize do
-      for z = 1, Chunks.GridSize do
-        local key = x .. ":" .. z
-        if not tried[key] and not Chunks.IsUnlocked(mask, x, z) and Chunks.HasUnlockedNeighbor(mask, x, z) then
-          tried[key] = true
-          st.status = ("Membeli chunk (%d,%d)..."):format(x, z)
-          local ok, res = invokeTimeout(buy, 8, x, z)
-          note("beli chunk (%d,%d): %s", x, z, ok and brief(res) or tostring(res))
-          bought = true
-          task.wait(1)
-          mask = Chunks.GetPlayerMask(lp, plot)
-          chunkMask = mask
-        end
-      end
-    end
-    if not bought then break end
-  end
-  note("chunk terbuka: %d/%d", Chunks.GetUnlockedCount(Chunks.GetPlayerMask(lp, plot)), Chunks.ChunkCount)
-end
-
--- ===== pasang satu jenis gedung (dipakai semua tahap) =====
--- Hanya di slot yang sudah terjangkau air & listrik yang SELESAI dibangun, dalam jatah listrik & pekerja.
--- Kalau area belum terjangkau, pasang Water Tower / pembangkit di dekatnya dulu.
-local function buildTemplate(t, want, entries, home)
-  local it = item(t)
-  st.status = "Membaca ukuran " .. tostring(t) .. "..."
-  local w, d, rot = orient(t)
-  if not (it and w) then
-    st.status = "Tidak bisa membaca ukuran " .. tostring(t)
-    return 0
-  end
-  local energyLeft = stat("EnergyAvailable") - pendingEnergy() - K.ENERGY_MARGIN
-  local budget = (it.energyDemand or 0) > 0 and math.floor(energyLeft / it.energyDemand) or K.BATCH
-  local needWorkers = it.workersRequired or 0
-  if needWorkers > 0 then
-    local workersLeft = stat("WorkersAvailable") - pendingOf(nil, "workers")
-    budget = math.min(budget, math.floor(workersLeft / needWorkers))
-  end
-  local limit = math.min(K.BATCH, want)
-  local placedN, needService, genPlaced = 0, nil, false
-  st.status = ("Mencari tempat %s (%dx%d)..."):format(t, w, d)
-  for _, s in ipairs(slots(w, d, limit * 3)) do
-    if placedN >= math.min(limit, budget) then break end
-    local cu, cv = s.u0 + w / 2, s.v0 + d / 2
-    local needWater = it.waterRequired and not own.globalWater and not covered(own.water, cu, cv, true)
-    local needEnergy = (it.energyDemand or 0) > 0 and not covered(own.energy, cu, cv, true)
-    if needWater or needEnergy then
-      needService = needService or { water = needWater, energy = needEnergy, u = cu, v = cv }
-    elseif place(t, s, w, d, entries, rot) then
-      placedN = placedN + 1
-    end
-  end
-  if needService then
-    if needService.water and not covered(own.water, needService.u, needService.v, false) then
-      if canBuild(K.WATER) then
-        placeServiceNear(K.WATER, needService.u, needService.v, entries)
-      else
-        st.warn = "Air: " .. lockReason(K.WATER)
-      end
-    end
-    if needService.energy and not covered(own.energy, needService.u, needService.v, false) then
-      local gen = nextGenerator()
-      if gen then
-        genPlaced = placeServiceNear(gen, needService.u, needService.v, entries)
-      else
-        local reasons = {}
-        for _, g in ipairs(K.GENERATORS) do reasons[#reasons + 1] = lockReason(g) end
-        st.warn = "Listrik: tidak ada pembangkit yang bisa dibangun (" .. table.concat(reasons, "; ") .. ")"
-      end
-    end
-  end
-  -- listrik kurang -> tambah pembangkit dekat area yang sedang dibangun
-  if budget < math.min(limit, K.BATCH / 4) and not genPlaced and #pending < K.BATCH
-    and (it.energyDemand or 0) > 0 and stat("EnergyAvailable") - pendingEnergy() < it.energyDemand * 4 then
-    local gen = nextGenerator()
-    if gen then
-      placeServiceNear(gen, needService and needService.u or home.u, needService and needService.v or home.v, entries)
-    else
-      st.warn = "Pembangkit habis (Wind maks, Haunted/Solar tidak tersedia)."
-    end
-  end
-  -- pekerja kurang -> tambah apartemen (pekerja datang dari penduduk)
-  if needWorkers > 0 and budget <= 0 and stat("EnergyAvailable") - pendingEnergy() > K.ENERGY_MARGIN * 4 then
-    local apt = bestApartment()
-    if apt and apt ~= t then
-      st.warn = "Pekerja kurang untuk " .. t .. ", tambah apartemen " .. apt
-      return buildTemplate(apt, K.BATCH, entries, home)
-    end
-  end
-  return placedN
-end
-
--- ===== tahap 2A: upgrade Mine & Steelworks sampai maksimal =====
-local upgradeAt = {}
-local function upgradeIndustry()
-  local remotes = RS:FindFirstChild("MineRemotes")
-  if not remotes then return 0, 0 end
-  local plan = {
-    { t = "Mine", remote = remotes:FindFirstChild("UpgradeMine"), level = "MineUpgradeLevel",
-      max = item("Mine") and item("Mine").mineMaxUpgradeLevel or 5 },
-    { t = "SteelMill", remote = remotes:FindFirstChild("UpgradeSteelworks"), level = "SteelUpgradeLevel",
-      max = item("SteelMill") and item("SteelMill").steelMaxUpgradeLevel or 10 },
-  }
-  local sent, notMax, now = 0, 0, os.clock()
-  for _, p in ipairs(plan) do
-    for _, m in ipairs(own.models[p.t] or {}) do
-      local lvl = tonumber(m:GetAttribute(p.level)) or 0
-      local max = tonumber(m:GetAttribute("MineMaxUpgradeLevel")) or p.max
-      if p.t == "SteelMill" then max = p.max end
-      if lvl < max then
-        notMax = notMax + 1
-        if p.remote and m:GetAttribute("UnderConstruction") ~= true and sent < K.UPGRADE_PER_TICK
-          and now - (upgradeAt[m] or 0) > 5 then
-          upgradeAt[m] = now
-          if pcall(p.remote.FireServer, p.remote, m) then sent = sent + 1 end
-        end
-      end
-    end
-  end
-  return sent, notMax
-end
-local upgradeMsg
-do
-  local remotes = RS:FindFirstChild("MineRemotes")
-  local result = remotes and remotes:FindFirstChild("UpgradeResult")
-  if result then
-    table.insert(conns, result.OnClientEvent:Connect(function(ok, msg)
-      if not ok and msg then upgradeMsg = tostring(msg) end
-    end))
-  end
-end
-
--- ===== kuota & progres =====
-local function quotaTarget(t, want)
-  if want == "max" then return limitOf(t) or 0 end
-  local lim = limitOf(t)
-  return lim and math.min(lim, want) or want
-end
--- progres tahap dalam persen + daftar yang belum penuh
-local function quotaProgress(quota)
-  local doneSum, wantSum, nextT, nextWant, parts = 0, 0, nil, 0, {}
-  for _, q in ipairs(quota) do
-    local t, target = q[1], quotaTarget(q[1], q[2])
-    local have = own.count[t] or 0
-    doneSum, wantSum = doneSum + math.min(have, target), wantSum + target
-    parts[#parts + 1] = ("%s %d/%d"):format(t, have, target)
-    local remaining = target - have - pendingOf(t)
-    if not nextT and remaining > 0 and canBuild(t) then nextT, nextWant = t, remaining end
-  end
-  return wantSum > 0 and doneSum / wantSum or 1, nextT, nextWant, table.concat(parts, ", ")
-end
-
--- ===== satu putaran =====
-local function tick()
-  st.status, st.warn = "Membaca kota...", ""
-  readCity()
-  local level = stat("CityLevel")
-  local total = 0
-  for _, c in pairs(own.count) do total = total + c end
-  local entries = {}
-  local sx, sz = Chunks.GetStartChunk(plot)
-  local csize = plot.Size.X / Chunks.GridSize
-  local home = { u = (sx - 0.5) * csize, v = (sz - 0.5) * csize }   -- tengah chunk awal
-  local unsupported = tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0
-  if unsupported > 0 and canBuild(K.WATER) then placeServiceNear(K.WATER, home.u, home.v, entries) end
-  local phaseText, placedT, placedN
-  if level < K.TARGET_LEVEL then
-    -- tahap 1: naik ke city level 5
-    local pct = math.min(1, stat("Population") / 20000)
-    phaseText = ("Tahap 1 (city 5): %d%%"):format(math.floor(pct * 100))
-    placedT = targetHousing()
-    if not placedT then
-      st.status = "Belum ada hunian yang terbuka. " .. lockReason(K.HOUSE)
-      return
-    end
-    placedN = buildTemplate(placedT, K.BATCH, entries, home)
-  else
-    -- tahap 2A: industri steel lalu upgrade
-    local pct, nextT, nextWant, parts = quotaProgress(K.STEEL_QUOTA)
-    local upSent, notMax = upgradeIndustry()
-    local upTotal = 0
-    for _, q in ipairs(K.STEEL_QUOTA) do upTotal = upTotal + (own.count[q[1]] or 0) end
-    local upPct = upTotal > 0 and (upTotal - notMax) / upTotal or 0
-    local overall = math.floor((pct * 0.7 + upPct * 0.3) * 100)
-    phaseText = ("Tahap 2A (steel): %d%% | %s | upgrade maks %d/%d"):format(overall, parts, upTotal - notMax, upTotal)
-    if upSent > 0 then note("upgrade industri: %d permintaan", upSent) end
-    if nextT then
-      placedT = nextT
-      placedN = buildTemplate(nextT, nextWant, entries, home)
-    elseif notMax == 0 and upTotal > 0 then
-      st.stats = phaseText
-      st.status = "Tahap 2A selesai: Mine & Steelworks penuh dan upgrade maksimal."
-      running = false
-      return
-    end
-  end
-  st.stats = ("%s\nLevel %d | Populasi %d | Listrik sisa %d | Pekerja sisa %d | Gedung %d"):format(phaseText, level,
-    stat("Population"), stat("EnergyAvailable"), stat("WorkersAvailable"), total)
-  flushRoads()
-  if #entries > 0 then
-    send(entries)
-    note("kirim %d (%s x%d), listrik sisa %d", #entries, tostring(placedT), placedN or 0, stat("EnergyAvailable"))
-  end
-  if upgradeMsg then st.warn = "Upgrade: " .. upgradeMsg upgradeMsg = nil end
-  st.status = placedT and ("Membangun %s. %s"):format(placedT,
-    (placedN or 0) == 0 and "Menunggu listrik/air/pekerja..." or "") or "Menunggu upgrade selesai..."
+  st.status = (#entries == 0 and roadSent == 0) and
+    ("Menunggu: %s"):format(waitingSteel > 0 and ("steel untuk %d gedung"):format(waitingSteel)
+      or heldCpp > 0 and "Mine & 4 Refinery dulu sebelum Coal Power Plant" or "gedung yang dikirim selesai dicek ulang")
+    or ("Membangun tahap %d %s..."):format(stage, stageName(stage))
 end
 
 local function runLoop()
   plot = PlotUtil.GetOwnedPlot(lp.UserId)
   if not plot then st.status = "Plot tidak ditemukan." running = false return end
   half = plot.Size * 0.5
-  loadState()   -- tata letak chunk & slot yang diblokir dari sesi sebelumnya
-  note("mulai. plot %s, ukuran %.0f", tostring(plot.Position), plot.Size.X)
-  buyChunks()
-  note("putaran bangun dimulai")
+  if not state.rot then
+    local side, n = seaSide()
+    state.rot = side and side.rot or 0
+    saveState()
+    note("laut terdeteksi di sisi %s (%d titik air) -> rotasi %d", side and side.name or "?", n, state.rot)
+  end
+  buildLists()
   while current() and running do
     local ok, err = pcall(tick)
     if not ok then note("error: %s", tostring(err)) end
     task.wait(K.TICK)
   end
-  if st.status:find("Membangun") then st.status = "Dihentikan." end
+  if st.status:find("Membangun") or st.status:find("Menunggu") then st.status = "Dihentikan." end
 end
 
--- peringatan dari game (ruang terisi, di luar jangkauan, dll)
+-- peringatan dari game
 pcall(function()
   local pg = lp:WaitForChild("PlayerGui", 5)
   local w = pg and pg:FindFirstChild("BuildModeGui") and pg.BuildModeGui:FindFirstChild("PlacementWarning", true)
   if w and w:IsA("TextLabel") then
     table.insert(conns, w:GetPropertyChangedSignal("Text"):Connect(function()
-      if w.Text ~= "" then st.warn = w.Text note("game: %s", w.Text) end
+      if w.Text ~= "" then st.warn = w.Text end
     end))
   end
 end)
 
 -- ===== panel =====
 local gui = Instance.new("ScreenGui")
-gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCBuilder", false, 60
+gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCBlueprintBuild", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(330, 300), UDim2.new(0, 12, 0, 120)
+frame.Size, frame.Position = UDim2.fromOffset(340, 300), UDim2.new(0, 12, 0, 120)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(22, 24, 30), 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -745,43 +418,69 @@ local function label(y, h, size, font, color)
   l.Parent = frame
   return l
 end
-label(8, 18, 14, Enum.Font.GothamBold).Text = "Automatic Building"
-local hideBtn = Instance.new("TextButton")
-hideBtn.Position, hideBtn.Size, hideBtn.Text = UDim2.fromOffset(296, 6), UDim2.fromOffset(26, 22), "-"
-hideBtn.BackgroundColor3, hideBtn.TextColor3, hideBtn.BorderSizePixel = Color3.fromRGB(55, 60, 75), Color3.new(1, 1, 1), 0
-hideBtn.Parent = frame
-local btn = Instance.new("TextButton")
-btn.Position, btn.Size = UDim2.fromOffset(10, 32), UDim2.new(1, -20, 0, 30)
-btn.Font, btn.TextSize, btn.TextColor3, btn.BorderSizePixel = Enum.Font.GothamBold, 13, Color3.new(1, 1, 1), 0
-btn.Parent = frame
-Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-local statsLbl = label(68, 30, 12)
-local statusLbl = label(100, 44, 12)
-local logLbl = label(146, 150, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
+local function button(x, y, w, h, text)
+  local b = Instance.new("TextButton")
+  b.Position, b.Size, b.Text = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), text
+  b.Font, b.TextSize, b.TextColor3, b.BorderSizePixel = Enum.Font.GothamBold, 12, Color3.new(1, 1, 1), 0
+  b.BackgroundColor3 = Color3.fromRGB(55, 60, 75)
+  b.Parent = frame
+  Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+  return b
+end
+label(8, 18, 14, Enum.Font.GothamBold).Text = "Automatic Building (blueprint)"
+local hideBtn = button(304, 6, 26, 22, "-")
+local startBtn = button(10, 32, 320, 30, "MULAI")
+local rotBtn = button(10, 68, 104, 26, "PUTAR")
+local mirBtn = button(118, 68, 104, 26, "CERMIN")
+local seaBtn = button(226, 68, 104, 26, "DETEKSI LAUT")
+local statsLbl = label(100, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
+local statusLbl = label(148, 44, 12)
+local logLbl = label(194, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
 local tab = Instance.new("TextButton")
 tab.Position, tab.Size, tab.Text, tab.Visible = UDim2.new(0, 12, 0, 120), UDim2.fromOffset(80, 26), "BUILD", false
 tab.BackgroundColor3, tab.TextColor3, tab.BorderSizePixel = Color3.fromRGB(22, 24, 30), Color3.new(1, 1, 1), 0
 tab.Parent = gui
 
 local lastClick = 0
-table.insert(conns, btn.MouseButton1Click:Connect(function()
-  if not current() or os.clock() - lastClick < 0.5 then return end
+local function guard()
+  if not current() or os.clock() - lastClick < 0.4 then return false end
   lastClick = os.clock()
-  if running then
-    running = false
-    st.status = "Menghentikan..."
-  else
-    running = true
-    task.spawn(runLoop)
-  end
+  return true
+end
+table.insert(conns, startBtn.MouseButton1Click:Connect(function()
+  if not guard() then return end
+  if running then running = false st.status = "Menghentikan..." return end
+  if not bp then st.status = "File " .. K.BP_FILE .. " tidak ada di folder workspace executor." return end
+  running = true
+  st.status = "Mulai..."
+  task.spawn(runLoop)
 end))
-table.insert(conns, hideBtn.MouseButton1Click:Connect(function() frame.Visible, tab.Visible = false, true end))
-table.insert(conns, tab.MouseButton1Click:Connect(function() frame.Visible, tab.Visible = true, false end))
--- keybind: Home = buka/tutup panel builder
-table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
-  if processed or not current() or input.KeyCode ~= Enum.KeyCode.Home then return end
+table.insert(conns, rotBtn.MouseButton1Click:Connect(function()
+  if not guard() or running then return end
+  state.rot = ((state.rot or 0) + 90) % 360
+  saveState()
+  st.status = "Rotasi blueprint: " .. state.rot .. " derajat (laut di sisi " .. SIDES[state.rot / 90 + 1].name .. ")"
+end))
+table.insert(conns, mirBtn.MouseButton1Click:Connect(function()
+  if not guard() or running then return end
+  state.mirror = not state.mirror
+  saveState()
+  st.status = "Cermin: " .. (state.mirror and "ON" or "OFF")
+end))
+table.insert(conns, seaBtn.MouseButton1Click:Connect(function()
+  if not guard() or running then return end
+  state.rot = nil
+  saveState()
+  st.status = "Sisi laut dideteksi ulang saat MULAI."
+end))
+local function togglePanel()
   local show = not frame.Visible
   frame.Visible, tab.Visible = show, not show
+end
+table.insert(conns, hideBtn.MouseButton1Click:Connect(togglePanel))
+table.insert(conns, tab.MouseButton1Click:Connect(togglePanel))
+table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
+  if not processed and current() and input.KeyCode == K.KEY_PANEL then togglePanel() end
 end))
 gui.Parent = GUI_PARENT
 
@@ -790,13 +489,16 @@ local function stop()
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   pcall(function() gui:Destroy() end)
 end
-G.BC_BUILDER = { stop = stop }
+G.BC_BPBUILD = { stop = stop }
 
+if not bp then st.status = "File " .. K.BP_FILE .. " belum ada di folder workspace executor." end
 task.spawn(function()
   while current() and gui.Parent do
     pcall(function()
-      btn.Text = running and "BERHENTI" or "MULAI"
-      btn.BackgroundColor3 = running and Color3.fromRGB(170, 60, 60) or Color3.fromRGB(40, 150, 80)
+      startBtn.Text = running and "BERHENTI" or "MULAI"
+      startBtn.BackgroundColor3 = running and Color3.fromRGB(170, 60, 60) or Color3.fromRGB(40, 150, 80)
+      rotBtn.Text = "PUTAR: " .. (state.rot and (state.rot .. "°") or "auto")
+      mirBtn.Text = "CERMIN: " .. (state.mirror and "ON" or "OFF")
       statsLbl.Text = st.stats
       statusLbl.Text = st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "")
       logLbl.Text = table.concat(st.log, "\n")
