@@ -48,6 +48,7 @@ local K = {
   ROAD_MAX = 128,           -- ubin per tarikan (batas game)
   ROAD_GAP = 0.15,
   MATCH = 1.6,              -- stud: gedung dianggap cocok dengan blueprint kalau sedekat ini
+  COAST_MATCH = 8,          -- stud: toleransi untuk gedung pantai (posisinya disesuaikan game ke garis pantai)
   RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
   RETRY_MAX = 180,
   SKIP_STAGES = { [13] = true },   -- Pertahanan: dilewati dulu
@@ -178,14 +179,15 @@ local function readOwn()
     end
   end
 end
-local function standing(t, u, v)
+local function standing(t, u, v, tol)
   local grid = own[t]
   if not grid then return false end
+  tol = tol or K.MATCH
   local cx, cz = math.floor(u / 8), math.floor(v / 8)
-  for dx = -1, 1 do
-    for dz = -1, 1 do
+  for dx = -2, 2 do
+    for dz = -2, 2 do
       for _, p in ipairs(grid[(cx + dx) .. ":" .. (cz + dz)] or {}) do
-        if math.abs(p.u - u) <= K.MATCH and math.abs(p.v - v) <= K.MATCH then
+        if math.abs(p.u - u) <= tol and math.abs(p.v - v) <= tol then
           p.matched = true   -- gedung ini bagian blueprint (yang tidak cocok = gedung sementara Fase 0)
           return true
         end
@@ -337,7 +339,9 @@ local function buildLists()
     end
     if not misfit and not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
-      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
+      -- gedung pantai (sebagian di laut) digeser game saat ditempel ke pantai -> dicocokkan lebih longgar
+      local coast = (tonumber(b.v) or 0) + (tonumber(b.d) or 0) / 2 > 600.5
+      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, coast = coast, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
         steel = (function() local ok, s = pcall(Catalog.GetSteelCost, b.t) return ok and s or 0 end)() }
       stageTotal[b.stage] = (stageTotal[b.stage] or 0) + 1
     end
@@ -906,7 +910,7 @@ local function tick()
   readOwn()
   local doneAll, totalAll, stageDone = 0, 0, {}
   for _, it in ipairs(items) do
-    it.done = standing(it.t, it.u, it.v)
+    it.done = standing(it.t, it.u, it.v, it.coast and K.COAST_MATCH or nil)
     totalAll = totalAll + 1
     if it.done then
       doneAll = doneAll + 1
