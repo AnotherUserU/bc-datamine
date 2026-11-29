@@ -777,6 +777,12 @@ table.insert(conns, btn.MouseButton1Click:Connect(function()
 end))
 table.insert(conns, hideBtn.MouseButton1Click:Connect(function() frame.Visible, tab.Visible = false, true end))
 table.insert(conns, tab.MouseButton1Click:Connect(function() frame.Visible, tab.Visible = true, false end))
+-- keybind: Home = buka/tutup panel builder
+table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
+  if processed or not current() or input.KeyCode ~= Enum.KeyCode.Home then return end
+  local show = not frame.Visible
+  frame.Visible, tab.Visible = show, not show
+end))
 gui.Parent = GUI_PARENT
 
 local function stop()

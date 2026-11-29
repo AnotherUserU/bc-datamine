@@ -33,6 +33,9 @@ local K = {
   BARRAGE_LIMIT = 99,      -- target per FireServer (game menolak target ke-101; 99 biar aman)
   CHUNK_GAP = 0.3,         -- detik antar-potongan kalau satu gelombang > 100
   DEFAULT_GAP = 3,         -- detik antar-gelombang
+  KEY_PANEL = Enum.KeyCode.End,          -- buka/tutup panel
+  KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
+  KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya (pindai kotanya)
   IDLE_WAIT = 5,           -- detik tunggu kalau satu putaran penuh tidak ada yang bisa ditembak
   ALL_COUNT = 9999,        -- jumlah untuk "semua <jenis>"
   NAVY_WEAPONS = { "Tomahawk", "SLBM" },   -- senjata kapal untuk sasaran darat (ShipKinds role "land")
@@ -693,7 +696,7 @@ table.insert(conns, repairBtn.MouseButton1Click:Connect(clicked(function() st.re
 table.insert(conns, loopBtn.MouseButton1Click:Connect(clicked(function()
   st.loop = not st.loop   -- boleh diubah saat jalan: OFF = berhenti setelah putaran ini selesai
 end)))
-table.insert(conns, fireBtn.MouseButton1Click:Connect(clicked(function()
+local onFire = clicked(function()
   if running then
     running = false
     st.status = "Menghentikan..."
@@ -706,7 +709,21 @@ table.insert(conns, fireBtn.MouseButton1Click:Connect(clicked(function()
   pcall(writefile, K.PLAN_FILE, planBox.Text)
   running, st.serverMsg = true, ""
   task.spawn(runPlan, waves, math.max(0, tonumber(gapBox.Text) or K.DEFAULT_GAP))
-end)))
+end)
+table.insert(conns, fireBtn.MouseButton1Click:Connect(onFire))
+-- keybind: End = buka/tutup panel, PageDown = SERANG / BERHENTI, PageUp = ganti ke musuh berikutnya
+table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
+  if processed or not current() then return end
+  local k = input.KeyCode
+  if k == K.KEY_PANEL then
+    local show = not frame.Visible
+    frame.Visible, tab.Visible = show, not show
+  elseif k == K.KEY_FIRE then
+    onFire()
+  elseif k == K.KEY_NEXT_ENEMY and not running and not st.scanning then
+    pickEnemy(1)
+  end
+end))
 gui.Parent = GUI_PARENT
 
 local function stop()
