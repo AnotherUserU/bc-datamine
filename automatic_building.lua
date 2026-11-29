@@ -448,7 +448,8 @@ local function sendRoads()
     if now >= tr.nextTry then
       local cells = {}
       for _, c in ipairs(run.cells) do cells[#cells + 1] = toWorld(c.u, c.v) end
-      pcall(PlaceRoad.FireServer, PlaceRoad, cells, run.rot, "Road", cost * #cells,
+      -- harga yang dikirim = harga SATUAN per ubin (sama dengan getCurrentPurchaseCost di game), bukan total
+      pcall(PlaceRoad.FireServer, PlaceRoad, cells, run.rot, "Road", cost,
         gui and gui:GetAttribute("PlacementRequestId"))
       tr.tries = tr.tries + 1
       tr.nextTry = now + math.min(K.RETRY_MAX, K.RETRY_BASE * tr.tries)
