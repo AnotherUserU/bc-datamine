@@ -73,7 +73,7 @@ end
 local state = { rot = nil, mirror = false }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.STATE_FILE))
-  if type(d) == "table" then state.rot, state.mirror = tonumber(d.rot), d.mirror == true end
+  if type(d) == "table" then state.rot, state.mirror, state.flip = tonumber(d.rot), d.mirror == true, d.flip == true end
 end)
 local function saveState() pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end) end
 
@@ -102,8 +102,17 @@ local function transform(u, v)
   for _ = 1, math.floor((state.rot or 0) / 90) % 4 do u, v = P - v, u end
   return u, v
 end
+-- Putaran gedung (handoff blueprint): r = 0 -> depan menghadap laut (+v blueprint), r = 90 -> diputar 90 derajat
+-- searah jarum jam dilihat dari atas (depan ke -u), dst. Arah depan itu ikut dicermin & diputar seperti posisi,
+-- lalu diubah ke sudut Roblox (LookVector = arah depan). state.flip = offset 180 kalau model ternyata membelakangi.
+local FRONT = { [0] = { 0, 1 }, [90] = { -1, 0 }, [180] = { 0, -1 }, [270] = { 1, 0 } }
 local function transformRot(r)
-  return ((r or 0) + (state.rot or 0)) % 180
+  local f = FRONT[math.floor((r or 0) / 90 + 0.5) * 90 % 360] or FRONT[0]
+  local du, dv = f[1], f[2]
+  if state.mirror then du = -du end
+  for _ = 1, math.floor((state.rot or 0) / 90) % 4 do du, dv = -dv, du end
+  local deg = math.deg(math.atan2(-du, -dv))
+  return (math.floor(deg + 0.5) + (state.flip and 180 or 0)) % 360
 end
 
 -- ===== deteksi sisi laut =====
@@ -695,7 +704,8 @@ local startBtn = button(10, 32, 320, 30, "MULAI")
 local rotBtn = button(10, 68, 104, 26, "PUTAR")
 local mirBtn = button(118, 68, 104, 26, "CERMIN")
 local seaBtn = button(226, 68, 104, 26, "DETEKSI LAUT")
-local prevBtn = button(10, 98, 320, 26, "PRATINJAU")
+local prevBtn = button(10, 98, 158, 26, "PRATINJAU")
+local flipBtn = button(172, 98, 158, 26, "BALIK ARAH")
 local statsLbl = label(130, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
 local statusLbl = label(178, 44, 12)
 local logLbl = label(224, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
@@ -740,6 +750,10 @@ table.insert(conns, mirBtn.MouseButton1Click:Connect(function()
 end))
 table.insert(conns, seaBtn.MouseButton1Click:Connect(function()
   reorient(function() state.rot = nil end)
+end))
+-- gedung yang dipasang ternyata membelakangi laut -> putar semua 180 derajat (berlaku untuk gedung berikutnya)
+table.insert(conns, flipBtn.MouseButton1Click:Connect(function()
+  reorient(function() state.flip = not state.flip end)
 end))
 table.insert(conns, prevBtn.MouseButton1Click:Connect(function()
   if not guard() or busyPrep then return end
@@ -790,7 +804,8 @@ task.spawn(function()
       startBtn.BackgroundColor3 = running and Color3.fromRGB(170, 60, 60) or Color3.fromRGB(40, 150, 80)
       rotBtn.Text = "PUTAR: " .. (state.rot and (state.rot .. "°") or "auto")
       mirBtn.Text = "CERMIN: " .. (state.mirror and "ON" or "OFF")
-      prevBtn.Text = busyPrep and "Menggambar pratinjau..." or ("PRATINJAU: " .. (previewOn and "ON" or "OFF"))
+      prevBtn.Text = busyPrep and "Menggambar..." or ("PRATINJAU: " .. (previewOn and "ON" or "OFF"))
+      flipBtn.Text = "BALIK ARAH: " .. (state.flip and "ON" or "OFF")
       statsLbl.Text = st.stats
       statusLbl.Text = st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "")
       logLbl.Text = table.concat(st.log, "\n")
