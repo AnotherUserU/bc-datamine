@@ -139,7 +139,14 @@ local function readOwn()
   for _, m in ipairs(Placed:GetChildren()) do
     if m:IsA("Model") and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
       local t = m:GetAttribute("RoadTemplateName")
-      local ok, cf = pcall(m.GetPivot, m)
+      -- posisi = titik tengah tapak (RoadGridX/Z, dipakai game sendiri). Pivot model tidak selalu di tengah tapak.
+      local gx, gz = tonumber(m:GetAttribute("RoadGridX")), tonumber(m:GetAttribute("RoadGridZ"))
+      local ok, cf = true, nil
+      if gx and gz then
+        cf = CFrame.new(gx, 0, gz)
+      else
+        ok, cf = pcall(m.GetPivot, m)
+      end
       if t and ok then
         local u, v = toLocal(cf.Position)
         -- stok steel dihitung sama seperti game (BuildTools): gedung penyimpan steel yang tidak hancur
