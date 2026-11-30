@@ -6,7 +6,20 @@
 --   pesan   = MilitaryRemotes.MilitaryAction(QueueOrder/QueueMany, pabrik, id, requestId, jumlah)
 -- Pesanan yang belum dijawab server ikut dihitung, jadi tidak pernah dobel. Kalau target lebih besar dari slot pabrik,
 -- slot dibagi rata menurut sisa masing-masing. Target, dan status jalan, disimpan. Log: bc_order_log.txt.
-if game.GameId ~= 10757247806 then return end
+-- pemuatan dicatat langkah demi langkah ke bc_order_log.txt; kalau gagal, errornya juga muncul sebagai notifikasi
+local LOAD = { lines = {} }
+function LOAD.step(text)
+  LOAD.lines[#LOAD.lines + 1] = os.date("%H:%M:%S ") .. text
+  pcall(writefile, "bc_order_log.txt", table.concat(LOAD.lines, "
+") .. "
+")
+end
+function LOAD.notify(text)
+  pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Auto Order", Text = text, Duration = 15 }) end)
+end
+LOAD.step("dimuat, GameId " .. tostring(game.GameId))
+if game.GameId ~= 10757247806 then LOAD.notify("Bukan di Build and Conquer (client lain?).") return end
+local function main()
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G
@@ -36,11 +49,19 @@ local Http = game:GetService("HttpService")
 local UIS = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 local Placed = workspace:WaitForChild("PlacedRoads")
-local Orders = require(RS:WaitForChild("WeaponOrders"))
-local Packs = require(RS:WaitForChild("MilitaryPacks"))
-local Research = require(RS:WaitForChild("WeaponResearch"))
-local Remotes = RS:WaitForChild("MilitaryRemotes")
-local Action, Result = Remotes:WaitForChild("MilitaryAction"), Remotes:WaitForChild("MilitaryActionResult")
+local function need(parent, name)
+  LOAD.step("mencari " .. name)
+  return assert(parent:WaitForChild(name, 15), name .. " tidak ada di game (game di-update?)")
+end
+local function mod(name)
+  local m = need(RS, name)
+  LOAD.step("require " .. name)
+  return require(m)
+end
+local Orders, Packs, Research = mod("WeaponOrders"), mod("MilitaryPacks"), mod("WeaponResearch")
+local Remotes = need(RS, "MilitaryRemotes")
+local Action, Result = need(Remotes, "MilitaryAction"), need(Remotes, "MilitaryActionResult")
+LOAD.step("modul siap")
 
 local K = {
   STATE_FILE = "bc_order_state.json",
@@ -65,6 +86,7 @@ local st = { status = "Isi target, lalu klik MULAI.", msg = "", msgAt = 0 }
 local logLines = {}
 local function note(fmt, ...)
   local ok, s = pcall(string.format, fmt, ...)
+  if #logLines == 0 then logLines = table.clone(LOAD.lines) end
   logLines[#logLines + 1] = os.date("%H:%M:%S ") .. (ok and s or tostring(fmt))
   if #logLines > 400 then table.remove(logLines, 1) end
   pcall(writefile, K.LOG_FILE, table.concat(logLines, "\n") .. "\n")
@@ -309,16 +331,21 @@ table.insert(conns, Result.OnClientEvent:Connect(function(id, model, ok, encoded
 end))
 
 -- daftar pesanan yang tampil: sama dengan HQ (paket militer yang sedang dipilih)
-local view = Packs.GetView(lp)
-if not Packs.Owns(lp, view) then view = Packs.Default end
+local view = Packs.Default
+pcall(function()
+  local v = Packs.GetView(lp)
+  if Packs.Owns(lp, v) then view = v end
+end)
 local shown = {}
 for _, o in ipairs(Orders.GetOrderedItems()) do
-  if Packs.OrderVisible(o, view) then
+  local okV, vis = pcall(Packs.OrderVisible, o, view)
+  if not okV or vis then
     local ok, skin = pcall(Packs.Skin, view, o.id)
     shown[#shown + 1] = { o = o, name = ok and type(skin) == "table" and skin.displayName or o.displayName }
   end
 end
 
+LOAD.step(#shown .. " pesanan, membuat panel")
 -- ===== panel =====
 local C = { bg = Color3.fromRGB(22, 24, 30), field = Color3.fromRGB(36, 39, 48), text = Color3.fromRGB(225, 228, 235),
   dim = Color3.fromRGB(150, 155, 165), btn = Color3.fromRGB(55, 60, 75), go = Color3.fromRGB(40, 150, 80),
@@ -353,7 +380,7 @@ local function field(x, y, w, h, text, parent)
     BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false, Text = text,
     PlaceholderText = "0" }, parent)
 end
-label(10, 6, 200, 22, 14, C.text, Enum.Font.GothamBold).Text = "Auto Order (geser di sini)"
+label(10, 6, 190, 22, 14, C.text, Enum.Font.GothamBold).Text = "Auto Order (geser di sini)"
 local hideBtn = button(W - 36, 6, 26, 22, "-")
 local startBtn = button(10, 34, W - 20, 30, "MULAI", C.go)
 local tabW, catBtns, pages, activeCat = (W - 20) / #K.CATEGORIES, {}, {}, "Drones"
@@ -501,6 +528,7 @@ task.spawn(function()
   end
 end)
 gui.Parent = GUI_PARENT
+LOAD.step("panel tampil di " .. tostring(GUI_PARENT))
 
 local function stop()
   alive, running = false, false
@@ -542,3 +570,11 @@ task.spawn(function()
     task.wait(0.5)
   end
 end)
+end
+local ok, err = xpcall(main, function(e) return tostring(e) .. "
+" .. debug.traceback() end)
+if not ok then
+  LOAD.step("ERROR " .. tostring(err))
+  warn("[Auto Order]", err)
+  LOAD.notify("Gagal: " .. tostring(err):sub(1, 180))
+end
