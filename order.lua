@@ -56,10 +56,17 @@ local function mod(name)
   LOAD.step("require " .. name)
   return require(m)
 end
-local Orders, Packs, Research = mod("WeaponOrders"), mod("MilitaryPacks"), mod("WeaponResearch")
-local Remotes = need(RS, "MilitaryRemotes")
-local Action, Result = need(Remotes, "MilitaryAction"), need(Remotes, "MilitaryActionResult")
-LOAD.step("modul siap")
+-- ATURAN THREAD (Potassium): thread yang sudah memanggil fungsi/modul game, dan thread event, kehilangan izin menyentuh
+-- panel ("lacking capability Plugin"). Jadi: THREAD KERJA = semua urusan game (require, remote, mesin), tidak menyentuh
+-- panel. THREAD PANEL = membuat & memperbarui panel, hanya membaca tabel biasa (V). Event tombol hanya mengubah bendera.
+local Orders, Packs, Research, Action, Result
+local V = { shown = {}, rows = {}, stats = "", visible = true, ready = false, err = nil }
+local function loadGame()
+  Orders, Packs, Research = mod("WeaponOrders"), mod("MilitaryPacks"), mod("WeaponResearch")
+  local Remotes = need(RS, "MilitaryRemotes")
+  Action, Result = need(Remotes, "MilitaryAction"), need(Remotes, "MilitaryActionResult")
+  LOAD.step("modul siap")
+end
 
 local K = {
   STATE_FILE = "bc_order_state.json",
@@ -324,26 +331,73 @@ function E.step()
 end
 -- ===== akhir MESIN =====
 
-table.insert(conns, Result.OnClientEvent:Connect(function(id, model, ok, encoded, message)
-  pcall(E.onResult, id, model, ok, encoded, message)
-end))
-
--- daftar pesanan yang tampil: sama dengan HQ (paket militer yang sedang dipilih)
-local view = Packs.Default
-pcall(function()
-  local v = Packs.GetView(lp)
-  if Packs.Owns(lp, v) then view = v end
-end)
-local shown = {}
-for _, o in ipairs(Orders.GetOrderedItems()) do
-  local okV, vis = pcall(Packs.OrderVisible, o, view)
-  if not okV or vis then
-    local ok, skin = pcall(Packs.Skin, view, o.id)
-    shown[#shown + 1] = { o = o, name = ok and type(skin) == "table" and skin.displayName or o.displayName }
+-- daftar pesanan yang tampil: sama dengan HQ (paket militer yang sedang dipilih). Hanya dipanggil thread kerja.
+local function loadOrders()
+  table.insert(conns, Result.OnClientEvent:Connect(function(id, model, ok, encoded, message)
+    pcall(E.onResult, id, model, ok, encoded, message)
+  end))
+  local view = Packs.Default
+  pcall(function()
+    local v = Packs.GetView(lp)
+    if Packs.Owns(lp, v) then view = v end
+  end)
+  for _, o in ipairs(Orders.GetOrderedItems()) do
+    local okV, vis = pcall(Packs.OrderVisible, o, view)
+    if not okV or vis then
+      local ok, skin = pcall(Packs.Skin, view, o.id)
+      V.shown[#V.shown + 1] = { id = o.id, category = o.category or "Firearms",
+        name = ok and type(skin) == "table" and skin.displayName or o.displayName or o.id }
+    end
   end
 end
+-- angka untuk panel (dihitung thread kerja, dibaca thread panel)
+local function refreshView(snap)
+  local queuedAll = 0
+  for _, n in pairs(snap.queued) do queuedAll = queuedAll + n end
+  V.stats = ("%d pabrik, antre %s"):format(snap.total, commas(queuedAll))
+  for _, s in ipairs(V.shown) do
+    local o = Orders.Get(s.id)
+    if o then V.rows[s.id] = { have = E.stock(o), queued = snap.queued[s.id] or 0, blocked = E.why(o, snap.factories) ~= nil } end
+  end
+end
+local function workLoop()
+  local lastHead, was, viewAt = nil, false, -math.huge
+  while current() do
+    if running and not was then
+      guard.count, guard.ok = -1, false
+      local n = 0
+      for _ in pairs(state.targets) do n = n + 1 end
+      note("mulai: %d target", n)
+    elseif was and not running then
+      st.status = "Berhenti. Antrean yang sudah masuk tetap diproduksi."
+      note("berhenti")
+    end
+    was, st.sent = running, 0
+    if running then
+      local ok, err = pcall(E.step)
+      if not ok then st.status = "Error: " .. tostring(err) end
+      local head = st.status:gsub("%d[%d%.]*", "#")
+      if head ~= lastHead then lastHead = head note("%s", st.status) end
+    end
+    if os.clock() - viewAt >= 0.5 then
+      viewAt = os.clock()
+      local ok, err = pcall(function() refreshView(E.snapshot()) end)
+      if not ok then st.msg, st.msgAt = "Error data: " .. tostring(err), os.clock() end
+    end
+    task.wait(not running and 0.3 or st.sent > 0 and 0.2 or K.TICK)
+  end
+end
+task.spawn(function()
+  local ok, err = xpcall(function() loadGame() loadOrders() end, function(e) return tostring(e) end)
+  if not ok then V.err = err return end
+  V.ready = true
+  local okW, errW = pcall(workLoop)
+  if not okW then st.status = "Error: " .. tostring(errW) note("error: %s", tostring(errW)) end
+end)
+while not V.ready and not V.err do task.wait(0.1) end
+if V.err then error(V.err, 0) end
 
-LOAD.step(#shown .. " pesanan, membuat panel")
+LOAD.step(#V.shown .. " pesanan, membuat panel")
 -- ===== panel =====
 local C = { bg = Color3.fromRGB(22, 24, 30), field = Color3.fromRGB(36, 39, 48), text = Color3.fromRGB(225, 228, 235),
   dim = Color3.fromRGB(150, 155, 165), btn = Color3.fromRGB(55, 60, 75), go = Color3.fromRGB(40, 150, 80),
@@ -397,57 +451,49 @@ for _, h in ipairs({ { 14, "Senjata", 130 }, { 150, "Stok", 70 }, { 216, "Antrea
   label(h[1], 98, h[3], 16, 11, C.dim).Text = h[2]
 end
 local rows = {}
-for i, s in ipairs(shown) do
-  local pg = pages[s.o.category or "Firearms"]
+for i, s in ipairs(V.shown) do
+  local pg = pages[s.category]
   if pg then
     local row = make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 32), LayoutOrder = i }, pg)
-    local r = { o = s.o, name = label(4, 0, 136, 32, 12, C.text, nil, row), stock = label(140, 0, 64, 32, 12, C.text, Enum.Font.Code, row),
-      queue = label(206, 0, 66, 32, 12, C.dim, Enum.Font.Code, row) }
+    local r = { id = s.id, category = s.category, name = label(4, 0, 136, 32, 12, C.text, nil, row),
+      stock = label(140, 0, 64, 32, 12, C.text, Enum.Font.Code, row), queue = label(206, 0, 66, 32, 12, C.dim, Enum.Font.Code, row) }
     r.name.Text = s.name
-    local t = state.targets[s.o.id] or 0
+    local t = state.targets[s.id] or 0
     r.box = field(274, 3, 86, 26, t > 0 and commas(t) or "", row)
-    table.insert(conns, r.box.FocusLost:Connect(function()
-      if not current() then return end
-      local n = parseCount(r.box.Text)
-      if not n then
-        st.msg, st.msgAt = ("\"%s\" tidak terbaca. Contoh: 4000, 10k, 1jt"):format(r.box.Text), os.clock()
-        n = state.targets[s.o.id] or 0
-      end
-      state.targets[s.o.id] = n > 0 and n or nil
-      r.box.Text = n > 0 and commas(n) or ""
-      E.refused[s.o.id] = nil
-      saveState()
-    end))
+    r.last = r.box.Text
     rows[#rows + 1] = r
   end
 end
+-- kotak isian dibaca oleh thread panel setelah selesai diketik (bukan lewat event FocusLost)
+local function readBox(r)
+  if r.box:IsFocused() or r.box.Text == r.last then return end
+  local n = parseCount(r.box.Text)
+  if not n then
+    st.msg, st.msgAt = ("\"%s\" tidak terbaca. Contoh: 4000, 10k, 1jt"):format(r.box.Text), os.clock()
+    n = state.targets[r.id] or 0
+  end
+  state.targets[r.id] = n > 0 and n or nil
+  r.box.Text = n > 0 and commas(n) or ""
+  r.last = r.box.Text
+  E.refused[r.id] = nil
+  saveState()
+end
 label(10, 340, 190, 22, 11, C.dim).Text = "Antrean maks per pabrik (1-50):"
 local depthBox = field(196, 340, 46, 22, tostring(state.depth))
-table.insert(conns, depthBox.FocusLost:Connect(function()
-  if not current() then return end
+local depthLast = depthBox.Text
+local function readDepth()
+  if depthBox:IsFocused() or depthBox.Text == depthLast then return end
   state.depth = math.clamp(parseCount(depthBox.Text) or state.depth, 1, K.QUEUE_MAX)
   depthBox.Text = tostring(state.depth)
+  depthLast = depthBox.Text
   saveState()
-end))
+end
 local statsLbl = label(250, 340, W - 260, 22, 11, C.gold)
 local statusLbl = label(10, 364, W - 20, 60, 12)
 statusLbl.TextYAlignment = Enum.TextYAlignment.Top
 local tab = make("TextButton", { Position = UDim2.new(1, -92, 0, 112), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
   BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "ORDER", Visible = false }, gui)
 
-local function runLoop()
-  guard.count, guard.ok = -1, false
-  note("mulai: %d target", (function() local n = 0 for _ in pairs(state.targets) do n = n + 1 end return n end)())
-  local lastHead
-  while current() and running do
-    local ok, err = pcall(E.step)
-    if not ok then st.status = "Error: " .. tostring(err) note("error: %s", tostring(err)) end
-    local head = st.status:gsub("%d[%d%.]*", "#")
-    if head ~= lastHead then lastHead = head note("%s", st.status) end
-    task.wait((st.sent or 0) > 0 and 0.2 or K.TICK)
-  end
-  if current() then st.status = "Berhenti. Antrean yang sudah masuk tetap diproduksi." end
-end
 local lastClick = 0
 table.insert(conns, startBtn.MouseButton1Click:Connect(function()
   if not current() or os.clock() - lastClick < 0.4 then return end
@@ -455,13 +501,12 @@ table.insert(conns, startBtn.MouseButton1Click:Connect(function()
   running = not running
   state.auto = running
   saveState()
-  if running then task.spawn(runLoop) end
 end))
 table.insert(conns, hideBtn.MouseButton1Click:Connect(function()
-  if current() then frame.Visible, tab.Visible = false, not UIS.KeyboardEnabled end
+  if current() then V.visible = false end
 end))
 table.insert(conns, tab.MouseButton1Click:Connect(function()
-  if current() then frame.Visible, tab.Visible = true, false end
+  if current() then V.visible = true end
 end))
 -- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
 -- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
@@ -516,7 +561,7 @@ table.insert(conns, UIS.InputBegan:Connect(function(input)
   if current() then K.hideKey.begin(input) end
 end))
 table.insert(conns, UIS.InputEnded:Connect(function(input)
-  if current() and K.hideKey.finish(input) then frame.Visible, tab.Visible = not frame.Visible, frame.Visible and not UIS.KeyboardEnabled end
+  if current() and K.hideKey.finish(input) then V.visible = not V.visible end
 end))
 table.insert(conns, UIS.WindowFocusReleased:Connect(function() K.hideKey.downAt = nil end))
 task.spawn(function()
@@ -537,7 +582,7 @@ G.BC_ORDER = { stop = stop }
 -- setelah rejoin: lanjut hanya kalau sebelumnya memang jalan (E.safe tetap menunggu pabrik termuat)
 if type(G.BC_RESUME) == "table" and G.BC_RESUME["order.lua"] then
   G.BC_RESUME["order.lua"] = nil
-  if state.auto then running = true task.spawn(runLoop) end
+  if state.auto then running = true end
 end
 task.spawn(function()
   while current() and gui.Parent do
@@ -548,24 +593,25 @@ task.spawn(function()
         pg.Visible = name == activeCat
         catBtns[name].BackgroundColor3 = name == activeCat and C.go or C.btn
       end
-      local snap = E.snapshot()
-      local queuedAll = 0
-      for _, n in pairs(snap.queued) do queuedAll = queuedAll + n end
-      statsLbl.Text = ("%d pabrik, antre %s"):format(snap.total, commas(queuedAll))
+      frame.Visible, tab.Visible = V.visible, not V.visible and not UIS.KeyboardEnabled
+      readDepth()
+      statsLbl.Text = V.stats
       for _, r in ipairs(rows) do
-        if (r.o.category or "Firearms") == activeCat then
-          local have, q, t = E.stock(r.o), snap.queued[r.o.id] or 0, state.targets[r.o.id] or 0
-          r.stock.Text, r.queue.Text = commas(have), commas(q)
-          r.stock.TextColor3 = t > 0 and have >= t and C.ok or C.text
-          r.queue.TextColor3 = t > 0 and have < t and have + q >= t and C.gold or C.dim
-          r.name.TextColor3 = E.why(r.o, snap.factories) and C.bad or C.text
+        readBox(r)
+        local d = r.category == activeCat and V.rows[r.id]
+        if d then
+          local t = state.targets[r.id] or 0
+          r.stock.Text, r.queue.Text = commas(d.have), commas(d.queued)
+          r.stock.TextColor3 = t > 0 and d.have >= t and C.ok or C.text
+          r.queue.TextColor3 = t > 0 and d.have < t and d.have + d.queued >= t and C.gold or C.dim
+          r.name.TextColor3 = d.blocked and C.bad or C.text
         end
       end
       if os.clock() - st.msgAt > 10 then st.msg = "" end
       statusLbl.Text = st.status .. (st.msg ~= "" and ("\n" .. st.msg) or "")
     end)
     if not ok then statusLbl.Text = "Error panel: " .. tostring(err) end
-    task.wait(0.5)
+    task.wait(0.2)
   end
 end)
 end
