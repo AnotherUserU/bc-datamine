@@ -69,7 +69,8 @@ local K = {
   SKIP_STAGES = { [13] = true },   -- Pertahanan: bukan bagian urutan biasa, lihat Q.defenseTick
   DEF_RECHECK = 120,        -- detik sebelum posisi pertahanan yang ditolak dicoba lagi
   REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
-  EARLY_POP = { Barracks = 25000 },   -- dipasang lebih awal dari tahapnya begitu penduduk segini (untuk capture tengah)
+  -- dipasang lebih awal dari tahapnya begitu penduduk >= pop, sebanyak n (Barracks: capture tengah; LMF: produksi)
+  EARLY = { Barracks = { pop = 25000, n = 1 }, LargeMilitaryFactory = { pop = 25000, n = 1 } },
   CPP_STARTER = 3,          -- CPP sebelum 4 Refinery (begitu semua Mine maks), supaya Refinery dapat listrik
   CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
   CPP_STAGE_MAX = 9,        -- lahan CPP tahap >= 10 masih ditempati gedung sementara
@@ -1411,6 +1412,16 @@ local function tick()
     table.sort(byStage, function(a, b) return a.stage < b.stage end)
     for i = 1, math.min(want, #byStage) do cppEarly[byStage[i]] = true end
   end
+  -- gedung pilihan user yang didahulukan: hanya yang jumlahnya belum terpenuhi
+  -- dan yang lahannya sudah terjangkau listrik (kalau tidak, seluruh antrean tahap ikut menunggu dia)
+  local early, energyList = {}, (sources())
+  for t, e in pairs(K.EARLY) do
+    local want = stat("Population") >= e.pop and e.n - countStanding(t) or 0
+    for _, it in ipairs(items) do
+      if want > 0 and it.t == t and not it.done
+        and ((cat(t) and cat(t).energyDemand or 0) == 0 or covered(energyList, it.u, it.v, true)) then early[it] = true want = want - 1 end
+    end
+  end
   local firstCpp = countStanding("CoalPowerPlant") == 0
   local group, groupOrder, locked, noSteel, heldCpp, coastal = {}, nil, 0, 0, 0, 0
   local heldRef = 0
@@ -1418,11 +1429,10 @@ local function tick()
   local sorted = {}
   for _, it in ipairs(items) do
     local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
-    local early = K.EARLY_POP[it.t] and stat("Population") >= K.EARLY_POP[it.t]
-    if not it.done and (it.stage == stage or pull or cppEarly[it] or early) then sorted[#sorted + 1] = it end
+    if not it.done and (it.stage == stage or pull or cppEarly[it] or early[it]) then sorted[#sorted + 1] = it end
   end
   local function order(it)
-    if K.EARLY_POP[it.t] and stat("Population") >= K.EARLY_POP[it.t] then return 0.5 end
+    if early[it] then return 0.5 end
     return (it.t == "CoalPowerPlant" and (firstCpp or gate or cppEarly[it])) and 0 or orderOf(it.t)
   end
   table.sort(sorted, function(a, b)
