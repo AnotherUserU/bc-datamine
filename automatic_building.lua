@@ -335,6 +335,62 @@ local function repackCoast(list)
   return newU, misfit
 end
 
+-- MODEL CONTOH (template) sebuah jenis gedung. Game mencarinya di WORKSPACE (RoadPlacement.findBestTemplate), dikirim
+-- server setelah RequestTemplate; PlacedDetail hanya berisi jenis yang sudah berdiri di server. Urutan: PlacedDetail,
+-- workspace, lalu gedung sejenis milik siapa pun yang sudah berdiri (putarannya dibalik dulu). Datanya disimpan karena
+-- model di workspace bisa hilang lagi. Yang tidak ketemu tidak dicari ulang selama TPL_RETRY (pencarian menahan loop).
+K.tpl, K.tplMiss, K.TPL_WAIT, K.TPL_RETRY = {}, {}, 8, 30
+function K.findTemplate(t)
+  local folder = RS:FindFirstChild("PlacedDetail")
+  local m = folder and folder:FindFirstChild(t)
+  if m and m:IsA("Model") and m:FindFirstChildWhichIsA("BasePart", true) then return m, 0, "PlacedDetail" end
+  for _, top in ipairs(workspace:GetChildren()) do
+    if top ~= Placed and top ~= workspace.Terrain and top.Name ~= "BCBlueprintPreview" then
+      local c = top.Name == t and top or top:FindFirstChild(t, true)
+      if c and c:IsA("Model") and c:GetAttribute("PlacementId") == nil and c:FindFirstChildWhichIsA("BasePart", true) then
+        return c, 0, "workspace"
+      end
+    end
+  end
+  for _, p in ipairs(Placed:GetChildren()) do
+    if p:GetAttribute("RoadTemplateName") == t and p:IsA("Model") and p:GetAttribute("UnderConstruction") ~= true
+      and p:GetAttribute("Destroyed") ~= true and p:FindFirstChildWhichIsA("BasePart", true) then
+      return p, tonumber(p:GetAttribute("RoadRotationDegrees")) or 0, "gedung berdiri"
+    end
+  end
+end
+function K.template(t)
+  if K.tpl[t] then return K.tpl[t] end
+  if os.clock() - (K.tplMiss[t] or -math.huge) < K.TPL_RETRY then return nil end
+  local m, r, src = K.findTemplate(t)
+  if not m then
+    local rem = RS:FindFirstChild("BuildTemplateInterestRemotes")
+    rem = rem and rem:FindFirstChild("RequestTemplate")
+    if rem then pcall(rem.FireServer, rem, t) end
+    local t0, old = os.clock(), st.status
+    st.status = "Memuat model " .. t .. "..."
+    while not m and os.clock() - t0 < K.TPL_WAIT and current() do
+      task.wait(0.5)
+      m, r, src = K.findTemplate(t)
+    end
+    st.status = old
+  end
+  if not m then
+    K.tplMiss[t] = os.clock()
+    note("model %s belum dikirim server, dicoba lagi %d detik lagi", t, K.TPL_RETRY)
+    return nil
+  end
+  local undo = CFrame.Angles(0, -math.rad(r), 0)
+  local ok, d = pcall(function()
+    local cf, size = m:GetBoundingBox()
+    return { pivot = undo * m:GetPivot().Rotation, bb = undo * cf.Rotation, size = size, ext = m:GetExtentsSize(), src = src }
+  end)
+  if not ok then K.tplMiss[t] = os.clock() note("model %s gagal dibaca: %s", t, tostring(d)) return nil end
+  K.tpl[t] = d
+  if src ~= "PlacedDetail" then note("model %s dari %s, ukuran %.1fx%.1f", t, src, d.size.X, d.size.Z) end
+  return d
+end
+
 -- Desalination: game meminta titik ANCHOR (tapak 7x34 yang harus di dalam plot), model digeser -plotAnchorOffset dari situ.
 -- Sudut dipilih supaya model menjulur ke arah laut, memperhitungkan putaran bawaan template.
 local function anchorOf(b)
@@ -342,9 +398,8 @@ local function anchorOf(b)
   local su, sv = transform(math.floor(b.u + 0.5), 606.5)
   local sea = Vector3.new(su - u, 0, sv - v).Unit
   local c = Catalog.GetItemByTemplateName(b.t)
-  local folder = RS:FindFirstChild("PlacedDetail")
-  local model = folder and folder:FindFirstChild(b.t)
-  local base = model and model:GetPivot().Rotation or CFrame.new()
+  local tpl = K.template(b.t)
+  local base = tpl and tpl.pivot or CFrame.new()
   local best, bestDot = 0, -math.huge
   for _, r in ipairs({ 0, 90, 180, 270 }) do
     local dir = (CFrame.Angles(0, math.rad(r), 0) * base):VectorToWorldSpace(-c.plotAnchorOffset)
@@ -362,17 +417,24 @@ local PORT_INSET = { MediumPort = 25, SmallPort = 24.5, ["Shipyard Drydock"] = 1
 -- rotasi port dari fungsi game sendiri (CoastSnap); nil = template belum termuat, jangan ditebak
 local function portRotation(t, u, v)
   local c = Catalog.GetItemByTemplateName(t)
-  local folder = RS:FindFirstChild("PlacedDetail")
-  local model = folder and folder:FindFirstChild(t)
-  if not model then
-    local r = RS:FindFirstChild("BuildTemplateInterestRemotes")
-    r = r and r:FindFirstChild("RequestTemplate")
-    if r then pcall(r.FireServer, r, t) end
-    model = folder and folder:WaitForChild(t, 6)
+  local tpl = K.template(t)
+  if not (c and tpl) then return nil end
+  -- CoastSnap hanya memanggil GetPivot() pada model, jadi cukup diberi putaran dasarnya
+  local ok, pos, rot = pcall(PlotUtil.CoastSnap, plot, toWorld(u, v), c.plotAnchorFootprint, { GetPivot = function() return tpl.pivot end })
+  rot = ok and tonumber(rot) or nil
+  if not rot then
+    if not K.tplMiss["rot" .. t] then K.tplMiss["rot" .. t] = true note("CoastSnap %s gagal: %s", t, tostring(pos)) end
+    return nil
   end
-  if not (c and model) then return nil end
-  local ok, _, rot = pcall(PlotUtil.CoastSnap, plot, toWorld(u, v), c.plotAnchorFootprint, model)
-  return ok and tonumber(rot) or nil
+  -- pemeriksaan sendiri: badan model (arah -plotAnchorOffset) harus menjulur ke laut, jangan sampai terbalik
+  local out = (CFrame.Angles(0, math.rad(rot), 0) * tpl.pivot):VectorToWorldSpace(-c.plotAnchorOffset)
+  local s1, s2 = toWorld(transform(300, K.PLOT)), toWorld(transform(300, 0))
+  local dot = out.Unit:Dot((s1 - s2).Unit)
+  if not K.tplMiss["dir" .. t] then
+    K.tplMiss["dir" .. t] = true
+    note("%s rotasi %d, arah ke laut %.2f (1 = tepat)", t, rot, dot)
+  end
+  return dot > 0.9 and rot or nil
 end
 
 local items, roads, stageTotal, previewList = {}, {}, {}, {}
@@ -666,17 +728,9 @@ local function footprint(t)
     footCache[t] = { math.ceil(fp.X), math.ceil(fp.Y) }
     return footCache[t][1], footCache[t][2]
   end
-  local folder = RS:FindFirstChild("PlacedDetail")
-  local model = folder and folder:FindFirstChild(t)
-  if not model then
-    local remotes = RS:FindFirstChild("BuildTemplateInterestRemotes")
-    local reqT = remotes and remotes:FindFirstChild("RequestTemplate")
-    if reqT then pcall(reqT.FireServer, reqT, t) end
-    model = folder and folder:WaitForChild(t, 6)
-  end
-  if not model then return nil end
-  local ok, size = pcall(model.GetExtentsSize, model)
-  if not ok then return nil end
+  local tpl = K.template(t)
+  if not tpl then return nil end
+  local size = tpl.ext
   footCache[t] = { math.max(1, math.floor(size.X + 0.7)), math.max(1, math.floor(size.Z + 0.7)) }
   return footCache[t][1], footCache[t][2]
 end
@@ -787,19 +841,11 @@ end
 -- Tapak nyata di plot (lebar u, dalam v) untuk putaran r. Game memutar gedung di ATAS putaran bawaan template
 -- (RoadPlacement: Angles(r) * template:GetPivot().Rotation), jadi r = 0 belum tentu menghasilkan tapak X x Z.
 function Q.extents(t, r)
-  local folder = RS:FindFirstChild("PlacedDetail")
-  local model = folder and folder:FindFirstChild(t)
-  if not model then
-    local remotes = RS:FindFirstChild("BuildTemplateInterestRemotes")
-    local req = remotes and remotes:FindFirstChild("RequestTemplate")
-    if req then pcall(req.FireServer, req, t) end
-    model = folder and folder:WaitForChild(t, 6)
-  end
-  if not model then return nil end
-  local cf, size = model:GetBoundingBox()
-  local base = cf.Rotation
+  local tpl = K.template(t)
+  if not tpl then return nil end
+  local base, size = tpl.bb, tpl.size
   local c = cat(t)
-  if c and c.worldAlignedRotation then base = model:GetPivot().Rotation:Inverse() * base end
+  if c and c.worldAlignedRotation then base = tpl.pivot:Inverse() * base end
   local rel = plot.CFrame.Rotation:Inverse() * CFrame.Angles(0, math.rad(r), 0) * base
   local x, y, z = rel.XVector, rel.YVector, rel.ZVector
   return math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z,
@@ -1465,7 +1511,7 @@ local function tick()
   local group, groupOrder, locked, noSteel, heldCpp, coastal = {}, nil, 0, 0, 0, 0
   local heldRef = 0
   local steelLeft, workersLeft, noWorker = steelStock, stat("WorkersAvailable"), 0
-  local workerLack, stuck = math.huge, nil
+  local workerLack, stuck, stuckModel = math.huge, nil, nil
   local sorted = {}
   for _, it in ipairs(items) do
     local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
@@ -1485,7 +1531,9 @@ local function tick()
       it.portRot = portRotation(it.t, it.u, it.v)
       if it.portRot then it.r = it.portRot end
     end
-    if it.port and not it.portRot and unlockedT(it.t) then coastal = coastal + 1
+    if it.port and not it.portRot and unlockedT(it.t) then
+      coastal = coastal + 1
+      stuckModel = it.t
     elseif not unlockedT(it.t) then locked = locked + 1
     elseif it.t == "CoalPowerPlant" and not gate and not cppEarly[it] and not (firstCpp and #group == 0) then heldCpp = heldCpp + 1
     elseif it.t == "MediumRefinery" and countStanding("CoalPowerPlant") < math.min(K.CPP_STARTER, totalOf("CoalPowerPlant")) then heldRef = heldRef + 1
@@ -1528,7 +1576,7 @@ local function tick()
     st.status = ("Fase 0: %s%s"):format(text, info)
     if #Q.jobs > 0 then note("fase 0: %s", text) Q.step() end
   elseif #group == 0 then
-    st.status = "Menunggu" .. info
+    st.status = "Menunggu" .. info .. (stuckModel and (" (" .. stuckModel .. ")") or "")
     if stuck then
       st.status = ("%s butuh %d pekerja, kurang %d%s"):format(stuck.t, cat(stuck.t).workersRequired, workerLack, info)
       if #Q.unblock("pekerja", stage, workerLack) > 0 then Q.step()
