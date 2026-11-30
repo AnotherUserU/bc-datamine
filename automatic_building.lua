@@ -92,7 +92,7 @@ local state = { rot = nil, mirror = false }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.STATE_FILE))
   if type(d) == "table" then state.rot, state.mirror, state.flip, state.temp = tonumber(d.rot), d.mirror == true, d.flip == true, d.temp end
-  if type(d) == "table" then state.auto, state.known = d.auto == true, tonumber(d.known) end
+  if type(d) == "table" then state.auto, state.known, state.light = d.auto == true, tonumber(d.known), d.light == true end
 end)
 local function saveState() pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end) end
 
@@ -1494,7 +1494,7 @@ end)
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCBlueprintBuild", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(340, 330), UDim2.new(0, 12, 0, 120)
+frame.Size, frame.Position = UDim2.fromOffset(340, 360), UDim2.new(0, 12, 0, 120)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(22, 24, 30), 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -1523,9 +1523,10 @@ local mirBtn = button(118, 68, 104, 26, "CERMIN")
 local seaBtn = button(226, 68, 104, 26, "DETEKSI LAUT")
 local prevBtn = button(10, 98, 158, 26, "PRATINJAU")
 local flipBtn = button(172, 98, 158, 26, "BALIK ARAH")
-local statsLbl = label(130, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
-local statusLbl = label(178, 44, 12)
-local logLbl = label(224, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
+local lightBtn = button(10, 128, 320, 26, "MODE RINGAN")
+local statsLbl = label(160, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
+local statusLbl = label(208, 44, 12)
+local logLbl = label(254, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
 local tab = Instance.new("TextButton")
 tab.Position, tab.Size, tab.Text, tab.Visible = UDim2.new(0, 12, 0, 120), UDim2.fromOffset(80, 26), "BUILD", false
 tab.BackgroundColor3, tab.TextColor3, tab.BorderSizePixel = Color3.fromRGB(22, 24, 30), Color3.new(1, 1, 1), 0
@@ -1584,6 +1585,29 @@ table.insert(conns, prevBtn.MouseButton1Click:Connect(function()
     clearPreview()
   end
 end))
+-- MODE RINGAN (white screen): dunia 3D tidak digambar + FPS dibatasi; pembangunan tetap jalan. Disimpan, jadi tetap
+-- nyala setelah dijalankan ulang / rejoin. Diterapkan dari loop panel, bukan dari thread tombol (batas capability).
+table.insert(conns, lightBtn.MouseButton1Click:Connect(function()
+  if not guard() then return end
+  state.light = not state.light
+  pcall(saveState)
+end))
+function Q.applyLight(on)
+  if Q.lightOn == on then return end
+  Q.lightOn = on
+  local ok, err = pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not on) end)
+  if setfpscap then pcall(setfpscap, on and 10 or 60) end
+  if on and previewOn then previewOn = false clearPreview() end
+  if not ok then note("mode ringan gagal: %s", tostring(err)) end
+end
+-- anti-AFK: Roblox menendang setelah 20 menit tanpa input
+table.insert(conns, lp.Idled:Connect(function()
+  pcall(function()
+    local vu = game:GetService("VirtualUser")
+    vu:CaptureController()
+    vu:ClickButton2(Vector2.new())
+  end)
+end))
 local function togglePanel()
   local show = not frame.Visible
   frame.Visible, tab.Visible = show, not show
@@ -1596,6 +1620,7 @@ end))
 gui.Parent = GUI_PARENT
 
 local function stop()
+  if Q.lightOn then pcall(Q.applyLight, false) end
   alive, running = false, false
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   pcall(clearPreview)
@@ -1607,7 +1632,7 @@ if not bp then
   st.status = "File " .. K.BP_FILE .. " belum ada di folder workspace executor."
 else
   -- langsung tampilkan pratinjau supaya posisi & arah laut bisa dicek sebelum MULAI
-  previewOn = true
+  previewOn = not state.light
   task.spawn(function()
     busyPrep = true
     local ok, err = pcall(prepare, false)
@@ -1674,6 +1699,9 @@ task.spawn(function()
       rotBtn.Text = "PUTAR: " .. (state.rot and (state.rot .. "°") or "auto")
       mirBtn.Text = "CERMIN: " .. (state.mirror and "ON" or "OFF")
       prevBtn.Text = busyPrep and "Menggambar..." or ("PRATINJAU: " .. (previewOn and "ON" or "OFF"))
+      Q.applyLight(state.light == true)
+      lightBtn.Text = "MODE RINGAN: " .. (state.light and "ON" or "OFF")
+      lightBtn.BackgroundColor3 = state.light and Color3.fromRGB(40, 150, 80) or Color3.fromRGB(55, 60, 75)
       flipBtn.Text = "BALIK ARAH: " .. (state.flip and "ON" or "OFF")
       statsLbl.Text = st.stats
       statusLbl.Text = st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "")
