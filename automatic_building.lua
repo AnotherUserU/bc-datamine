@@ -9,7 +9,8 @@
 --   * Urutan khusus: Coal Power Plant (50% blueprint sekaligus) dipasang setelah semua Mine level maks + 4 Medium Refinery
 --     (3 CPP pertama boleh sebelum Refinery, begitu Mine maks).
 --     Kalau belum ada listrik sama sekali, 1 Coal Power Plant terdekat dipasang dulu sebagai pemancing.
---   * Tahap Pertahanan (AA, drone, kantong missile) dilewati: butuh amunisi, dipasang belakangan.
+--   * Tahap Pertahanan (AA & drone) PALING AKHIR, setelah tahap 1-12 selesai, dan hanya sebanyak amunisi yang sudah
+--     diproduksi. Kantong missile tetap kosong (dipasang user sendiri).
 --   * Tiap putaran: kirim banyak sekaligus, lalu cocokkan ulang. Yang belum berdiri dicoba lagi dengan jeda
 --     yang makin panjang. Gedung yang butuh steel menunggu sampai stok steel cukup.
 -- Remote sama dengan game: BuildPlacementRemotes.PlaceBatch (gedung) dan PlaceRoad (tarikan jalan).
@@ -65,7 +66,8 @@ local K = {
   COAST_MATCH = 8,          -- stud: toleransi untuk gedung pantai (posisinya disesuaikan game ke garis pantai)
   RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
   RETRY_MAX = 180,
-  SKIP_STAGES = { [13] = true },   -- Pertahanan: dilewati dulu
+  SKIP_STAGES = { [13] = true },   -- Pertahanan: bukan bagian urutan biasa, lihat Q.defenseTick
+  DEF_RECHECK = 120,        -- detik sebelum posisi pertahanan yang ditolak dicoba lagi
   REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
   CPP_STARTER = 3,          -- CPP sebelum 4 Refinery (begitu semua Mine maks), supaya Refinery dapat listrik
   CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
@@ -374,6 +376,7 @@ end
 local items, roads, stageTotal, previewList = {}, {}, {}, {}
 local function buildLists()
   items, roads, stageTotal, previewList = {}, {}, {}, {}
+  K.defense = {}
   local swap = math.floor((state.rot or 0) / 90) % 2 == 1   -- putar 90/270: lebar & dalam bertukar
   pcall(scanCoast)
   local coastal = {}
@@ -393,6 +396,10 @@ local function buildLists()
     if swap then w, d = d, w end
     if not misfit then
       previewList[#previewList + 1] = { u = pu, v = pv, w = w, d = d, phase = b.phase, pocket = b.pocket, t = b.t }
+    end
+    -- pertahanan: hanya kantong yang jenis gedungnya jelas. Kantong missile (t kosong) tidak disentuh.
+    if not misfit and b.stage == 13 and b.t ~= "" then
+      K.defense[#K.defense + 1] = { t = b.t, u = pu, v = pv, w = w, d = d, r = transformRot(b.r), nextTry = 0 }
     end
     if not misfit and not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
@@ -798,11 +805,11 @@ function Q.extents(t, r)
 end
 -- putaran yang tapaknya cocok dengan w x d blueprint; nil = template belum termuat atau ukuran tidak cocok
 Q.fitSeen = {}
-function Q.fitRot(t, w, d, r)
+function Q.fitRot(t, w, d, r, tol)
   for _, add in ipairs({ 0, 180, 90, 270 }) do
     local try = (r + add) % 360
     local ok, ew, ed = pcall(Q.extents, t, try)
-    if ok and ew and math.abs(ew - w) <= 1 and math.abs(ed - d) <= 1 then
+    if ok and ew and math.abs(ew - w) <= (tol or 1) and math.abs(ed - d) <= (tol or 1) then
       local key = t .. ":" .. r
       if add ~= 0 and not Q.fitSeen[key] then
         Q.fitSeen[key] = true
@@ -893,7 +900,11 @@ function Q.step()
       if j.kind == "temp" and j.tries >= Q.TEMP_TRIES and os.clock() >= j.nextTry and hopeless then
         Q.bad[jobKey(j.t, j.u, j.v)] = true
         note("posisi sementara %s (%.0f,%.0f) diganti: %s", j.t, j.u, j.v, tostring(j.reason))
-      elseif j.tries >= 3 and (why:find("worker") or why:find("energy") or why:find("water") or why:find("steel")
+      elseif j.kind == "def" and j.tries >= Q.TEMP_TRIES and os.clock() >= j.nextTry then
+        -- pertahanan = pekerjaan terakhir: dilepas dari antrean supaya jenis lain tetap jalan, dicoba lagi nanti
+        if j.item then j.item.nextTry = os.clock() + K.DEF_RECHECK end
+        note("pertahanan %s (%.1f,%.1f) ditunda: %s", j.t, j.u, j.v, tostring(j.reason))
+      elseif j.tries >= 3 and (why:find("need %d") or why:find("worker") or why:find("energy") or why:find("water") or why:find("steel")
         or why:find("money") or why:find("city level")) then
         -- bukan posisinya yang salah, tapi PRASYARAT-nya. Dikembalikan ke daftar (bukan dilewati): prasyarat dikerjakan
         -- dulu, lalu gedung ini dikirim lagi. Kalau ditahan di antrean, house yang memberi pekerja ikut macet.
@@ -1281,6 +1292,68 @@ function Q.ownedModels()
   end
   return n
 end
+-- PERTAHANAN (tahap 13): dipanggil hanya setelah tahap 1-12 berdiri semua. Syarat per gedung dari game (RoadPlacement):
+-- atribut player deploymentStock.totalAttribute >= amount. true = semua sudah terisi.
+function Q.defenseTick()
+  for _, it in ipairs(K.defense) do
+    it.su, it.sv = snapAxis(it.u, it.w), snapAxis(it.v, it.d)
+    it.done = standing(it.t, it.su, it.sv, 0.9)
+  end
+  if #Q.jobs > 0 then
+    local clear = Q.step()
+    if not clear then st.status = "Pertahanan: " .. Q.summary() return false end
+  end
+  local stock, used, wait, sent, left, filled = {}, {}, {}, 0, 0, 0
+  for _, it in ipairs(K.defense) do
+    if not it.done then
+      local c = cat(it.t)
+      local dep = c and c.deploymentStock
+      if not rectFree(it.su, it.sv, it.w, it.d) then
+        filled = filled + 1          -- sudah ditempati gedung lain (mis. dipasang user sendiri)
+      else
+        left = left + 1
+        local why
+        if not c or not unlockedT(it.t) then
+          why = "terkunci"
+        else
+          local okL, lim = pcall(Catalog.GetPlacementLimit, c, lp)
+          if okL and lim and ownCount(it.t) + (used[it.t] or 0) >= lim then why = "batas " .. lim end
+        end
+        if not why and dep then
+          local a = dep.totalAttribute
+          if stock[a] == nil then stock[a] = tonumber(lp:GetAttribute(a)) or 0 end
+          if stock[a] < dep.amount then why = "kurang amunisi" end
+        end
+        if not why and stat("Money") < (c.cost or 0) then why = "kurang uang" end
+        if why then
+          local key = it.t .. " " .. why
+          wait[key] = (wait[key] or 0) + 1
+        elseif os.clock() >= it.nextTry and sent < K.SEND_LIMIT then
+          if dep then stock[dep.totalAttribute] = stock[dep.totalAttribute] - dep.amount end
+          used[it.t] = (used[it.t] or 0) + 1
+          local tol = math.min(1, math.abs(it.w - it.d) / 2 + 0.1)
+          Q.add("def", it.t, it.su, it.sv, Q.fitRot(it.t, it.w, it.d, it.r, tol) or it.r, 0.9, it.w, it.d)
+          Q.jobs[#Q.jobs].item = it
+          sent = sent + 1
+        end
+      end
+    end
+  end
+  local lines = {}
+  for k, n in pairs(wait) do lines[#lines + 1] = ("%dx %s"):format(n, k) end
+  table.sort(lines)
+  local info = table.concat(lines, ", ")
+  if info ~= Q.defInfo then
+    Q.defInfo = info
+    note("pertahanan: sisa %d, ditempati lain %d, menunggu: %s", left, filled, info ~= "" and info or "-")
+  end
+  if sent > 0 then
+    note("pertahanan: kirim %d", sent)
+    Q.step()
+  end
+  st.status = ("Pertahanan: sisa %d%s"):format(left, info ~= "" and (" | menunggu " .. info) or "")
+  return left == 0
+end
 local function tick()
   readOwn()
   local doneAll, totalAll, stageDone = 0, 0, {}
@@ -1308,9 +1381,10 @@ local function tick()
   local known = Q.ownedModels()
   if math.abs(known - (state.known or 0)) >= 50 then state.known = known saveState() end
   if not stage and roadMiss == 0 then
+    if not Q.defenseTick() then return end
     state.auto = false
     saveState()
-    st.status, running = "Blueprint selesai (tanpa tahap Pertahanan).", false
+    st.status, running = "Blueprint selesai. Kantong missile tinggal kamu isi sendiri.", false
     return
   end
   if roadMiss > 0 then
