@@ -5,6 +5,19 @@
 -- PP bertambah tiap 30 dtk (maks 500), jadi script menunggu PP cukup lalu shuffle lagi. Anti-AFK ikut aktif.
 -- Jalankan ulang = versi lama berhenti sendiri (atribut BCShuffleRun di folder GUI).
 if game.GameId ~= 10757247806 then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  G.BC_RELOAD["autoshuffle.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
 local G = (getgenv and getgenv()) or _G
 for _, env in ipairs({ G, _G }) do
   if env.BC_SHUFFLE then pcall(env.BC_SHUFFLE.stop) env.BC_SHUFFLE = nil end

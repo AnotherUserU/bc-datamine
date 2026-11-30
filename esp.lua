@@ -10,6 +10,19 @@
 -- Jalankan ulang = versi lama berhenti sendiri (tidak perlu rejoin): stop() lama dipanggil, panel + label lama
 -- dihapus, dan loop/handler mengecek token RUN; token berganti = berhenti.
 if game.GameId ~= 10757247806 then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  G.BC_RELOAD["esp.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
 local G = (getgenv and getgenv()) or _G
 for _, env in ipairs({ G, _G }) do
   if env.BC_ESP_INT then pcall(env.BC_ESP_INT.stop) env.BC_ESP_INT = nil end

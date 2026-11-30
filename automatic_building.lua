@@ -15,6 +15,19 @@
 -- Remote sama dengan game: BuildPlacementRemotes.PlaceBatch (gedung) dan PlaceRoad (tarikan jalan).
 -- Log: bc_bpbuild_log.txt. Home = buka/tutup panel. Jalankan ulang = versi lama berhenti.
 if game.GameId ~= 10757247806 then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  G.BC_RELOAD["automatic_building.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
 local G = (getgenv and getgenv()) or _G
 if G.BC_BPBUILD then pcall(G.BC_BPBUILD.stop) G.BC_BPBUILD = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
@@ -79,6 +92,7 @@ local state = { rot = nil, mirror = false }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.STATE_FILE))
   if type(d) == "table" then state.rot, state.mirror, state.flip, state.temp = tonumber(d.rot), d.mirror == true, d.flip == true, d.temp end
+  if type(d) == "table" then state.auto, state.known = d.auto == true, tonumber(d.known) end
 end)
 local function saveState() pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end) end
 
@@ -851,7 +865,10 @@ function Q.send(list)
   for _, j in ipairs(list) do
     entries[#entries + 1] = { t = j.t, p = toWorld(j.u, j.v), r = j.r }
     j.tries = j.tries + 1
+    -- dicatat SEBELUM dikirim: kalau putus di tengah jalan, gedung sementara ini tetap bisa dihapus nanti
+    if j.kind == "temp" and Q.placedTemp then Q.placedTemp(j) end
   end
+  if Q.saveNow then Q.saveNow() end
   if not pcall(PlaceBatch.FireServer, PlaceBatch, entries) then return end
   local t0 = os.clock()
   while not Q.response and os.clock() - t0 < 3 do task.wait(0.05) end
@@ -932,6 +949,8 @@ function Q.placedTemp(j)
   state.temp[jobKey(j.t, j.u, j.v)] = { t = j.t, u = j.u, v = j.v }
   tempDirty = true
 end
+
+function Q.saveNow() if tempDirty then tempDirty = false saveState() end end
 
 -- snap game: pusat tapak ganjil di .5, genap di bilangan bulat (dari pojok plot)
 local function snapAxis(x, size, fixed)
@@ -1253,6 +1272,13 @@ local function adoptTemp()
   note("gedung sementara lama yang diakui: %d", n)
 end
 
+function Q.ownedModels()
+  local n = 0
+  for _, m in ipairs(Placed:GetChildren()) do
+    if m:GetAttribute("PlacementOwnerUserId") == lp.UserId then n = n + 1 end
+  end
+  return n
+end
 local function tick()
   readOwn()
   local doneAll, totalAll, stageDone = 0, 0, {}
@@ -1276,7 +1302,12 @@ local function tick()
     totalAll, steelStock)
   st.stats = st.stats .. ("\nCity %d, penduduk %d, rumah %d/%d%s"):format(level, stat("Population"), houseResidents(),
     P0.HOUSE_TARGET, stage and ("\nTahap %d %s: %d/%d"):format(stage, stageName(stage), stageDone[stage] or 0, stageTotal[stage]) or "")
+  -- pengaman lanjut otomatis: jumlah model milikku yang terakhir terlihat
+  local known = Q.ownedModels()
+  if math.abs(known - (state.known or 0)) >= 50 then state.known = known saveState() end
   if not stage and roadMiss == 0 then
+    state.auto = false
+    saveState()
     st.status, running = "Blueprint selesai (tanpa tahap Pertahanan).", false
     return
   end
@@ -1508,9 +1539,11 @@ local function guard()
 end
 table.insert(conns, startBtn.MouseButton1Click:Connect(function()
   if not guard() then return end
-  if running then running = false st.status = "Menghentikan..." return end
+  Q.resuming = nil
+  if running then running = false state.auto = false pcall(saveState) st.status = "Menghentikan..." return end
   if not bp then st.status = "File " .. K.BP_FILE .. " tidak ada di folder workspace executor." return end
-  running = true
+  running, state.auto = true, true
+  pcall(saveState)
   st.status = "Mulai..."
   task.spawn(runLoop)
 end))
@@ -1582,6 +1615,56 @@ else
     st.status = ok and ("Pratinjau: rotasi %d, laut di sisi %s. %s"):format(
       state.rot or 0, SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, coastReport) or ("Gagal menyiapkan: " .. tostring(err))
   end)
+end
+-- ===== LANJUT OTOMATIS setelah rejoin (hanya kalau sebelumnya sedang membangun) =====
+-- Tunggu plot, tunggu kota selesai dimuat (jumlah model stabil dan minimal 90% dari yang terakhir tercatat), lalu
+-- pastikan laut di sisi yang sama dengan rotasi tersimpan. Kalau ragu: tidak membangun, beri tahu alasannya.
+function Q.autoCancel(fmt, ...)
+  Q.resuming = nil
+  st.status = "Lanjut otomatis DIBATALKAN: " .. fmt:format(...) .. " Cek pratinjau, lalu klik MULAI."
+  note("%s", st.status)
+end
+function Q.autoResume()
+  local t0, lastN, stableAt = os.clock(), -1, os.clock()
+  local need = math.max(1, math.floor((state.known or 1) * 0.9))
+  while true do
+    if not (current() and Q.resuming) or running then return end
+    plot = plot or PlotUtil.GetOwnedPlot(lp.UserId)
+    local n = Q.ownedModels()
+    if n ~= lastN then lastN, stableAt = n, os.clock() end
+    st.status = ("Lanjut otomatis: memuat kota %d/%d (klik MULAI untuk langsung jalan)"):format(n, need)
+    if plot and n >= need and os.clock() - stableAt >= 15 then break end
+    if os.clock() - t0 > 900 then return Q.autoCancel("kota baru termuat %d dari %d.", n, need) end
+    task.wait(1)
+  end
+  half = plot.Size * 0.5
+  local side, hits
+  for _ = 1, 10 do
+    for _, p in ipairs({ { 300, 640 }, { -40, 300 }, { 300, -40 }, { 640, 300 } }) do
+      task.spawn(pcall, lp.RequestStreamAroundAsync, lp, toWorld(p[1], p[2]), 5)
+    end
+    task.wait(3)
+    if not (current() and Q.resuming) or running then return end
+    side, hits = seaSide()
+    if side and hits >= 3 then break end
+  end
+  if not (side and hits >= 3) then return Q.autoCancel("sisi laut tidak terdeteksi.") end
+  if side.rot ~= state.rot then return Q.autoCancel("laut di sisi %s, blueprint tersimpan rotasi %d.", side.name, state.rot) end
+  note("lanjut otomatis setelah rejoin: %d model milikku termuat, laut di sisi %s", lastN, side.name)
+  while busyPrep and current() do task.wait(0.5) end
+  if running or not current() or not Q.resuming then return end
+  Q.resuming, running = nil, true
+  task.spawn(runLoop)
+end
+if type(G.BC_RESUME) == "table" and G.BC_RESUME["automatic_building.lua"] then
+  G.BC_RESUME["automatic_building.lua"] = nil
+  if bp and state.auto and state.rot then
+    Q.resuming = true
+    task.spawn(function()
+      local ok, err = pcall(Q.autoResume)
+      if not ok then Q.autoCancel("error %s.", tostring(err)) end
+    end)
+  end
 end
 task.spawn(function()
   while current() and gui.Parent do

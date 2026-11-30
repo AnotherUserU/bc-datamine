@@ -9,6 +9,19 @@
 --   bc_stats.txt     : nama | template | harga | steel | level | listrik | pekerja | air | jalan | ... | efek
 -- Bangunan yang sudah tercatat dilewati (bisa dicicil). Jalankan ulang = versi lama berhenti.
 if game.GameId ~= 10757247806 then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  G.BC_RELOAD["studs.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
 local G = (getgenv and getgenv()) or _G
 if G.BC_STUDS then pcall(G.BC_STUDS.stop) G.BC_STUDS = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

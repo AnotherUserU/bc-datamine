@@ -6,6 +6,20 @@
 -- Jalankan ulang = versi lama (termasuk script ESP/capture/shuffle terpisah) berhenti sendiri.
 -- Tombol: Insert/Delete = sembunyikan panel, "=" = MARK rudal, "-" = muat + scan ulang ESP.
 if game.GameId ~= 10757247806 then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  for _, n in ipairs({ "esp.lua", "autocapture.lua", "autoshuffle.lua" }) do G.BC_RELOAD[n] = nil end
+  G.BC_RELOAD["main.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
 local G = (getgenv and getgenv()) or _G
 for _, key in ipairs({ "BC_HUB", "BC_ESP_INT", "BC_CAPTURE", "BC_SHUFFLE" }) do
   for _, env in ipairs({ G, _G }) do

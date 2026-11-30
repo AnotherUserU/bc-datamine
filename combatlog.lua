@@ -6,6 +6,19 @@
 -- dan menunggu game selesai dimuat. Jalankan lagi = logger lama dimatikan dulu.
 local GAME_ID, OUT_DIR, FLUSH_EVERY, MAX_DEPTH = 10757247806, "bccombat", 5, 4
 if game.GameId ~= GAME_ID then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  G.BC_RELOAD["combatlog.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
 if not game:IsLoaded() then game.Loaded:Wait() end
 local RS = game:GetService("ReplicatedStorage")
 RS:WaitForChild("PatriotRemotes", 60)
