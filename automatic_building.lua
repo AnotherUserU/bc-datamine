@@ -6,7 +6,7 @@
 --   * Bisa diputar 0/90/180/270 + cermin supaya sisi laut blueprint cocok dengan plot. Sisi laut dideteksi
 --     otomatis saat script dibuka (tombol LAUT untuk mendeteksi ulang).
 --   * Jalan dipasang dengan TARIK (seperti tool Line di game, sampai 128 ubin sekali tarik).
---   * Urutan khusus: Coal Power Plant baru dipasang setelah semua Mine + 4 Medium Refinery berdiri.
+--   * Urutan khusus: Coal Power Plant (50% blueprint sekaligus) dipasang setelah semua Mine level maks + 1 Medium Refinery.
 --     Kalau belum ada listrik sama sekali, 1 Coal Power Plant terdekat dipasang dulu sebagai pemancing.
 --   * Tahap Pertahanan (AA, drone, kantong missile) dilewati: butuh amunisi, dipasang belakangan.
 --   * Tiap putaran: kirim banyak sekaligus, lalu cocokkan ulang. Yang belum berdiri dicoba lagi dengan jeda
@@ -52,7 +52,9 @@ local K = {
   RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
   RETRY_MAX = 180,
   SKIP_STAGES = { [13] = true },   -- Pertahanan: dilewati dulu
-  REFINERY_BEFORE_CPP = 4,
+  REFINERY_BEFORE_CPP = 1,  -- + semua Mine level maks
+  CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
+  CPP_STAGE_MAX = 9,        -- lahan CPP tahap >= 10 masih ditempati gedung sementara
   KEY_PANEL = Enum.KeyCode.Home,
 }
 
@@ -976,7 +978,7 @@ local function freePositions(lot, t)
 end
 
 -- pasang sampai `count` layanan di posisi kosong terdekat ke (u,v)
-local function placeService(t, u, v, count)
+local function placeService(t, u, v, count, anywhere)
   local c = cat(t)
   if not (c and canBuildT(t) and footprint(t)) then return 0 end
   local okL, lim = pcall(Catalog.GetPlacementLimit, c, lp)
@@ -994,7 +996,7 @@ local function placeService(t, u, v, count)
   for _, s in ipairs(sorted) do
     if n >= count then break end
     -- di luar jangkauan tidak ada gunanya untuk titik (u,v) ini
-    if math.sqrt(s.d) > range * 0.95 then break end
+    if not anywhere and math.sqrt(s.d) > range * 0.95 then break end
     for _, pos in ipairs(freePositions(s.lot, t)) do
       if n < count then
         Q.add("temp", t, pos.u, pos.v, 0)
@@ -1005,13 +1007,15 @@ local function placeService(t, u, v, count)
   if n > 0 then note("sementara: %d x %s dekat (%.0f, %.0f)", n, t, u, v) end
   return n
 end
-local function generatorsFor(u, v, needEnergy)
+local function generatorsFor(u, v, needEnergy, anywhere)
   local total = 0
   for _, g in ipairs(P0.GENERATORS) do
     if needEnergy <= 0 then break end
-    if canBuildT(g) then
+    -- malam: panel surya tidak menghasilkan listrik, menambahnya percuma
+    local night = cat(g) and cat(g).solarEnergy and game:GetService("Lighting"):GetAttribute("IsNight") == true
+    if not night and canBuildT(g) then
       local supply = math.max(1, cat(g).energySupply or 1)
-      local n = placeService(g, u, v, math.min(P0.MAX_GEN, math.ceil(needEnergy / supply)))
+      local n = placeService(g, u, v, math.min(P0.MAX_GEN, math.ceil(needEnergy / supply)), anywhere)
       needEnergy, total = needEnergy - n * supply, total + n
     end
   end
@@ -1041,6 +1045,8 @@ local function phase0()
   local wantHouse = houseRes < P0.HOUSE_TARGET
   local energy, water, globalWater = sources()
   local energyLeft = stat("EnergyAvailable") - P0.ENERGY_MARGIN
+  -- jatah listrik Medium Refinery pertama (pembuka CPP) jangan dihabiskan hunian sementara
+  if countStanding("MediumRefinery") == 0 then energyLeft = energyLeft - 260 end
   -- warga belum terlayani: hitung jumlah Water Tower yang benar-benar kurang (200 warga per tower)
   local unsupported = tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0
   if unsupported > 0 and lots[1] then
@@ -1109,11 +1115,39 @@ local function prepareBlueprint(list)
         needW and "air" or "listrik")
     end
   end
-  local lack = demand - (stat("EnergyAvailable") - P0.ENERGY_MARGIN)
-  if lack > 0 and list[1] and stat("CityLevel") < 5 then
-    if generatorsFor(list[1].u, list[1].v, lack) > 0 then return true, "menambah listrik" end
+  -- kapasitas: kirim hanya sebanyak listrik yang ada; yang tidak kebagian menunggu (tidak dilewati)
+  local left, fit = stat("EnergyAvailable"), {}
+  for _, it in ipairs(list) do
+    local c = cat(it.t)
+    local need = c and c.energyDemand or 0
+    if need <= 0 or need <= left then fit[#fit + 1] = it left = left - need end
   end
-  return false
+  if #fit == #list then return false end
+  if #fit > 0 then
+    for i = #list, 1, -1 do list[i] = fit[i] end
+    return false
+  end
+  local lack, building = (cat(list[1].t).energyDemand or 0) + P0.ENERGY_MARGIN - stat("EnergyAvailable"), 0
+  for _, g in ipairs(P0.GENERATORS) do
+    for _, l in pairs(own[g] or {}) do for _, p in ipairs(l) do
+      if not p.ready then building = building + (cat(g).energySupply or 0) end
+    end end
+  end
+  local cpp, fueled = 0, 0
+  for _, l in pairs(own.CoalPowerPlant or {}) do for _, p in ipairs(l) do
+    cpp = cpp + 1
+    if p.model:GetAttribute("CoalFuelAvailable") == true then fueled = fueled + 1 end
+  end end
+  if os.clock() - (Q.energyNote or -99) > 20 then
+    Q.energyNote = os.clock()
+    note("listrik: tersedia %d, kapasitas %d, terpakai %d | CPP %d (%d berbahan bakar) | Solar %d, Wind %d | malam %s", stat("EnergyAvailable"),
+      stat("EnergyCapacity"), stat("EnergyUsed"), cpp, fueled, ownCount("SolarPanel"), ownCount("WindTurbine"),
+      tostring(game:GetService("Lighting"):GetAttribute("IsNight")))
+  end
+  if stat("CityLevel") < 5 and lack > building and generatorsFor(list[1].u, list[1].v, lack - building, true) > 0 then
+    return true, "menambah listrik untuk " .. list[1].t, true
+  end
+  return true, ("%s menunggu listrik (kurang %d)"):format(list[1].t, math.max(0, lack)), true
 end
 
 local function blueprintPop()
@@ -1212,7 +1246,7 @@ local function tick()
     if it.done then doneAll = doneAll + 1 stageDone[it.stage] = (stageDone[it.stage] or 0) + 1 end
   end
   adoptTemp()
-  upgradeMines()
+  local mineMax, mineTotal = upgradeMines()
   local level = stat("CityLevel")
   if level >= 5 and blueprintPop() >= P0.CLEAN_POP then pcall(cleanupTemp) end
   pcall(cleanBlockingRoads)
@@ -1240,17 +1274,26 @@ local function tick()
   if not clear then st.status = Q.summary() return end
   if not stage then return end
   -- 2. BLUEPRINT: hanya kelompok urutan terendah yang belum lengkap (kelompok berikutnya menunggu)
-  local gate = countStanding("Mine") >= totalOf("Mine")
+  local gate = countStanding("Mine") >= totalOf("Mine") and mineTotal > 0 and mineMax >= mineTotal
     and countStanding("MediumRefinery") >= math.min(K.REFINERY_BEFORE_CPP, totalOf("MediumRefinery"))
+  local cppEarly = {}
+  if gate then
+    local byStage, want = {}, math.ceil(totalOf("CoalPowerPlant") * K.CPP_EARLY) - countStanding("CoalPowerPlant")
+    for _, it in ipairs(items) do
+      if it.t == "CoalPowerPlant" and not it.done and it.stage <= K.CPP_STAGE_MAX then byStage[#byStage + 1] = it end
+    end
+    table.sort(byStage, function(a, b) return a.stage < b.stage end)
+    for i = 1, math.min(want, #byStage) do cppEarly[byStage[i]] = true end
+  end
   local firstCpp = countStanding("CoalPowerPlant") == 0
   local group, groupOrder, locked, noSteel, heldCpp, coastal = {}, nil, 0, 0, 0, 0
   local steelLeft, workersLeft, noWorker = steelStock, stat("WorkersAvailable"), 0
   local sorted = {}
   for _, it in ipairs(items) do
     local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
-    if not it.done and (it.stage == stage or pull) then sorted[#sorted + 1] = it end
+    if not it.done and (it.stage == stage or pull or cppEarly[it]) then sorted[#sorted + 1] = it end
   end
-  local function order(it) return (firstCpp and it.t == "CoalPowerPlant") and 0 or orderOf(it.t) end
+  local function order(it) return (it.t == "CoalPowerPlant" and (firstCpp or gate)) and 0 or orderOf(it.t) end
   table.sort(sorted, function(a, b)
     if order(a) ~= order(b) then return order(a) < order(b) end
     return a.stage < b.stage
@@ -1275,7 +1318,7 @@ local function tick()
   local info = ("%s%s%s%s%s"):format(noWorker > 0 and (" | %d tunggu pekerja"):format(noWorker) or "", locked > 0 and (" | %d terkunci"):format(locked) or "", noSteel > 0 and (" | %d tunggu steel"):format(noSteel) or "",
     heldCpp > 0 and (" | %d CPP tunggu Mine+Refinery"):format(heldCpp) or "", coastal > 0 and (" | %d port/dock menunggu template termuat"):format(coastal) or "")
   if #group > 0 then
-    local wait, why = prepareBlueprint(group)
+    local wait, why, short = prepareBlueprint(group)
     if not wait then
       for _, it in ipairs(group) do
         local r = it.r
@@ -1289,6 +1332,7 @@ local function tick()
     end
     st.status = tostring(why) .. info
     if Q.count("temp") > 0 then Q.step() return end
+    if short then return end   -- listrik kurang: jangan tambah hunian sementara yang malah memakan listrik
   end
   -- 3. FASE 0: penduduk & city level (syarat untuk yang terkunci / butuh pekerja)
   if level < 5 then
