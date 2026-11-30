@@ -755,8 +755,85 @@ end
 -- penolakan server jelas milik gedung itu (jawaban borongan hanya memuat satu alasan untuk semuanya).
 local Q = { jobs = {}, bad = {}, VERIFY = 6, SINGLES = 8, TEMP_TRIES = 5, response = nil }
 local function jobKey(t, u, v) return ("%s@%.1f:%.1f"):format(t, u, v) end
-function Q.add(kind, t, u, v, r, tol)
-  Q.jobs[#Q.jobs + 1] = { kind = kind, t = t, u = u, v = v, r = r or 0, tol = tol or K.MATCH, tries = 0, nextTry = 0 }
+function Q.add(kind, t, u, v, r, tol, w, d)
+  Q.jobs[#Q.jobs + 1] = { kind = kind, t = t, u = u, v = v, r = r or 0, w = w, d = d, tol = tol or K.MATCH, tries = 0, nextTry = 0 }
+end
+-- Tapak nyata di plot (lebar u, dalam v) untuk putaran r. Game memutar gedung di ATAS putaran bawaan template
+-- (RoadPlacement: Angles(r) * template:GetPivot().Rotation), jadi r = 0 belum tentu menghasilkan tapak X x Z.
+function Q.extents(t, r)
+  local folder = RS:FindFirstChild("PlacedDetail")
+  local model = folder and folder:FindFirstChild(t)
+  if not model then
+    local remotes = RS:FindFirstChild("BuildTemplateInterestRemotes")
+    local req = remotes and remotes:FindFirstChild("RequestTemplate")
+    if req then pcall(req.FireServer, req, t) end
+    model = folder and folder:WaitForChild(t, 6)
+  end
+  if not model then return nil end
+  local cf, size = model:GetBoundingBox()
+  local base = cf.Rotation
+  local c = cat(t)
+  if c and c.worldAlignedRotation then base = model:GetPivot().Rotation:Inverse() * base end
+  local rel = plot.CFrame.Rotation:Inverse() * CFrame.Angles(0, math.rad(r), 0) * base
+  local x, y, z = rel.XVector, rel.YVector, rel.ZVector
+  return math.abs(x.X) * size.X + math.abs(y.X) * size.Y + math.abs(z.X) * size.Z,
+    math.abs(x.Z) * size.X + math.abs(y.Z) * size.Y + math.abs(z.Z) * size.Z
+end
+-- putaran yang tapaknya cocok dengan w x d blueprint; nil = template belum termuat atau ukuran tidak cocok
+Q.fitSeen = {}
+function Q.fitRot(t, w, d, r)
+  for _, add in ipairs({ 0, 180, 90, 270 }) do
+    local try = (r + add) % 360
+    local ok, ew, ed = pcall(Q.extents, t, try)
+    if ok and ew and math.abs(ew - w) <= 1 and math.abs(ed - d) <= 1 then
+      local key = t .. ":" .. r
+      if add ~= 0 and not Q.fitSeen[key] then
+        Q.fitSeen[key] = true
+        note("putaran %s dikoreksi %d -> %d supaya tapaknya %.0fx%.0f", t, r, try, w, d)
+      end
+      return try
+    end
+  end
+  local ok, ew, ed = pcall(Q.extents, t, r)
+  if not Q.fitSeen[t] then
+    Q.fitSeen[t] = true
+    note("tapak %s tidak cocok: blueprint %.1fx%.1f, model %s", t, w, d,
+      ok and ew and ("%.1fx%.1f"):format(ew, ed) or "belum termuat")
+  end
+  return nil
+end
+-- apa yang menempati lahan gedung blueprint ini? Dicatat ke log; gedung SEMENTARA yang tercatat dihapus, lainnya tidak.
+function Q.blockers(j)
+  if not (j.w and j.d) then return end
+  local params = OverlapParams.new()
+  params.FilterType = Enum.RaycastFilterType.Include
+  params.FilterDescendantsInstances = { Placed }
+  local okE, ew, ed = pcall(Q.extents, j.t, j.r)
+  local ok, parts = pcall(workspace.GetPartBoundsInBox, workspace, CFrame.new(toWorld(j.u, j.v)) * plot.CFrame.Rotation,
+    Vector3.new((okE and ew or j.w) - 0.25, 120, (okE and ed or j.d) - 0.25), params)
+  local seen, names, victims = {}, {}, {}
+  for _, part in ipairs(ok and parts or {}) do
+    local m = part
+    while m and m.Parent ~= Placed do m = m.Parent end
+    if m and not seen[m] then
+      seen[m] = true
+      local t = tostring(m:GetAttribute("RoadTemplateName"))
+      local mu, mv = toLocal(Vector3.new(tonumber(m:GetAttribute("RoadGridX")) or 0, 0, tonumber(m:GetAttribute("RoadGridZ")) or 0))
+      local mine, isTemp = m:GetAttribute("PlacementOwnerUserId") == lp.UserId, false
+      for _, rec in pairs(state.temp) do
+        if rec.t == t and math.abs(rec.u - mu) < 0.6 and math.abs(rec.v - mv) < 0.6 then isTemp = true end
+      end
+      if mine and isTemp then victims[#victims + 1] = m end
+      if #names < 6 then names[#names + 1] = ("%s@%.1f,%.1f%s"):format(t, mu, mv, mine and (isTemp and " (sementara)" or "") or " (bukan milikmu)") end
+    end
+  end
+  note("penghalang %s (%.1f,%.1f) r%d tapak %s: %s", j.t, j.u, j.v, j.r, okE and ew and ("%.1fx%.1f"):format(ew, ed) or "?",
+    #names > 0 and table.concat(names, ", ") or "tidak ada model di lahan itu")
+  local remote = Remotes:FindFirstChild("DeleteSelection")
+  if #victims > 0 and #victims <= 40 and remote then
+    note("hapus %d gedung sementara yang menghalangi", #victims)
+    pcall(remote.FireServer, remote, victims)
+  end
 end
 function Q.count(kind)
   local n = 0
@@ -825,6 +902,7 @@ function Q.step()
     Q.send({ j })
     if j.tries == 3 or j.tries % 10 == 0 then
       note("BELUM BERDIRI %s (%.1f,%.1f) percobaan %d: %s", j.t, j.u, j.v, j.tries, tostring(j.reason or "diterima server, model belum muncul"))
+      if j.kind == "bp" and tostring(j.reason):lower():find("occupied") then pcall(Q.blockers, j) end
     end
   end
   -- yang paling lama macet dipindah ke belakang supaya semua kebagian giliran
@@ -1199,7 +1277,11 @@ local function tick()
   if #group > 0 then
     local wait, why = prepareBlueprint(group)
     if not wait then
-      for _, it in ipairs(group) do Q.add("bp", it.t, it.u, it.v, it.r, it.coast and K.COAST_MATCH or nil) end
+      for _, it in ipairs(group) do
+        local r = it.r
+        if not it.port and it.t ~= "WaterDesalinationPlant" then r = Q.fitRot(it.t, it.w, it.d, it.r) or it.r end
+        Q.add("bp", it.t, it.u, it.v, r, it.coast and K.COAST_MATCH or nil, it.w, it.d)
+      end
       note("tahap %d: kirim %d (%s)%s", stage, #group, group[1].t, info)
       Q.step()
       st.status = ("Membangun tahap %d: %s x%d%s"):format(stage, group[1].t, #group, info)
