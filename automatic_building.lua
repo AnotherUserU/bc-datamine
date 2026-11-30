@@ -334,6 +334,26 @@ local function anchorOf(b)
   if math.abs(sea.Z) > 0.5 then w, d = 34, 7 end
   return u, v, w, d, best
 end
+-- Port & drydock: yang dikirim bukan titik tengah model, tapi titik di darat sejauh ini dari tepi laut. Diukur dari
+-- port pemain lain yang sudah berdiri (30 Nov): badan modelnya sendiri cuma 0,5-1 stud di darat, jadi lahan di
+-- belakangnya tetap boleh diisi gedung.
+local PORT_INSET = { MediumPort = 25, SmallPort = 24.5, ["Shipyard Drydock"] = 13.5 }
+-- rotasi port dari fungsi game sendiri (CoastSnap); nil = template belum termuat, jangan ditebak
+local function portRotation(t, u, v)
+  local c = Catalog.GetItemByTemplateName(t)
+  local folder = RS:FindFirstChild("PlacedDetail")
+  local model = folder and folder:FindFirstChild(t)
+  if not model then
+    local r = RS:FindFirstChild("BuildTemplateInterestRemotes")
+    r = r and r:FindFirstChild("RequestTemplate")
+    if r then pcall(r.FireServer, r, t) end
+    model = folder and folder:WaitForChild(t, 6)
+  end
+  if not (c and model) then return nil end
+  local ok, _, rot = pcall(PlotUtil.CoastSnap, plot, toWorld(u, v), c.plotAnchorFootprint, model)
+  return ok and tonumber(rot) or nil
+end
+
 local items, roads, stageTotal, previewList = {}, {}, {}, {}
 local function buildLists()
   items, roads, stageTotal, previewList = {}, {}, {}, {}
@@ -360,10 +380,12 @@ local function buildLists()
     if not misfit and not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
       local r = transformRot(b.r)
+      local port = PORT_INSET[b.t]
+      if port then u, v = transform(b.u, K.PLOT - port) end
       if b.t == "WaterDesalinationPlant" then u, v, w, d, r = anchorOf(b) end
       -- gedung pantai (sebagian di laut) digeser game saat ditempel ke pantai -> dicocokkan lebih longgar
       local coast = (tonumber(b.v) or 0) + (tonumber(b.d) or 0) / 2 > 600.5
-      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, coast = coast and b.t ~= "WaterDesalinationPlant", r = r, stage = b.stage, tries = 0, nextTry = 0,
+      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, coast = coast and not port and b.t ~= "WaterDesalinationPlant", port = port ~= nil, r = r, stage = b.stage, tries = 0, nextTry = 0,
         steel = (function() local ok, s = pcall(Catalog.GetSteelCost, b.t) return ok and s or 0 end)() }
       stageTotal[b.stage] = (stageTotal[b.stage] or 0) + 1
     end
@@ -497,7 +519,7 @@ local function cleanBlockingRoads()
       local ru, rv = key:match("^(%-?%d+):(%-?%d+)$")
       ru, rv = tonumber(ru), tonumber(rv)
       for _, it in ipairs(items) do
-        if not it.done and math.abs(it.u - ru) < it.w / 2 + 1 and math.abs(it.v - rv) < it.d / 2 + 1 then
+        if not it.done and not it.port and math.abs(it.u - ru) < it.w / 2 + 1 and math.abs(it.v - rv) < it.d / 2 + 1 then
           victims[#victims + 1] = model
           break
         end
@@ -1157,7 +1179,11 @@ local function tick()
   end)
   for _, it in ipairs(sorted) do
     local c = cat(it.t)
-    if c and c.seaFacing then coastal = coastal + 1
+    if it.port and not it.portRot and unlockedT(it.t) then
+      it.portRot = portRotation(it.t, it.u, it.v)
+      if it.portRot then it.r = it.portRot end
+    end
+    if it.port and not it.portRot and unlockedT(it.t) then coastal = coastal + 1
     elseif not unlockedT(it.t) then locked = locked + 1
     elseif it.t == "CoalPowerPlant" and not gate and not (firstCpp and #group == 0) then heldCpp = heldCpp + 1
     elseif it.steel > steelLeft then noSteel = noSteel + 1
@@ -1169,7 +1195,7 @@ local function tick()
     end
   end
   local info = ("%s%s%s%s%s"):format(noWorker > 0 and (" | %d tunggu pekerja"):format(noWorker) or "", locked > 0 and (" | %d terkunci"):format(locked) or "", noSteel > 0 and (" | %d tunggu steel"):format(noSteel) or "",
-    heldCpp > 0 and (" | %d CPP tunggu Mine+Refinery"):format(heldCpp) or "", coastal > 0 and (" | %d port/dock DITAHAN: blueprint belum memberi darat 48/26 stud"):format(coastal) or "")
+    heldCpp > 0 and (" | %d CPP tunggu Mine+Refinery"):format(heldCpp) or "", coastal > 0 and (" | %d port/dock menunggu template termuat"):format(coastal) or "")
   if #group > 0 then
     local wait, why = prepareBlueprint(group)
     if not wait then

@@ -87,6 +87,28 @@ for _, m in ipairs(kids) do
       near < math.huge and ("%.1f"):format(near) or "-", n48)
   end
 end
+-- KALIBRASI: hasil hitungan game (CoastSnap) vs posisi & rotasi asli bangunan yang sudah berdiri
+local PlotUtil = require(RS:WaitForChild("PlotUtil"))
+local folder = RS:FindFirstChild("PlacedDetail")
+for _, m in ipairs(kids) do
+  local t = m:GetAttribute("RoadTemplateName")
+  local plot = WANT[t] and ownerPlot(m:GetAttribute("PlacementOwnerUserId"))
+  local tpl = folder and folder:FindFirstChild(t or "")
+  if plot then
+    local g = Vector3.new(tonumber(m:GetAttribute("RoadGridX")) or 0, 0, tonumber(m:GetAttribute("RoadGridZ")) or 0)
+    local rot = tonumber(m:GetAttribute("RoadRotationDegrees")) or 0
+    local l = plot.CFrame:PointToObjectSpace(g)
+    local c = Catalog.GetItemByTemplateName(t)
+    local x0, x1, z0, z1 = span(m, plot)
+    local base = tpl and tpl:GetPivot().Rotation or CFrame.new()
+    local off = c.plotAnchorOffset and plot.CFrame:VectorToObjectSpace((CFrame.Angles(0, math.rad(rot), 0) * base):VectorToWorldSpace(-c.plotAnchorOffset)) or Vector3.zero
+    local ok, pos, r2 = pcall(PlotUtil.CoastSnap, plot, g, c.plotAnchorFootprint, tpl)
+    local pl = ok and pos and plot.CFrame:PointToObjectSpace(pos)
+    out("KAL %s | plot look %.0f,%.0f | lokal grid %.1f,%.1f rot %d | CoastSnap %s rot %s | badan x %.1f..%.1f z %.1f..%.1f | arah offset hitungan %.0f,%.0f vs asli %.1f,%.1f | template %s",
+      t, plot.CFrame.LookVector.X, plot.CFrame.LookVector.Z, l.X, l.Z, rot, pl and ("%.1f,%.1f"):format(pl.X, pl.Z) or "-", tostring(r2),
+      x0, x1, z0, z1, off.X, off.Z, (x0 + x1) / 2 - l.X, (z0 + z1) / 2 - l.Z, tpl and "ada" or "TIDAK ADA")
+  end
+end
 for t in pairs(WANT) do
   local c = Catalog.GetItemByTemplateName(t)
   out("[%s] terbaca %d | katalog SEKARANG: anchor %s, offset %s, seaFacing %s", t, seen[t] or 0,
