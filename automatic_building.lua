@@ -74,7 +74,7 @@ end
 local state = { rot = nil, mirror = false }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.STATE_FILE))
-  if type(d) == "table" then state.rot, state.mirror, state.flip = tonumber(d.rot), d.mirror == true, d.flip == true end
+  if type(d) == "table" then state.rot, state.mirror, state.flip, state.temp = tonumber(d.rot), d.mirror == true, d.flip == true, d.temp end
 end)
 local function saveState() pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end) end
 
@@ -314,6 +314,26 @@ local function repackCoast(list)
   return newU, misfit
 end
 
+-- Desalination: game meminta titik ANCHOR (tapak 7x34 yang harus di dalam plot), model digeser -plotAnchorOffset dari situ.
+-- Sudut dipilih supaya model menjulur ke arah laut, memperhitungkan putaran bawaan template.
+local function anchorOf(b)
+  local u, v = transform(math.floor(b.u + 0.5), 596.5)
+  local su, sv = transform(math.floor(b.u + 0.5), 606.5)
+  local sea = Vector3.new(su - u, 0, sv - v).Unit
+  local c = Catalog.GetItemByTemplateName(b.t)
+  local folder = RS:FindFirstChild("PlacedDetail")
+  local model = folder and folder:FindFirstChild(b.t)
+  local base = model and model:GetPivot().Rotation or CFrame.new()
+  local best, bestDot = 0, -math.huge
+  for _, r in ipairs({ 0, 90, 180, 270 }) do
+    local dir = (CFrame.Angles(0, math.rad(r), 0) * base):VectorToWorldSpace(-c.plotAnchorOffset)
+    local dot = plot.CFrame:VectorToObjectSpace(dir):Dot(sea)
+    if dot > bestDot then best, bestDot = r, dot end
+  end
+  local w, d = 7, 34
+  if math.abs(sea.Z) > 0.5 then w, d = 34, 7 end
+  return u, v, w, d, best
+end
 local items, roads, stageTotal, previewList = {}, {}, {}, {}
 local function buildLists()
   items, roads, stageTotal, previewList = {}, {}, {}, {}
@@ -339,9 +359,11 @@ local function buildLists()
     end
     if not misfit and not b.pocket and b.t ~= "" and not K.SKIP_STAGES[b.stage] then
       local u, v = transform(b.u, b.v)
+      local r = transformRot(b.r)
+      if b.t == "WaterDesalinationPlant" then u, v, w, d, r = anchorOf(b) end
       -- gedung pantai (sebagian di laut) digeser game saat ditempel ke pantai -> dicocokkan lebih longgar
       local coast = (tonumber(b.v) or 0) + (tonumber(b.d) or 0) / 2 > 600.5
-      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, coast = coast, r = transformRot(b.r), stage = b.stage, tries = 0, nextTry = 0,
+      items[#items + 1] = { t = b.t, u = u, v = v, w = w, d = d, coast = coast and b.t ~= "WaterDesalinationPlant", r = r, stage = b.stage, tries = 0, nextTry = 0,
         steel = (function() local ok, s = pcall(Catalog.GetSteelCost, b.t) return ok and s or 0 end)() }
       stageTotal[b.stage] = (stageTotal[b.stage] or 0) + 1
     end
@@ -483,6 +505,7 @@ local function cleanBlockingRoads()
     end
   end
   if #victims == 0 then return 0 end
+  if #victims > 150 then note("TIDAK menghapus %d jalan: terlalu banyak, cek PUTAR/CERMIN", #victims) return 0 end
   local remote = Remotes:FindFirstChild("DeleteSelection")
   if not remote then return 0 end
   for i = 1, #victims, 64 do
@@ -524,11 +547,11 @@ end
 
 -- ===== gedung =====
 -- urutan dalam tahap: air & listrik dulu, lalu Mine & Refinery, lalu gedung lain, hunian terakhir
-local ORDER = { WaterDesalinationPlant = 1, Mine = 2, MediumRefinery = 3, CoalPowerPlant = 4 }
+local ORDER = { WaterDesalinationPlant = 1, Mine = 2, Oilpump = 3, SteelMill = 4, MediumRefinery = 5, CoalPowerPlant = 6 }
 local function orderOf(t)
   if ORDER[t] then return ORDER[t] end
   local it = Catalog.GetItemByTemplateName(t)
-  return (it and it.category == "Housing") and 9 or 5
+  return (it and it.category == "Housing") and 9 or 7
 end
 local function countStanding(t)
   local n = 0
@@ -540,9 +563,6 @@ local function totalOf(t)
   for _, it in ipairs(items) do if it.t == t then n = n + 1 end end
   return n
 end
-local bootstrapped = false
-
-
 -- ===== FASE 0: naik ke city level 5 dengan gedung SEMENTARA di lahan tahap akhir blueprint =====
 -- Selama city level < 5: pembangkit & Water Tower dulu, lalu House sampai penghuni rumah 2.600 (syarat level 4),
 -- lalu apartemen terbaik yang terbuka sampai 20.000 penduduk. Semua dipasang di lahan gedung blueprint tahap
@@ -593,7 +613,7 @@ local footCache = {}
 local function footprint(t)
   if footCache[t] then return footCache[t][1], footCache[t][2] end
   local it = cat(t)
-  local fp = it and it.placementFootprint
+  local fp = it and (it.placementFootprint or it.plotAnchorFootprint)
   if typeof(fp) == "Vector2" then
     footCache[t] = { math.ceil(fp.X), math.ceil(fp.Y) }
     return footCache[t][1], footCache[t][2]
@@ -671,23 +691,6 @@ local function buildLots()
   end
   note("fase 0: %d lahan sementara (gedung tahap >= %d)", #lots, P0.TEMP_STAGE_MIN)
 end
--- lahan terisi kalau ada titik tengah gedung milikku (selain jalan) di dalamnya
-local lotPlanned = {}
-local function lotBusy(lot)
-  if lotPlanned[lot] and os.clock() - lotPlanned[lot] < 30 then return true end
-  -- hanya sel grid (8 stud) yang menyentuh lahan yang diperiksa
-  for cx = math.floor((lot.u0 - 1) / 8), math.floor((lot.u1 + 1) / 8) do
-    for cz = math.floor((lot.v0 - 1) / 8), math.floor((lot.v1 + 1) / 8) do
-      local key = cx .. ":" .. cz
-      for _, grid in pairs(own) do
-        for _, p in ipairs(grid[key] or {}) do
-          if p.u > lot.u0 - 0.5 and p.u < lot.u1 + 0.5 and p.v > lot.v0 - 0.5 and p.v < lot.v1 + 0.5 then return true end
-        end
-      end
-    end
-  end
-  return false
-end
 -- posisi (titik tengah) untuk tapak tw x td di dalam lahan, rapat ke sisi jalan, jarak 1 stud antar-gedung
 local function lotPositions(lot, tw, td)
   local along = (lot.side == "top" or lot.side == "bottom") and (lot.u1 - lot.u0) or (lot.v1 - lot.v0)
@@ -713,19 +716,6 @@ local function lotPositions(lot, tw, td)
   return out
 end
 
--- ===== pilih hunian sementara =====
-local function bestHousing(subcat, byEnergy)
-  local best, bestScore = nil, -1
-  for _, it in pairs(Catalog.Items) do
-    if type(it) == "table" and it.category == "Housing" and it.subcategory == subcat and not it.devOnly
-      and canBuildT(it.templateName) then
-      local pop = it.effects and it.effects.population or 0
-      local score = byEnergy and pop / math.max(1, it.energyDemand or 1) + pop * 0.001 or pop
-      if pop > 0 and score > bestScore and footprint(it.templateName) then best, bestScore = it.templateName, score end
-    end
-  end
-  return best
-end
 local function houseResidents()
   local n = tonumber(lp:GetAttribute("HouseResidents")) or 0
   local planned = 0
@@ -738,168 +728,294 @@ local function houseResidents()
   return math.max(n, planned)
 end
 
--- gedung sementara yang baru dikirim: energy = jatah listrik yang akan dipakai, supply = listrik yang akan datang
-local p0Pending = {}
-local function p0PendingEnergy()
-  local now, sum, keep = os.clock(), 0, {}
-  for _, p in ipairs(p0Pending) do
-    if now - p.at < P0.PENDING then keep[#keep + 1] = p sum = sum + (p.energy or 0) - (p.supply or 0) end
-  end
-  p0Pending = keep
-  return sum
+-- ===== ANTREAN KETAT: tidak ada pekerjaan baru sebelum semua yang dikirim benar-benar berdiri =====
+-- 2 percobaan pertama dikirim borongan; sisanya yang belum berdiri dikirim SATU PER SATU supaya alasan
+-- penolakan server jelas milik gedung itu (jawaban borongan hanya memuat satu alasan untuk semuanya).
+local Q = { jobs = {}, bad = {}, VERIFY = 6, SINGLES = 8, TEMP_TRIES = 5, response = nil }
+local function jobKey(t, u, v) return ("%s@%.1f:%.1f"):format(t, u, v) end
+function Q.add(kind, t, u, v, r, tol)
+  Q.jobs[#Q.jobs + 1] = { kind = kind, t = t, u = u, v = v, r = r or 0, tol = tol or K.MATCH, tries = 0, nextTry = 0 }
 end
-local function pendingCount(t)
-  local n, now = 0, os.clock()
-  for _, p in ipairs(p0Pending) do if p.t == t and now - p.at < P0.PENDING then n = n + 1 end end
+function Q.count(kind)
+  local n = 0
+  for _, j in ipairs(Q.jobs) do if j.kind == kind then n = n + 1 end end
   return n
 end
+-- kirim lalu tunggu jawaban RoadPlaced (maks 3 detik)
+function Q.send(list)
+  Q.response = nil
+  local entries = {}
+  for _, j in ipairs(list) do
+    entries[#entries + 1] = { t = j.t, p = toWorld(j.u, j.v), r = j.r }
+    j.tries = j.tries + 1
+  end
+  if not pcall(PlaceBatch.FireServer, PlaceBatch, entries) then return end
+  local t0 = os.clock()
+  while not Q.response and os.clock() - t0 < 3 do task.wait(0.05) end
+  local res = Q.response
+  for _, j in ipairs(list) do
+    j.nextTry = os.clock() + Q.VERIFY
+    j.reason = res and ((res.reason ~= "" and res.reason) or (res.ok == false and "ditolak tanpa alasan") or j.reason)
+      or "server tidak menjawab"
+  end
+  if #list > 1 and res and res.reason ~= "" then note("server: %s", res.reason) end
+end
+-- satu langkah; true = antrean bersih (boleh lanjut)
+function Q.step()
+  local keep = {}
+  for _, j in ipairs(Q.jobs) do
+    if not standing(j.t, j.u, j.v, j.tol) then
+      local why = tostring(j.reason or ""):lower()
+      -- gedung SEMENTARA yang posisinya mustahil: tandai buruk, nanti dicari posisi lain (jumlahnya tetap dikejar)
+      local hopeless = why:find("occupied") or why:find("outside your plot") or why:find("road") or why:find("unlock this land")
+      if j.kind == "temp" and j.tries >= Q.TEMP_TRIES and os.clock() >= j.nextTry and hopeless then
+        Q.bad[jobKey(j.t, j.u, j.v)] = true
+        note("posisi sementara %s (%.0f,%.0f) diganti: %s", j.t, j.u, j.v, tostring(j.reason))
+      elseif j.tries >= 3 and (why:find("worker") or why:find("energy") or why:find("water") or why:find("steel")
+        or why:find("money") or why:find("city level")) then
+        -- bukan posisinya yang salah, tapi PRASYARAT-nya. Dikembalikan ke daftar (bukan dilewati): prasyarat dikerjakan
+        -- dulu, lalu gedung ini dikirim lagi. Kalau ditahan di antrean, house yang memberi pekerja ikut macet.
+        note("prasyarat kurang untuk %s: %s", j.t, tostring(j.reason))
+      else
+        keep[#keep + 1] = j
+      end
+    elseif j.kind == "temp" then
+      Q.placedTemp(j)
+    end
+  end
+  Q.jobs = keep
+  if #keep == 0 then return true end
+  local batch, singles = {}, {}
+  for _, j in ipairs(keep) do
+    if os.clock() >= j.nextTry then
+      if j.tries < 2 and #batch < K.BATCH then batch[#batch + 1] = j
+      elseif j.tries >= 2 and #singles < Q.SINGLES then singles[#singles + 1] = j end
+    end
+  end
+  for i = 1, #batch, K.SEND_LIMIT do
+    if not (current() and running) then return false end
+    local chunk = {}
+    for k = i, math.min(i + K.SEND_LIMIT - 1, #batch) do chunk[#chunk + 1] = batch[k] end
+    Q.send(chunk)
+  end
+  for _, j in ipairs(singles) do
+    if not (current() and running) then return false end
+    Q.send({ j })
+    if j.tries == 3 or j.tries % 10 == 0 then
+      note("BELUM BERDIRI %s (%.1f,%.1f) percobaan %d: %s", j.t, j.u, j.v, j.tries, tostring(j.reason or "diterima server, model belum muncul"))
+    end
+  end
+  -- yang paling lama macet dipindah ke belakang supaya semua kebagian giliran
+  table.sort(Q.jobs, function(a, b) return a.tries < b.tries end)
+  return false
+end
+function Q.summary()
+  if #Q.jobs == 0 then return "" end
+  local reasons = {}
+  for _, j in ipairs(Q.jobs) do
+    local k = j.t .. ": " .. tostring(j.reason or "menunggu berdiri")
+    reasons[k] = (reasons[k] or 0) + 1
+  end
+  local best, n = "", 0
+  for k, c in pairs(reasons) do if c > n then best, n = k, c end end
+  return ("Antrean %d belum berdiri (%dx %s)"):format(#Q.jobs, n, best)
+end
 
--- pasang SEKALIGUS sampai `count` layanan (pembangkit / Water Tower) di lahan kosong terdekat ke (u,v).
--- Tapak kecil (Solar, Wind) diisi beberapa unit per lahan. Batas jumlah game (mis. Wind 20) dihormati.
-local function placeService(t, u, v, entries, count)
-  count = count or 1
-  local tw, td = footprint(t)
-  local c = cat(t)
-  if not (tw and c) then return 0 end
-  local okL, lim = pcall(Catalog.GetPlacementLimit, c, lp)
-  if okL and lim then count = math.min(count, lim - ownCount(t) - pendingCount(t)) end
-  if count <= 0 then return 0 end
-  local free = {}
-  for _, lot in ipairs(lots) do
-    if not lotBusy(lot) then
-      local list = lotPositions(lot, tw, td)
-      if #list > 0 then
-        free[#free + 1] = { lot = lot, list = list, d = (list[1].u - u) ^ 2 + (list[1].v - v) ^ 2 }
+-- ===== gedung sementara: dicatat ke file supaya HANYA itu yang dihapus nanti =====
+state.temp = type(state.temp) == "table" and state.temp or {}
+local tempDirty = false
+function Q.placedTemp(j)
+  state.temp[jobKey(j.t, j.u, j.v)] = { t = j.t, u = j.u, v = j.v }
+  tempDirty = true
+end
+
+-- snap game: pusat tapak ganjil di .5, genap di bilangan bulat (dari pojok plot)
+local function snapAxis(x, size, fixed)
+  local off = fixed or ((math.floor(size + 0.5) % 2 == 1) and 0.5 or 0)
+  return math.floor(x - off + 0.5) + off
+end
+-- tapak bertumpuk dengan gedung milikku / antrean? (ukuran diambil dari katalog / model)
+local function sizeOf(t, r)
+  local w, d = footprint(t)
+  w, d = w or 2, d or 2
+  if math.floor((tonumber(r) or 0) / 90 + 0.5) % 2 == 1 then w, d = d, w end
+  return w, d
+end
+local function rectFree(u, v, w, d)
+  for _, grid in pairs(own) do
+    for cx = math.floor((u - 24) / 8), math.floor((u + 24) / 8) do
+      for cz = math.floor((v - 24) / 8), math.floor((v + 24) / 8) do
+        for _, p in ipairs(grid[cx .. ":" .. cz] or {}) do
+          local pw, pd = sizeOf(p.t, p.rot)
+          if math.abs(p.u - u) < (w + pw) / 2 - 0.05 and math.abs(p.v - v) < (d + pd) / 2 - 0.05 then return false end
+        end
       end
     end
   end
-  table.sort(free, function(a, b) return a.d < b.d end)
-  local n = 0
-  for _, f in ipairs(free) do
+  for _, j in ipairs(Q.jobs) do
+    local pw, pd = sizeOf(j.t, j.r)
+    if math.abs(j.u - u) < (w + pw) / 2 - 0.05 and math.abs(j.v - v) < (d + pd) / 2 - 0.05 then return false end
+  end
+  return true
+end
+-- posisi kosong untuk t di sebuah lahan: dirapatkan ke sisi jalan, di-snap, per POSISI (lahan terisi sebagian tetap dipakai)
+local function freePositions(lot, t)
+  local tw, td = footprint(t)
+  if not tw then return {} end
+  local c = cat(t)
+  local fixed = c and typeof(c.gridOffset) == "Vector2" and c.gridOffset or nil
+  local out = {}
+  for _, pos in ipairs(lotPositions(lot, tw, td)) do
+    local u, v = snapAxis(pos.u, tw, fixed and fixed.X), snapAxis(pos.v, td, fixed and fixed.Y)
+    if u - tw / 2 >= lot.u0 - 0.6 and u + tw / 2 <= lot.u1 + 0.6 and v - td / 2 >= lot.v0 - 0.6 and v + td / 2 <= lot.v1 + 0.6
+      and not Q.bad[jobKey(t, u, v)] and rectFree(u, v, tw, td) then
+      out[#out + 1] = { u = u, v = v }
+    end
+  end
+  return out
+end
+
+-- pasang sampai `count` layanan di posisi kosong terdekat ke (u,v)
+local function placeService(t, u, v, count)
+  local c = cat(t)
+  if not (c and canBuildT(t) and footprint(t)) then return 0 end
+  local okL, lim = pcall(Catalog.GetPlacementLimit, c, lp)
+  if okL and lim then
+    local queued = 0
+    for _, j in ipairs(Q.jobs) do if j.t == t then queued = queued + 1 end end
+    count = math.min(count, lim - ownCount(t) - queued)
+  end
+  local sorted = {}
+  for _, lot in ipairs(lots) do
+    sorted[#sorted + 1] = { lot = lot, d = ((lot.u0 + lot.u1) / 2 - u) ^ 2 + ((lot.v0 + lot.v1) / 2 - v) ^ 2 }
+  end
+  table.sort(sorted, function(a, b) return a.d < b.d end)
+  local n, range = 0, c.energyRange or c.waterSupplyRange or math.huge
+  for _, s in ipairs(sorted) do
     if n >= count then break end
-    lotPlanned[f.lot] = os.clock()
-    for _, pos in ipairs(f.list) do
+    -- di luar jangkauan tidak ada gunanya untuk titik (u,v) ini
+    if math.sqrt(s.d) > range * 0.95 then break end
+    for _, pos in ipairs(freePositions(s.lot, t)) do
       if n < count then
-        entries[#entries + 1] = { t = t, p = toWorld(pos.u, pos.v), r = 0 }
-        p0Pending[#p0Pending + 1] = { at = os.clock(), t = t, supply = c.energySupply or 0 }
+        Q.add("temp", t, pos.u, pos.v, 0)
         n = n + 1
       end
     end
   end
-  if n > 0 then note("fase 0: %d x %s dekat (%.0f, %.0f)", n, t, u, v) end
+  if n > 0 then note("sementara: %d x %s dekat (%.0f, %.0f)", n, t, u, v) end
   return n
 end
--- pembangkit berikutnya: yang terbuka dan masih punya sisa batas (termasuk yang baru dikirim)
-local function nextGenerator()
+local function generatorsFor(u, v, needEnergy)
+  local total = 0
   for _, g in ipairs(P0.GENERATORS) do
-    if canBuildT(g) and footprint(g) then
-      local okL, lim = pcall(Catalog.GetPlacementLimit, cat(g), lp)
-      if not (okL and lim) or ownCount(g) + pendingCount(g) < lim then return g end
+    if needEnergy <= 0 then break end
+    if canBuildT(g) then
+      local supply = math.max(1, cat(g).energySupply or 1)
+      local n = placeService(g, u, v, math.min(P0.MAX_GEN, math.ceil(needEnergy / supply)))
+      needEnergy, total = needEnergy - n * supply, total + n
     end
   end
-  return nil
+  return total
 end
 
--- satu putaran Fase 0; kembalikan teks status
-local function phase0(entries)
+-- calon hunian sementara, terbaik dulu
+local function housingList(subcat, byEnergy)
+  local list = {}
+  for _, it in pairs(Catalog.Items) do
+    if type(it) == "table" and it.category == "Housing" and it.subcategory == subcat and not it.devOnly
+      and not it.hiddenFromBuildMenu and canBuildT(it.templateName) then
+      local pop = it.effects and it.effects.population or 0
+      if pop > 0 then
+        list[#list + 1] = { t = it.templateName, pop = pop, score = byEnergy and pop / math.max(1, it.energyDemand or 1) or pop }
+      end
+    end
+  end
+  table.sort(list, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.pop > b.pop end)
+  return list
+end
+
+-- satu putaran Fase 0 (hanya dipanggil saat antrean bersih)
+local function phase0()
   buildLots()
-  local level, pop = stat("CityLevel"), stat("Population")
   local houseRes = houseResidents()
-  local t = (level < 4 or houseRes < P0.HOUSE_TARGET) and bestHousing("Residential", false) or nil
-  t = t or bestHousing("Apartments", true) or bestHousing("Residential", false)
-  local status = ("Fase 0: city %d, penduduk %d/%d, penghuni rumah %d/%d"):format(level, pop, P0.TARGET_POP,
-    houseRes, P0.HOUSE_TARGET)
-  if not t then return status .. " | belum ada hunian yang terbuka" end
-  local it, tw, td = cat(t), footprint(t)
-  if not (it and tw) then return status .. " | ukuran " .. t .. " belum terbaca" end
+  local wantHouse = houseRes < P0.HOUSE_TARGET
   local energy, water, globalWater = sources()
-  local energyLeft = stat("EnergyAvailable") - p0PendingEnergy() - P0.ENERGY_MARGIN
-  local demand = it.energyDemand or 0
-  local budget = demand > 0 and math.floor(energyLeft / demand) or P0.BATCH
-  local placed, need = 0, nil
-  for _, lot in ipairs(lots) do
-    if placed >= math.min(P0.BATCH, budget) then break end
-    if not lotBusy(lot) then
-      local list = lotPositions(lot, tw, td)
-      local okAll = #list > 0
-      for _, pos in ipairs(list) do
+  local energyLeft = stat("EnergyAvailable") - P0.ENERGY_MARGIN
+  -- warga belum terlayani: hitung jumlah Water Tower yang benar-benar kurang (200 warga per tower)
+  local unsupported = tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0
+  if unsupported > 0 and lots[1] then
+    local per = math.max(1, (cat(P0.WATER) and cat(P0.WATER).effects or {}).citizenSupport or 200)
+    if placeService(P0.WATER, 300, 300, math.min(20, math.ceil(unsupported / per))) > 0 then return "Water Tower untuk warga" end
+  end
+  local cands = wantHouse and housingList("Residential", false) or {}
+  if not wantHouse then cands = housingList("Apartments", true) end
+  for i, c in ipairs(cands) do
+    if i > 6 then break end
+    local it = cat(c.t)
+    local demand, placed, need = it.energyDemand or 0, 0, nil
+    local budget = demand > 0 and math.floor(energyLeft / demand) or P0.BATCH
+    if wantHouse then budget = math.min(budget, math.ceil((P0.HOUSE_TARGET - houseRes) / c.pop)) end
+    local anyFree
+    for _, lot in ipairs(lots) do
+      if placed >= math.min(P0.BATCH, budget) and anyFree then break end
+      for _, pos in ipairs(freePositions(lot, c.t)) do
+        anyFree = anyFree or pos
         local needW = it.waterRequired and not globalWater and not covered(water, pos.u, pos.v, true)
         local needE = demand > 0 and not covered(energy, pos.u, pos.v, true)
-        if needW or needE then okAll = false need = need or { w = needW, e = needE, u = pos.u, v = pos.v } break end
-      end
-      if okAll then
-        lotPlanned[lot] = os.clock()
-        for _, pos in ipairs(list) do
-          if placed < math.min(P0.BATCH, budget) then
-            entries[#entries + 1] = { t = t, p = toWorld(pos.u, pos.v), r = 0 }
-            p0Pending[#p0Pending + 1] = { at = os.clock(), t = t, energy = demand }
-            placed = placed + 1
-          end
+        if needW or needE then
+          need = need or { w = needW, e = needE, u = pos.u, v = pos.v }
+        elseif placed < math.min(P0.BATCH, budget) then
+          Q.add("temp", c.t, pos.u, pos.v, 0)
+          placed = placed + 1
         end
       end
     end
-  end
-  -- air: area belum terjangkau, atau ada warga yang belum terlayani
-  local ref = need or (lots[1] and lots[1].item)
-  if need and need.w and not covered(water, need.u, need.v, false) and canBuildT(P0.WATER) then
-    placeService(P0.WATER, need.u, need.v, entries, 1)
-  end
-  if (tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0) > 0 and canBuildT(P0.WATER) and ref then
-    placeService(P0.WATER, ref.u, ref.v, entries, 2)
-  end
-  -- listrik: hitung kekurangan untuk satu batch penuh, lalu pasang pembangkit SEKALIGUS sebanyak itu
-  local gens = 0
-  if demand > 0 and ref then
-    local want = demand * math.min(P0.BATCH, #lots) - math.max(0, energyLeft)
-    local uncovered = need and need.e and not covered(energy, need.u, need.v, false)
-    if want > 0 or uncovered then
-      for _ = 1, #P0.GENERATORS do
-        local g = nextGenerator()
-        if not g then break end
-        local supply = math.max(1, (cat(g).energySupply or 1))
-        local n = math.min(P0.MAX_GEN, math.max(uncovered and 1 or 0, math.ceil(math.max(0, want) / supply)))
-        local got = placeService(g, ref.u, ref.v, entries, n)
-        gens = gens + got
-        want = want - got * supply
-        uncovered = false
-        if want <= 0 or got == 0 then break end
+    if placed > 0 then return ("%s x%d"):format(c.t, placed) end
+    if anyFree then
+      local p = need or anyFree
+      local waterSoon = need and need.w and covered(water, p.u, p.v, false)
+      local energySoon = need and need.e and covered(energy, p.u, p.v, false)
+      if waterSoon or energySoon then return "menunggu air/listrik selesai dibangun" end
+      local n = 0
+      if need and need.w then n = n + placeService(P0.WATER, p.u, p.v, 1) end
+      if demand > 0 and ((need and need.e) or budget <= 0) then
+        n = n + generatorsFor(p.u, p.v, math.max(demand * 40 - math.max(0, energyLeft), demand))
       end
+      if n > 0 then return ("menyiapkan air/listrik (%d)"):format(n) end
     end
   end
-  return ("%s | %s x%d%s%s"):format(status, t, placed, gens > 0 and (", pembangkit x%d"):format(gens) or "",
-    placed == 0 and " (menunggu listrik/air)" or "")
+  return "tidak ada posisi/hunian yang bisa dipasang sekarang"
 end
--- Gedung BLUEPRINT yang sudah terbuka tapi belum terjangkau air/listrik (mis. Mine sebelum ada Coal Power Plant):
--- pasang Water Tower / pembangkit di lahan sementara terdekat. Satu area per putaran supaya tidak berlebihan.
-local function coverBlueprint(list, entries)
+
+-- air & listrik (jangkauan DAN kapasitas) untuk gedung blueprint yang akan dikirim; true = harus menunggu dulu
+local function prepareBlueprint(list)
   buildLots()
   local energy, water, globalWater = sources()
-  for i, it in ipairs(list) do
-    if i > 40 then break end
+  local demand = 0
+  for _, it in ipairs(list) do
     local c = cat(it.t)
-    if c then
-      local needW = c.waterRequired and not globalWater and not covered(water, it.u, it.v, false)
-      local needE = (c.energyDemand or 0) > 0 and not covered(energy, it.u, it.v, false)
-      if needW and canBuildT(P0.WATER) then placeService(P0.WATER, it.u, it.v, entries, 1) end
-      if needE then
-        local g = nextGenerator()
-        if g then
-          local supply = math.max(1, cat(g).energySupply or 1)
-          -- cukup untuk gedung-gedung sejenis yang menunggu di sekitar sini (maks 20 pembangkit)
-          local want = 0
-          for _, o in ipairs(list) do
-            if math.abs(o.u - it.u) < 60 and math.abs(o.v - it.v) < 60 then want = want + ((cat(o.t) or {}).energyDemand or 0) end
-          end
-          placeService(g, it.u, it.v, entries, math.min(20, math.max(1, math.ceil(want / supply))))
-        end
-      end
-      if needW or needE then return true end
+    local needW = c and c.waterRequired and not globalWater and not covered(water, it.u, it.v, true)
+    local needE = c and (c.energyDemand or 0) > 0 and not covered(energy, it.u, it.v, true)
+    demand = demand + (c and c.energyDemand or 0)
+    if needW and covered(water, it.u, it.v, false) or needE and covered(energy, it.u, it.v, false) then
+      return true, "menunggu air/listrik selesai dibangun untuk " .. it.t
     end
+    if needW or needE then
+      local n = 0
+      if needW then n = n + placeService(P0.WATER, it.u, it.v, 1) end
+      if needE then n = n + generatorsFor(it.u, it.v, math.max(20, c.energyDemand)) end
+      if n > 0 then return true, "menyiapkan air/listrik untuk " .. it.t end
+      return true, ("%s (%.0f,%.0f) belum terjangkau %s dan tidak ada lahan sementara di dekatnya"):format(it.t, it.u, it.v,
+        needW and "air" or "listrik")
+    end
+  end
+  local lack = demand - (stat("EnergyAvailable") - P0.ENERGY_MARGIN)
+  if lack > 0 and list[1] and stat("CityLevel") < 5 then
+    if generatorsFor(list[1].u, list[1].v, lack) > 0 then return true, "menambah listrik" end
   end
   return false
 end
 
--- penduduk dari gedung BLUEPRINT saja (kapasitas x 1,2)
 local function blueprintPop()
   local n = 0
   for _, it in ipairs(items) do
@@ -910,30 +1026,81 @@ local function blueprintPop()
   end
   return n
 end
--- hapus semua gedung sementara (milikku, bukan jalan, tidak cocok dengan blueprint)
+-- hapus HANYA gedung yang tercatat dipasang Fase 0 (posisi + jenis sama). Gedung lain milikmu tidak disentuh.
 local lastClean = 0
 local function cleanupTemp()
-  if os.clock() - lastClean < 30 then return 0 end
+  if os.clock() - lastClean < 30 then return end
   lastClean = os.clock()
   local victims = {}
-  for _, grid in pairs(own) do
-    for _, list in pairs(grid) do
+  for key, rec in pairs(state.temp) do
+    local found
+    for _, list in pairs(own[rec.t] or {}) do
       for _, p in ipairs(list) do
-        if not p.matched and p.model and p.model.Parent then victims[#victims + 1] = p.model end
+        if not p.matched and math.abs(p.u - rec.u) < 0.6 and math.abs(p.v - rec.v) < 0.6 then found = p end
       end
     end
+    if found then victims[#victims + 1] = found.model else state.temp[key] = nil tempDirty = true end
   end
-  if #victims == 0 then return 0 end
   local remote = Remotes:FindFirstChild("DeleteSelection")
-  if not remote then return 0 end
+  if #victims == 0 or not remote then return end
   for i = 1, #victims, 64 do
     local chunk = {}
-    for j = i, math.min(i + 63, #victims) do chunk[#chunk + 1] = victims[j] end
+    for k = i, math.min(i + 63, #victims) do chunk[#chunk + 1] = victims[k] end
     pcall(remote.FireServer, remote, chunk)
     task.wait(0.3)
   end
-  note("fase 0 selesai: hapus %d gedung sementara (penduduk blueprint %d)", #victims, blueprintPop())
-  return #victims
+  note("hapus %d gedung sementara (penduduk blueprint %d)", #victims, blueprintPop())
+end
+
+-- upgrade Mine sampai maks begitu selesai dibangun (Oil Pump tidak punya upgrade di game)
+local upgradeAt = {}
+local function upgradeMines()
+  local remotes = RS:FindFirstChild("MineRemotes")
+  local remote = remotes and remotes:FindFirstChild("UpgradeMine")
+  local total, maxed, sent = 0, 0, 0
+  for _, list in pairs(own.Mine or {}) do
+    for _, p in ipairs(list) do
+      total = total + 1
+      local lvl = tonumber(p.model:GetAttribute("MineUpgradeLevel")) or 0
+      local max = tonumber(p.model:GetAttribute("MineMaxUpgradeLevel")) or 5
+      if lvl >= max then maxed = maxed + 1
+      elseif remote and p.ready and os.clock() - (upgradeAt[p.model] or -99) > 3 then
+        upgradeAt[p.model] = os.clock()
+        pcall(remote.FireServer, remote, p.model)
+        sent = sent + 1
+      end
+    end
+  end
+  if sent > 0 then note("upgrade Mine: %d permintaan, %d/%d sudah maks", sent, maxed, total) end
+  return maxed, total
+end
+-- gedung sementara dari versi sebelum ada catatan: diakui SEKALI, hanya jenis Fase 0 di lahan sementara
+local function adoptTemp()
+  if state.adopted then return end
+  state.adopted = true
+  buildLots()
+  local n = 0
+  for t, grid in pairs(own) do
+    local c = cat(t)
+    if t == "SolarPanel" or t == "Water Tower" or t == "WindTurbine" or t == "HauntedWindmill"
+      or (c and c.category == "Housing" and c.subcategory == "Residential") then
+      for _, list in pairs(grid) do
+        for _, p in ipairs(list) do
+          if not p.matched then
+            for _, lot in ipairs(lots) do
+              if p.u > lot.u0 and p.u < lot.u1 and p.v > lot.v0 and p.v < lot.v1 then
+                Q.placedTemp({ t = t, u = p.u, v = p.v })
+                n = n + 1
+                break
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  tempDirty = true
+  note("gedung sementara lama yang diakui: %d", n)
 end
 
 local function tick()
@@ -942,101 +1109,87 @@ local function tick()
   for _, it in ipairs(items) do
     it.done = standing(it.t, it.u, it.v, it.coast and K.COAST_MATCH or nil)
     totalAll = totalAll + 1
-    if it.done then
-      doneAll = doneAll + 1
-      stageDone[it.stage] = (stageDone[it.stage] or 0) + 1
-    end
+    if it.done then doneAll = doneAll + 1 stageDone[it.stage] = (stageDone[it.stage] or 0) + 1 end
   end
-  -- jalan dulu (semuanya tahap Fondasi)
-  -- Fase 0: kota belum level 5 -> gedung sementara; sudah level 5 & penduduk blueprint cukup -> hapus sementara
-  local level, p0Entries, p0Text = stat("CityLevel"), {}, nil
-  if level < 5 then
-    local ok, res = pcall(phase0, p0Entries)
-    p0Text = ok and res or ("Fase 0 error: " .. tostring(res))
-  elseif blueprintPop() >= P0.CLEAN_POP then
-    pcall(cleanupTemp)
-  end
+  adoptTemp()
+  upgradeMines()
+  local level = stat("CityLevel")
+  if level >= 5 and blueprintPop() >= P0.CLEAN_POP then pcall(cleanupTemp) end
   pcall(cleanBlockingRoads)
   local roadMiss, roadSent = sendRoads()
-  local roadPct = #roads > 0 and (#roads - roadMiss) / #roads or 1
-  -- tahap aktif = tahap terendah yang belum lengkap
   local stage
   for n = 1, 20 do
     if stageTotal[n] and (stageDone[n] or 0) < stageTotal[n] then stage = n break end
   end
-  local overall = (doneAll + (#roads - roadMiss)) / math.max(1, totalAll + #roads)
-  st.stats = ("Total %d%% | Jalan %d%% (%d/%d) | Gedung %d/%d | Steel %d"):format(math.floor(overall * 100),
-    math.floor(roadPct * 100), #roads - roadMiss, #roads, doneAll, totalAll, steelStock)
-  if p0Text then st.stats = st.stats .. "\n" .. p0Text end
-  if not stage then
-    if roadMiss == 0 then
-      st.status = "Blueprint selesai (tanpa tahap Pertahanan)."
-      running = false
-    end
+  st.stats = ("Total %d%% | Jalan %d/%d | Gedung %d/%d | Steel %d"):format(
+    math.floor((doneAll + #roads - roadMiss) / math.max(1, totalAll + #roads) * 100), #roads - roadMiss, #roads, doneAll,
+    totalAll, steelStock)
+  st.stats = st.stats .. ("\nCity %d, penduduk %d, rumah %d/%d%s"):format(level, stat("Population"), houseResidents(),
+    P0.HOUSE_TARGET, stage and ("\nTahap %d %s: %d/%d"):format(stage, stageName(stage), stageDone[stage] or 0, stageTotal[stage]) or "")
+  if not stage and roadMiss == 0 then
+    st.status, running = "Blueprint selesai (tanpa tahap Pertahanan).", false
     return
   end
-  st.stats = st.stats .. ("\nTahap %d %s: %d/%d (%d%%)"):format(stage, stageName(stage), stageDone[stage] or 0,
-    stageTotal[stage], math.floor((stageDone[stage] or 0) / stageTotal[stage] * 100))
-  -- syarat Coal Power Plant: semua Mine + 4 Medium Refinery sudah berdiri
-  local minesOk = countStanding("Mine") >= totalOf("Mine")
-  local refOk = countStanding("MediumRefinery") >= math.min(K.REFINERY_BEFORE_CPP, totalOf("MediumRefinery"))
-  local cppGate = minesOk and refOk
-  -- kandidat: tahap aktif; Mine & Refinery (tahap mana pun) ikut ditarik ke depan sebelum Coal Power Plant
-  -- gedung yang masih terkunci (city level / research) dilewati, tidak dikirim sia-sia
-  local now, cand, locked = os.clock(), {}, 0
-  for _, it in ipairs(items) do
-    if not it.done and now >= it.nextTry then
-      local pull = not cppGate and (it.t == "Mine" or it.t == "MediumRefinery")
-      if it.stage == stage or pull then
-        if unlockedT(it.t) then cand[#cand + 1] = it else locked = locked + 1 end
-      end
-    end
+  if roadMiss > 0 then
+    st.status = ("Jalan dulu: %d ubin belum berdiri (%d tarikan dikirim)"):format(roadMiss, roadSent)
+    return
   end
-  table.sort(cand, function(a, b)
-    local oa, ob = orderOf(a.t), orderOf(b.t)
-    if oa ~= ob then return oa < ob end
+  -- 1. ANTREAN: yang sudah dikirim harus berdiri semua dulu
+  local clear = Q.step()
+  if tempDirty then tempDirty = false saveState() end
+  if not clear then st.status = Q.summary() return end
+  if not stage then return end
+  -- 2. BLUEPRINT: hanya kelompok urutan terendah yang belum lengkap (kelompok berikutnya menunggu)
+  local gate = countStanding("Mine") >= totalOf("Mine")
+    and countStanding("MediumRefinery") >= math.min(K.REFINERY_BEFORE_CPP, totalOf("MediumRefinery"))
+  local firstCpp = countStanding("CoalPowerPlant") == 0
+  local group, groupOrder, locked, noSteel, heldCpp, coastal = {}, nil, 0, 0, 0, 0
+  local steelLeft, workersLeft, noWorker = steelStock, stat("WorkersAvailable"), 0
+  local sorted = {}
+  for _, it in ipairs(items) do
+    local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
+    if not it.done and (it.stage == stage or pull) then sorted[#sorted + 1] = it end
+  end
+  local function order(it) return (firstCpp and it.t == "CoalPowerPlant") and 0 or orderOf(it.t) end
+  table.sort(sorted, function(a, b)
+    if order(a) ~= order(b) then return order(a) < order(b) end
     return a.stage < b.stage
   end)
-  local entries, steelLeft, waitingSteel, heldCpp = {}, steelStock, 0, 0
-  for _, it in ipairs(cand) do
-    if #entries >= K.BATCH then break end
-    local ok = true
-    if it.t == "CoalPowerPlant" and not cppGate then
-      -- belum boleh, kecuali pemancing: belum ada listrik sama sekali -> 1 Coal Power Plant
-      -- Coal Power Plant pertama selalu boleh (Mine & Refinery butuh listrik untuk bisa ditempatkan)
-      if ownCount("CoalPowerPlant") > 0 or bootstrapped then ok = false heldCpp = heldCpp + 1 else bootstrapped = true
-        note("belum ada listrik: 1 Coal Power Plant dipasang dulu sebagai pemancing") end
-    end
-    if ok and it.steel > 0 then
-      if it.steel > steelLeft then ok = false waitingSteel = waitingSteel + 1 else steelLeft = steelLeft - it.steel end
-    end
-    if ok then
-      entries[#entries + 1] = { t = it.t, p = toWorld(it.u, it.v), r = it.r }
-      it.tries = it.tries + 1
-      it.nextTry = now + math.min(K.RETRY_MAX, K.RETRY_BASE * it.tries)
+  for _, it in ipairs(sorted) do
+    local c = cat(it.t)
+    if c and c.seaFacing then coastal = coastal + 1
+    elseif not unlockedT(it.t) then locked = locked + 1
+    elseif it.t == "CoalPowerPlant" and not gate and not (firstCpp and #group == 0) then heldCpp = heldCpp + 1
+    elseif it.steel > steelLeft then noSteel = noSteel + 1
+    elseif (c and c.workersRequired or 0) > workersLeft then noWorker = noWorker + 1
+    elseif (groupOrder == nil or order(it) == groupOrder) and #group < K.BATCH then
+      groupOrder, steelLeft = order(it), steelLeft - it.steel
+      workersLeft = workersLeft - (c and c.workersRequired or 0)
+      group[#group + 1] = it
     end
   end
-  local nBlueprint = #entries
-  -- gedung blueprint yang terbuka tapi belum terjangkau air/listrik -> Water Tower / pembangkit sementara di dekatnya
-  if cand[1] then pcall(coverBlueprint, cand, p0Entries) end
-  for _, e in ipairs(p0Entries) do entries[#entries + 1] = e end   -- gedung sementara Fase 0 ikut dikirim
-  for i = 1, #entries, K.SEND_LIMIT do
-    if not (current() and running) then return end
-    local chunk = {}
-    for j = i, math.min(i + K.SEND_LIMIT - 1, #entries) do chunk[#chunk + 1] = entries[j] end
-    pcall(PlaceBatch.FireServer, PlaceBatch, chunk)
-    task.wait(K.SEND_GAP)
+  local info = ("%s%s%s%s%s"):format(noWorker > 0 and (" | %d tunggu pekerja"):format(noWorker) or "", locked > 0 and (" | %d terkunci"):format(locked) or "", noSteel > 0 and (" | %d tunggu steel"):format(noSteel) or "",
+    heldCpp > 0 and (" | %d CPP tunggu Mine+Refinery"):format(heldCpp) or "", coastal > 0 and (" | %d port/dock DITAHAN: blueprint belum memberi darat 48/26 stud"):format(coastal) or "")
+  if #group > 0 then
+    local wait, why = prepareBlueprint(group)
+    if not wait then
+      for _, it in ipairs(group) do Q.add("bp", it.t, it.u, it.v, it.r, it.coast and K.COAST_MATCH or nil) end
+      note("tahap %d: kirim %d (%s)%s", stage, #group, group[1].t, info)
+      Q.step()
+      st.status = ("Membangun tahap %d: %s x%d%s"):format(stage, group[1].t, #group, info)
+      return
+    end
+    st.status = tostring(why) .. info
+    if Q.count("temp") > 0 then Q.step() return end
   end
-  if #entries > 0 or roadSent > 0 then
-    note("tahap %d: kirim %d gedung blueprint + %d sementara, %d tarikan jalan%s%s%s", stage, nBlueprint,
-      #p0Entries, roadSent, locked > 0 and (", %d terkunci"):format(locked) or "",
-      waitingSteel > 0 and (", %d menunggu steel"):format(waitingSteel) or "",
-      heldCpp > 0 and (", %d Coal Power Plant menunggu Mine/Refinery"):format(heldCpp) or "")
+  -- 3. FASE 0: penduduk & city level (syarat untuk yang terkunci / butuh pekerja)
+  if level < 5 then
+    local text = phase0()
+    st.status = ("Fase 0: %s%s"):format(text, info)
+    if #Q.jobs > 0 then note("fase 0: %s", text) Q.step() end
+  elseif #group == 0 then
+    st.status = "Menunggu" .. info
   end
-  st.status = (#entries == 0 and roadSent == 0) and
-    ("Menunggu: %s"):format(waitingSteel > 0 and ("steel untuk %d gedung"):format(waitingSteel)
-      or heldCpp > 0 and "Mine & 4 Refinery dulu sebelum Coal Power Plant" or "gedung yang dikirim selesai dicek ulang")
-    or ("Membangun tahap %d %s..."):format(stage, stageName(stage))
 end
 
 -- ===== lahan: beli semua chunk dulu (LandChunkRemotes.PurchaseChunk, sama dengan tombol beli lahan) =====
@@ -1113,27 +1266,16 @@ local function runLoop()
   if st.status:find("Membangun") or st.status:find("Menunggu") then st.status = "Dihentikan." end
 end
 
--- jawaban server untuk tiap penempatan: RoadPlaced(template, ..., requestId, berhasil, alasan)
--- dikumpulkan per jenis + alasan, lalu diringkas ke log tiap ±10 detik
-local serverResults, lastResultNote = {}, 0
+-- jawaban server: RoadPlaced(template, jumlah, ..., requestId, berhasil, alasan). Alasan TETAP dibaca walau berhasil,
+-- karena kiriman borongan yang terpasang sebagian dijawab berhasil + "Placed 30 of 43: ...".
 pcall(function()
   local placed = Remotes:FindFirstChild("RoadPlaced")
   if placed then
-    table.insert(conns, placed.OnClientEvent:Connect(function(template, _, _, _, ok, reason)
-      local key = ("%s: %s"):format(tostring(template), ok == false and ("DITOLAK - " .. tostring(reason or "?")) or "ok")
-      serverResults[key] = (serverResults[key] or 0) + 1
-      if os.clock() - lastResultNote > 10 then
-        lastResultNote = os.clock()
-        local parts = {}
-        for k, n in pairs(serverResults) do parts[#parts + 1] = ("%s x%d"):format(k, n) end
-        table.sort(parts)
-        note("server: %s", table.concat(parts, " | "))
-        serverResults = {}
-      end
+    table.insert(conns, placed.OnClientEvent:Connect(function(template, count, _, _, ok, reason)
+      Q.response = { t = template, n = tonumber(count) or 0, ok = ok, reason = type(reason) == "string" and reason or "" }
     end))
   end
 end)
-
 -- peringatan dari game
 pcall(function()
   local pg = lp:WaitForChild("PlayerGui", 5)
