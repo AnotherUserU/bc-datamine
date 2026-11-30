@@ -1356,6 +1356,45 @@ function Q.defenseTick()
   st.status = ("Pertahanan: sisa %d%s"):format(left, info ~= "" and (" | menunggu " .. info) or "")
   return left == 0
 end
+-- BUNTU PEKERJA / LISTRIK: tahap blueprint dihitung pas (tahap 9 cuma sisa 10 pekerja), jadi gedung yang didahulukan user
+-- (mis. Large Military Factory, 25 pekerja) bisa membuat gedung terakhir tahap itu menunggu selamanya, karena hunian
+-- berikutnya ada di tahap setelahnya. Solusi: ambil hunian (pekerja) atau CPP (listrik) dari tahap berikutnya, secukupnya.
+Q.UNBLOCK_GAP = 45            -- detik: beri waktu penghuni / pembangkit yang baru dipasang mulai terhitung
+function Q.unblock(kind, stage, lack)
+  if os.clock() - (Q.unblockAt or -math.huge) < Q.UNBLOCK_GAP then return {} end
+  local cand = {}
+  for _, it in ipairs(items) do
+    local c = cat(it.t)
+    local gives = c and (kind == "pekerja" and c.category == "Housing" and c.effects and c.effects.population
+      or kind == "listrik" and it.t == "CoalPowerPlant" and c.energySupply) or 0
+    if not it.done and it.stage >= stage and gives > 0 and unlockedT(it.t) then cand[#cand + 1] = { it = it, gives = gives } end
+  end
+  table.sort(cand, function(a, b)
+    if a.it.stage ~= b.it.stage then return a.it.stage < b.it.stage end
+    return a.gives > b.gives
+  end)
+  local out, got, steelLeft, energyLeft = {}, 0, steelStock, stat("EnergyAvailable")
+  local energy, water, globalWater = sources()
+  for _, x in ipairs(cand) do
+    if got >= lack or #out >= K.SEND_LIMIT then break end
+    local c = cat(x.it.t)
+    local e = c.energyDemand or 0
+    local reach = (e == 0 or covered(energy, x.it.u, x.it.v, true))
+      and (not c.waterRequired or globalWater or covered(water, x.it.u, x.it.v, true))
+    if reach and x.it.steel <= steelLeft and e <= energyLeft then
+      out[#out + 1], got = x.it, got + x.gives
+      steelLeft, energyLeft = steelLeft - x.it.steel, energyLeft - e
+    end
+  end
+  if #out > 0 then
+    Q.unblockAt = os.clock()
+    for _, it in ipairs(out) do
+      Q.add("bp", it.t, it.u, it.v, Q.fitRot(it.t, it.w, it.d, it.r) or it.r, nil, it.w, it.d)
+    end
+    note("kurang %s %d: ambil %d gedung dari tahap berikutnya (%s)", kind, lack, #out, out[1].t)
+  end
+  return out
+end
 local function tick()
   readOwn()
   local doneAll, totalAll, stageDone = 0, 0, {}
@@ -1374,7 +1413,7 @@ local function tick()
   for n = 1, 20 do
     if stageTotal[n] and (stageDone[n] or 0) < stageTotal[n] then stage = n break end
   end
-  st.stats = ("Total %d%% | Jalan %d/%d | Gedung %d/%d | Steel %d"):format(
+  st.stats = ("%d%% | Jalan %d/%d | Gedung %d/%d | Steel %d"):format(
     math.floor((doneAll + #roads - roadMiss) / math.max(1, totalAll + #roads) * 100), #roads - roadMiss, #roads, doneAll,
     totalAll, steelStock)
   st.stats = st.stats .. ("\nCity %d, penduduk %d, rumah %d/%d%s"):format(level, stat("Population"), houseResidents(),
@@ -1426,6 +1465,7 @@ local function tick()
   local group, groupOrder, locked, noSteel, heldCpp, coastal = {}, nil, 0, 0, 0, 0
   local heldRef = 0
   local steelLeft, workersLeft, noWorker = steelStock, stat("WorkersAvailable"), 0
+  local workerLack, stuck = math.huge, nil
   local sorted = {}
   for _, it in ipairs(items) do
     local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
@@ -1450,7 +1490,9 @@ local function tick()
     elseif it.t == "CoalPowerPlant" and not gate and not cppEarly[it] and not (firstCpp and #group == 0) then heldCpp = heldCpp + 1
     elseif it.t == "MediumRefinery" and countStanding("CoalPowerPlant") < math.min(K.CPP_STARTER, totalOf("CoalPowerPlant")) then heldRef = heldRef + 1
     elseif it.steel > steelLeft then noSteel = noSteel + 1
-    elseif (c and c.workersRequired or 0) > workersLeft then noWorker = noWorker + 1
+    elseif (c and c.workersRequired or 0) > workersLeft then
+      noWorker = noWorker + 1
+      if c.workersRequired - workersLeft < workerLack then workerLack, stuck = c.workersRequired - workersLeft, it end
     elseif (groupOrder == nil or order(it) == groupOrder) and #group < K.BATCH then
       groupOrder, steelLeft = order(it), steelLeft - it.steel
       workersLeft = workersLeft - (c and c.workersRequired or 0)
@@ -1473,6 +1515,10 @@ local function tick()
       return
     end
     st.status = tostring(why) .. info
+    if short and level >= 5 then
+      local need = math.max(1, (cat(group[1].t).energyDemand or 0) - stat("EnergyAvailable"))
+      if #Q.unblock("listrik", stage, need) > 0 then Q.step() return end
+    end
     if Q.count("temp") > 0 then Q.step() return end
     if short then return end   -- listrik kurang: jangan tambah hunian sementara yang malah memakan listrik
   end
@@ -1483,6 +1529,12 @@ local function tick()
     if #Q.jobs > 0 then note("fase 0: %s", text) Q.step() end
   elseif #group == 0 then
     st.status = "Menunggu" .. info
+    if stuck then
+      st.status = ("%s butuh %d pekerja, kurang %d%s"):format(stuck.t, cat(stuck.t).workersRequired, workerLack, info)
+      if #Q.unblock("pekerja", stage, workerLack) > 0 then Q.step()
+      -- hunian berikutnya tidak terjangkau listriknya karena kapasitas habis: tambah CPP dulu
+      elseif stat("EnergyAvailable") < 30 and #Q.unblock("listrik", stage, 30) > 0 then Q.step() end
+    end
   end
 end
 
@@ -1615,7 +1667,7 @@ local seaBtn = button(226, 68, 104, 26, "DETEKSI LAUT")
 local prevBtn = button(10, 98, 158, 26, "PRATINJAU")
 local flipBtn = button(172, 98, 158, 26, "BALIK ARAH")
 local lightBtn = button(10, 128, 320, 26, "MODE RINGAN")
-local statsLbl = label(160, 46, 12, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
+local statsLbl = label(160, 46, 11, Enum.Font.GothamBold, Color3.fromRGB(232, 212, 77))
 local statusLbl = label(208, 44, 12)
 local logLbl = label(254, 100, 11, Enum.Font.Code, Color3.fromRGB(150, 155, 165))
 local tab = Instance.new("TextButton")
