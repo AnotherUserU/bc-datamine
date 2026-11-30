@@ -1593,7 +1593,7 @@ table.insert(conns, lightBtn.MouseButton1Click:Connect(function()
   pcall(saveState)
 end))
 function Q.applyLight(on)
-  if Q.lightOn == on then return end
+  if (Q.lightOn or false) == on then return end   -- belum pernah dinyalakan: jangan sentuh FPS / 3D (bisa milik hub)
   Q.lightOn = on
   local ok, err = pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not on) end)
   if setfpscap then pcall(setfpscap, on and 10 or 60) end
