@@ -1391,8 +1391,8 @@ function Q.defenseTick()
   for k, n in pairs(wait) do lines[#lines + 1] = ("%dx %s"):format(n, k) end
   table.sort(lines)
   local info = table.concat(lines, ", ")
-  if info ~= Q.defInfo then
-    Q.defInfo = info
+  if info ~= Q.defInfo and os.clock() - (Q.defInfoAt or -math.huge) > 120 then
+    Q.defInfo, Q.defInfoAt = info, os.clock()
     note("pertahanan: sisa %d, ditempati lain %d, menunggu: %s", left, filled, info ~= "" and info or "-")
   end
   if sent > 0 then

@@ -1,0 +1,544 @@
+-- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
+-- Isi TARGET per senjata (4000, 4.000, 10k, 1,5k, 1jt). Script memesan sampai stok + antrean = target, dan memesan lagi
+-- kalau stok berkurang (dipakai / hilang). Sama seperti tombol +1/+5 di Military HQ > Orders:
+--   stok    = atribut pemain order.totalAttribute ("In Stock Nationwide")
+--   antrean = atribut WeaponOrderQueue tiap pabrik ("a|b|c"), maksimal 50 per pabrik
+--   pesan   = MilitaryRemotes.MilitaryAction(QueueOrder/QueueMany, pabrik, id, requestId, jumlah)
+-- Pesanan yang belum dijawab server ikut dihitung, jadi tidak pernah dobel. Kalau target lebih besar dari slot pabrik,
+-- slot dibagi rata menurut sisa masing-masing. Target, dan status jalan, disimpan. Log: bc_order_log.txt.
+if game.GameId ~= 10757247806 then return end
+-- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
+do
+  local G = (getgenv and getgenv()) or _G
+  G.BC_RELOAD = G.BC_RELOAD or {}
+  G.BC_RELOAD["order.lua"] = true
+  if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+    G.BC_UTIL_LOADING = true
+    task.spawn(function()
+      pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+      G.BC_UTIL_LOADING = nil
+    end)
+  end
+end
+local G = (getgenv and getgenv()) or _G
+if G.BC_ORDER then pcall(G.BC_ORDER.stop) G.BC_ORDER = nil end
+local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
+local RUN_ID = ("%04x"):format(math.random(0, 0xffff))
+G.BCOrderRun = RUN_ID   -- dicek dari thread tombol: thread itu tidak boleh menyentuh gethui (capability)
+for _, old in ipairs(GUI_PARENT:GetChildren()) do
+  if old.Name == "BCOrder" then old:Destroy() end
+end
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local Http = game:GetService("HttpService")
+local UIS = game:GetService("UserInputService")
+local lp = Players.LocalPlayer
+local Placed = workspace:WaitForChild("PlacedRoads")
+local Orders = require(RS:WaitForChild("WeaponOrders"))
+local Packs = require(RS:WaitForChild("MilitaryPacks"))
+local Research = require(RS:WaitForChild("WeaponResearch"))
+local Remotes = RS:WaitForChild("MilitaryRemotes")
+local Action, Result = Remotes:WaitForChild("MilitaryAction"), Remotes:WaitForChild("MilitaryActionResult")
+
+local K = {
+  STATE_FILE = "bc_order_state.json",
+  LOG_FILE = "bc_order_log.txt",
+  FACTORIES = { LargeMilitaryFactory = true, MilitaryFactory = true, ["Shipyard Drydock"] = true },
+  CATEGORIES = { "Firearms", "Vehicles", "Artillery", "Drones", "Missiles", "Interceptors", "Naval" },
+  QUEUE_MAX = 50,          -- batas game per pabrik
+  CHUNK = 5,               -- jumlah per permintaan (sama dengan tombol +5 di HQ)
+  IN_FLIGHT = 8,           -- permintaan yang boleh menunggu jawaban sekaligus
+  SEND_GAP = 0.1,
+  ACK_TIMEOUT = 4,         -- detik tanpa jawaban server
+  UNSURE = 12,             -- pesanan tanpa jawaban tetap dianggap terkirim selama ini (mencegah dobel)
+  REFUSE_WAIT = 30,        -- detik jeda jenis yang ditolak server
+  STABLE = 8,              -- detik jumlah pabrik harus tetap sebelum mulai memesan
+  DROP_WAIT = 60,          -- detik menunggu kalau jumlah pabrik mendadak turun (belum termuat / hancur)
+  TICK = 1,
+}
+local alive, running = true, false
+local conns = {}
+local function current() return alive and G.BCOrderRun == RUN_ID end
+local st = { status = "Isi target, lalu klik MULAI.", msg = "", msgAt = 0 }
+local logLines = {}
+local function note(fmt, ...)
+  local ok, s = pcall(string.format, fmt, ...)
+  logLines[#logLines + 1] = os.date("%H:%M:%S ") .. (ok and s or tostring(fmt))
+  if #logLines > 400 then table.remove(logLines, 1) end
+  pcall(writefile, K.LOG_FILE, table.concat(logLines, "\n") .. "\n")
+end
+local state = { targets = {}, depth = 50, auto = false, known = 0 }
+pcall(function()
+  local d = Http:JSONDecode(readfile(K.STATE_FILE))
+  for id, n in pairs(type(d.targets) == "table" and d.targets or {}) do
+    if type(id) == "string" and tonumber(n) then state.targets[id] = math.max(0, math.floor(tonumber(n))) end
+  end
+  state.depth = math.clamp(math.floor(tonumber(d.depth) or 50), 1, K.QUEUE_MAX)
+  state.auto, state.known = d.auto == true, tonumber(d.known) or 0
+end)
+local function saveState()
+  local ok, err = pcall(function() writefile(K.STATE_FILE, Http:JSONEncode(state)) end)
+  if not ok then note("gagal menyimpan target: %s", tostring(err)) end
+end
+
+-- ===== MESIN =====
+-- "4000", "4.000", "4,000", "10k", "1,5k", "1jt" -> bilangan bulat; nil = tidak terbaca
+local function parseCount(text)
+  local s = tostring(text):lower():gsub("%s", "")
+  if s == "" then return 0 end
+  local num, unit = s:match("^([%d%.,]+)(%a*)$")
+  local mult = ({ [""] = 1, k = 1e3, rb = 1e3, m = 1e6, jt = 1e6 })[unit or "?"]
+  if not num or not mult then return nil end
+  if mult == 1 then num = num:gsub("[%.,]", "") else num = num:gsub(",", ".") end
+  local n = tonumber(num)
+  return n and n * mult <= 1e7 and math.floor(n * mult + 0.5) or nil
+end
+local function commas(n)
+  local s = tostring(math.floor(n + 0.5))
+  return (s:reverse():gsub("(%d%d%d)", "%1."):reverse():gsub("^%.", ""))
+end
+
+local E = { pending = {}, acked = {}, unsure = {}, refused = {}, nextId = 0 }
+function E.factories()
+  -- kota punya belasan ribu model: daftar pabrik cukup dibaca ulang tiap 3 detik
+  if E.list and os.clock() - E.listAt < 3 then return E.list end
+  local list = {}
+  for _, m in ipairs(Placed:GetChildren()) do
+    if K.FACTORIES[m:GetAttribute("RoadTemplateName")] and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      list[#list + 1] = m
+    end
+  end
+  E.list, E.listAt = list, os.clock()
+  return list
+end
+-- isi antrean pabrik menurut server: jawaban terakhir dipakai sebentar karena atribut datang sedikit terlambat
+function E.queueOf(f)
+  local a = E.acked[f]
+  local raw = f:GetAttribute("WeaponOrderQueue") or ""
+  if a and os.clock() - a.at < 1.5 then raw = a.encoded end
+  local list = {}
+  for id in raw:gmatch("[^|]+") do list[#list + 1] = id end
+  return list
+end
+function E.isPending(f)
+  for _, p in pairs(E.pending) do if p.factory == f then return true end end
+  return false
+end
+-- buang pesanan tanpa jawaban yang sudah terlalu lama: pindah ke "unsure" dulu, tetap dihitung
+function E.expire()
+  local now = os.clock()
+  for id, p in pairs(E.pending) do
+    if now - p.at > K.ACK_TIMEOUT then
+      E.pending[id] = nil
+      E.unsure[#E.unsure + 1] = { factory = p.factory, order = p.order, count = p.count, at = now }
+    end
+  end
+  for i = #E.unsure, 1, -1 do
+    if now - E.unsure[i].at > K.UNSURE then table.remove(E.unsure, i) end
+  end
+end
+function E.stock(o) return tonumber(lp:GetAttribute(o.totalAttribute or (o.id .. "Total"))) or 0 end
+function E.why(o, factories)
+  if Packs.IsLockedFor(lp, o) then return "butuh pack" end
+  if Orders.IsDevelopmentLocked(lp, o) then return "terkunci" end
+  if not Research.IsResearched(lp, o.id) then return "belum research" end
+  local any = false
+  for _, f in ipairs(factories) do
+    if Orders.SupportsFactory(o, f.model:GetAttribute("RoadTemplateName")) then any = true break end
+  end
+  return not any and "tidak ada pabrik" or nil
+end
+-- potret keadaan: antrean per jenis (termasuk yang sedang dikirim), pabrik yang bisa dipakai
+function E.snapshot()
+  E.expire()
+  local snap = { queued = {}, factories = {}, total = 0, full = 0, slots = 0 }
+  local extra = {}
+  local function plus(f, id, n)
+    extra[f] = extra[f] or 0
+    extra[f] = extra[f] + n
+    snap.queued[id] = (snap.queued[id] or 0) + n
+  end
+  for _, p in pairs(E.pending) do plus(p.factory, p.order, p.count) end
+  for _, p in ipairs(E.unsure) do plus(p.factory, p.order, p.count) end
+  for _, f in ipairs(E.factories()) do
+    local q = E.queueOf(f)
+    local seconds = 0
+    for _, id in ipairs(q) do
+      snap.queued[id] = (snap.queued[id] or 0) + 1
+      local o = Orders.Get(id)
+      seconds = seconds + (o and o.cycleTime or 0)
+    end
+    local length = #q + (extra[f] or 0)
+    local stuck = tostring(f:GetAttribute("WeaponProductionStatus") or ""):lower():find("storage full", 1, true) ~= nil
+    local ready = f:GetAttribute("UnderConstruction") ~= true and f:GetAttribute("Destroyed") ~= true
+    snap.total = snap.total + 1
+    if stuck then snap.full = snap.full + 1 end
+    local room = math.max(0, math.min(state.depth, K.QUEUE_MAX) - length)
+    -- pabrik yang punya pesanan belum pasti tidak disentuh dulu
+    local busy = extra[f] ~= nil
+    snap.factories[#snap.factories + 1] = { model = f, length = length, room = room, busy = busy, seconds = seconds,
+      usable = ready and not stuck and not busy and room > 0 }
+    if ready and not stuck then snap.slots = snap.slots + room end
+  end
+  return snap
+end
+function E.send(f, o, n)
+  E.nextId = E.nextId + 1
+  local id = 1610612736 + E.nextId
+  E.pending[id] = { factory = f, order = o.id, count = n, at = os.clock() }
+  local ok = pcall(Action.FireServer, Action, n > 1 and "QueueMany" or "QueueOrder", f, o.id, id, n)
+  if not ok then E.pending[id] = nil end
+  return ok
+end
+function E.onResult(id, model, ok, encoded, message)
+  local p = E.pending[id]
+  if not p then return end
+  E.pending[id] = nil
+  if typeof(encoded) == "string" and model == p.factory then E.acked[p.factory] = { encoded = encoded, at = os.clock() } end
+  local text = typeof(message) == "string" and message or ""
+  if not ok then
+    local o = Orders.Get(p.order)
+    local why = text ~= "" and text or "ditolak server"
+    local old = E.refused[p.order]
+    E.refused[p.order] = { untilTime = os.clock() + K.REFUSE_WAIT, why = why }
+    if not old or old.why ~= why then note("%s ditolak: %s", o and o.displayName or p.order, why) end
+    st.msg, st.msgAt = why, os.clock()
+  end
+end
+-- pembagian: jenis dengan sisa terbanyak (relatif ke targetnya) dulu, ke pabrik dengan antrean tersingkat
+function E.plan(list, snap, money)
+  local need, jobs = {}, {}
+  for _, x in ipairs(list) do
+    if x.left > 0 then need[#need + 1] = { o = x.order, left = x.left, target = x.target, cost = Orders.MoneyCostFor(lp, x.order) } end
+  end
+  local free = {}
+  for _, f in ipairs(snap.factories) do if f.usable then free[#free + 1] = f end end
+  table.sort(free, function(a, b) return a.seconds < b.seconds end)
+  local poor
+  for _, f in ipairs(free) do
+    local best
+    for _, n in ipairs(need) do
+      if n.left > 0 and Orders.SupportsFactory(n.o, f.model:GetAttribute("RoadTemplateName")) then
+        if n.cost > money then poor = n.o
+        elseif not best or n.left / n.target > best.left / best.target then best = n end
+      end
+    end
+    if best then
+      local n = math.min(K.CHUNK, f.room, best.left, best.cost > 0 and math.floor(money / best.cost) or K.CHUNK)
+      best.left = best.left - n
+      money = money - n * best.cost
+      jobs[#jobs + 1] = { f = f.model, o = best.o, n = n }
+    end
+  end
+  return jobs, poor
+end
+-- daftar kerja dari target; mengembalikan juga ringkasannya
+function E.work(snap)
+  local list, sum = {}, { left = 0, kinds = 0, blocked = {}, refused = nil }
+  for id, target in pairs(state.targets) do
+    local o = target > 0 and Orders.Get(id) or nil
+    if o then
+      sum.kinds = sum.kinds + 1
+      local left = target - E.stock(o) - (snap.queued[id] or 0)
+      local why = left > 0 and E.why(o, snap.factories) or nil
+      local ref = E.refused[id]
+      if why then sum.blocked[#sum.blocked + 1] = o.displayName .. " (" .. why .. ")"
+      elseif left > 0 then
+        sum.left = sum.left + left
+        if ref and os.clock() < ref.untilTime then sum.refused = o.displayName .. ": " .. ref.why
+        else list[#list + 1] = { order = o, left = left, target = target } end
+      end
+    end
+  end
+  table.sort(list, function(a, b) return a.order.id < b.order.id end)
+  return list, sum
+end
+-- pengaman: pabrik yang belum termuat membuat antrean terlihat lebih sedikit -> bisa memesan berlebih
+local guard = { count = -1, since = 0, ok = false }
+function E.safe(n)
+  local now = os.clock()
+  if n ~= guard.count then
+    if n < guard.count or guard.count < 0 or not guard.ok then guard.ok = false guard.since = now end
+    guard.count = n
+  end
+  local low = n < math.floor(state.known * 0.9)
+  if not guard.ok and now - guard.since >= (low and K.DROP_WAIT or K.STABLE) and n > 0 then
+    guard.ok = true
+  end
+  if guard.ok and n ~= state.known then state.known = n saveState() end
+  return guard.ok
+end
+function E.step()
+  local snap = E.snapshot()
+  if not E.safe(snap.total) then
+    st.status = ("Memeriksa pabrik: %d termuat (terakhir %d)..."):format(snap.total, state.known)
+    return snap
+  end
+  local list, sum = E.work(snap)
+  local inFlight = 0
+  for _ in pairs(E.pending) do inFlight = inFlight + 1 end
+  local ls = lp:FindFirstChild("leaderstats")
+  local m = ls and ls:FindFirstChild("Money")
+  local jobs, poor = E.plan(list, snap, m and tonumber(m.Value) or 0)
+  local sent = 0
+  for _, j in ipairs(jobs) do
+    if inFlight >= K.IN_FLIGHT or not (current() and running) then break end
+    if E.send(j.f, j.o, j.n) then sent, inFlight = sent + j.n, inFlight + 1 end
+    task.wait(K.SEND_GAP)
+  end
+  local tail = {}
+  if sum.refused then tail[#tail + 1] = sum.refused end
+  if poor then tail[#tail + 1] = "uang kurang untuk " .. poor.displayName end
+  if snap.full > 0 then tail[#tail + 1] = ("%d pabrik gudang penuh"):format(snap.full) end
+  if #sum.blocked > 0 then tail[#tail + 1] = "tidak bisa: " .. table.concat(sum.blocked, ", ") end
+  local head
+  if sum.kinds == 0 then head = "Belum ada target."
+  elseif sum.left == 0 then head = #sum.blocked < sum.kinds and "Target sudah terpenuhi (stok + antrean). Tetap dijaga." or "Tidak ada yang bisa dipesan."
+  elseif #list > 0 and #jobs == 0 and snap.slots == 0 then head = ("Antrean pabrik penuh, %s lagi menunggu slot."):format(commas(sum.left))
+  else head = ("Memesan, kurang %s."):format(commas(math.max(0, sum.left - sent))) end
+  st.status = head .. (#tail > 0 and (" | " .. table.concat(tail, " | ")) or "")
+  st.sent = sent
+  return snap
+end
+-- ===== akhir MESIN =====
+
+table.insert(conns, Result.OnClientEvent:Connect(function(id, model, ok, encoded, message)
+  pcall(E.onResult, id, model, ok, encoded, message)
+end))
+
+-- daftar pesanan yang tampil: sama dengan HQ (paket militer yang sedang dipilih)
+local view = Packs.GetView(lp)
+if not Packs.Owns(lp, view) then view = Packs.Default end
+local shown = {}
+for _, o in ipairs(Orders.GetOrderedItems()) do
+  if Packs.OrderVisible(o, view) then
+    local ok, skin = pcall(Packs.Skin, view, o.id)
+    shown[#shown + 1] = { o = o, name = ok and type(skin) == "table" and skin.displayName or o.displayName }
+  end
+end
+
+-- ===== panel =====
+local C = { bg = Color3.fromRGB(22, 24, 30), field = Color3.fromRGB(36, 39, 48), text = Color3.fromRGB(225, 228, 235),
+  dim = Color3.fromRGB(150, 155, 165), btn = Color3.fromRGB(55, 60, 75), go = Color3.fromRGB(40, 150, 80),
+  stop = Color3.fromRGB(170, 60, 60), gold = Color3.fromRGB(232, 212, 77), ok = Color3.fromRGB(120, 220, 140),
+  bad = Color3.fromRGB(255, 110, 110) }
+local W, H = 400, 430
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCOrder", false, 62
+local frame = Instance.new("Frame")
+frame.Size, frame.Position = UDim2.fromOffset(W, H), UDim2.new(0.5, -W / 2, 0.5, -H / 2)
+frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+local function make(class, props, parent)
+  local o = Instance.new(class)
+  for k, v in pairs(props) do o[k] = v end
+  o.Parent = parent or frame
+  if class == "TextButton" or class == "TextBox" then Instance.new("UICorner", o).CornerRadius = UDim.new(0, 6) end
+  return o
+end
+local function label(x, y, w, h, size, color, font, parent)
+  return make("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+    Font = font or Enum.Font.GothamMedium, TextSize = size, TextColor3 = color or C.text, Text = "", TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center }, parent)
+end
+local function button(x, y, w, h, text, color)
+  return make("TextButton", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = color or C.btn,
+    BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), Text = text })
+end
+local function field(x, y, w, h, text, parent)
+  return make("TextBox", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = C.field,
+    BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false, Text = text,
+    PlaceholderText = "0" }, parent)
+end
+label(10, 6, 200, 22, 14, C.text, Enum.Font.GothamBold).Text = "Auto Order (geser di sini)"
+local hideBtn = button(W - 36, 6, 26, 22, "-")
+local startBtn = button(10, 34, W - 20, 30, "MULAI", C.go)
+local tabW, catBtns, pages, activeCat = (W - 20) / #K.CATEGORIES, {}, {}, "Drones"
+for i, name in ipairs(K.CATEGORIES) do
+  local b = button(10 + (i - 1) * tabW, 70, tabW - 3, 24, name)
+  b.TextSize = 9
+  catBtns[name] = b
+  local pg = make("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 118),
+    Size = UDim2.fromOffset(W - 20, 218), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollBarThickness = 4, Visible = false })
+  pages[name] = pg
+  make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, pg)
+  table.insert(conns, b.MouseButton1Click:Connect(function() if current() then activeCat = name end end))
+end
+for _, h in ipairs({ { 14, "Senjata", 130 }, { 150, "Stok", 70 }, { 216, "Antrean", 70 }, { 284, "Target", 80 } }) do
+  label(h[1], 98, h[3], 16, 11, C.dim).Text = h[2]
+end
+local rows = {}
+for i, s in ipairs(shown) do
+  local pg = pages[s.o.category or "Firearms"]
+  if pg then
+    local row = make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 32), LayoutOrder = i }, pg)
+    local r = { o = s.o, name = label(4, 0, 136, 32, 12, C.text, nil, row), stock = label(140, 0, 64, 32, 12, C.text, Enum.Font.Code, row),
+      queue = label(206, 0, 66, 32, 12, C.dim, Enum.Font.Code, row) }
+    r.name.Text = s.name
+    local t = state.targets[s.o.id] or 0
+    r.box = field(274, 3, 86, 26, t > 0 and commas(t) or "", row)
+    table.insert(conns, r.box.FocusLost:Connect(function()
+      if not current() then return end
+      local n = parseCount(r.box.Text)
+      if not n then
+        st.msg, st.msgAt = ("\"%s\" tidak terbaca. Contoh: 4000, 10k, 1jt"):format(r.box.Text), os.clock()
+        n = state.targets[s.o.id] or 0
+      end
+      state.targets[s.o.id] = n > 0 and n or nil
+      r.box.Text = n > 0 and commas(n) or ""
+      E.refused[s.o.id] = nil
+      saveState()
+    end))
+    rows[#rows + 1] = r
+  end
+end
+label(10, 340, 190, 22, 11, C.dim).Text = "Antrean maks per pabrik (1-50):"
+local depthBox = field(196, 340, 46, 22, tostring(state.depth))
+table.insert(conns, depthBox.FocusLost:Connect(function()
+  if not current() then return end
+  state.depth = math.clamp(parseCount(depthBox.Text) or state.depth, 1, K.QUEUE_MAX)
+  depthBox.Text = tostring(state.depth)
+  saveState()
+end))
+local statsLbl = label(250, 340, W - 260, 22, 11, C.gold)
+local statusLbl = label(10, 364, W - 20, 60, 12)
+statusLbl.TextYAlignment = Enum.TextYAlignment.Top
+local tab = make("TextButton", { Position = UDim2.new(1, -92, 0, 112), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
+  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "ORDER", Visible = false }, gui)
+
+local function runLoop()
+  guard.count, guard.ok = -1, false
+  note("mulai: %d target", (function() local n = 0 for _ in pairs(state.targets) do n = n + 1 end return n end)())
+  local lastHead
+  while current() and running do
+    local ok, err = pcall(E.step)
+    if not ok then st.status = "Error: " .. tostring(err) note("error: %s", tostring(err)) end
+    local head = st.status:gsub("%d[%d%.]*", "#")
+    if head ~= lastHead then lastHead = head note("%s", st.status) end
+    task.wait((st.sent or 0) > 0 and 0.2 or K.TICK)
+  end
+  if current() then st.status = "Berhenti. Antrean yang sudah masuk tetap diproduksi." end
+end
+local lastClick = 0
+table.insert(conns, startBtn.MouseButton1Click:Connect(function()
+  if not current() or os.clock() - lastClick < 0.4 then return end
+  lastClick = os.clock()
+  running = not running
+  state.auto = running
+  saveState()
+  if running then task.spawn(runLoop) end
+end))
+table.insert(conns, hideBtn.MouseButton1Click:Connect(function()
+  if current() then frame.Visible, tab.Visible = false, not UIS.KeyboardEnabled end
+end))
+table.insert(conns, tab.MouseButton1Click:Connect(function()
+  if current() then frame.Visible, tab.Visible = true, false end
+end))
+-- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
+-- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
+-- (dipakai game untuk kamera & multi-select) tidak ikut membuka/menutup panel. Teks tombol diubah dari loop sendiri.
+K.hideKey = { file = "bc_key_order.txt", name = "LeftAlt", listening = false, blocked = {}, msgUntil = 0, TAP = 0.6 }
+pcall(function()
+  local saved = readfile(K.hideKey.file):match("%a%w*")
+  if saved and Enum.KeyCode[saved] then K.hideKey.name = saved end
+end)
+function K.hideKey.matches(code)
+  local n = K.hideKey.name
+  if n == "LeftAlt" or n == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+  return code.Name == n
+end
+function K.hideKey.begin(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard then hk.downAt = nil return end   -- klik mouse = bukan tap
+  local code = input.KeyCode
+  if hk.listening then
+    if code == Enum.KeyCode.Unknown then return end
+    hk.listening, hk.downAt = false, nil
+    if code == Enum.KeyCode.Escape then return end
+    if hk.blocked[code.Name] then hk.msgUntil = os.clock() + 2 return end   -- sudah dipakai fungsi lain
+    hk.name = (code.Name == "RightAlt") and "LeftAlt" or code.Name
+    pcall(writefile, hk.file, hk.name)
+  elseif hk.matches(code) and not UIS:GetFocusedTextBox() then
+    hk.downAt = os.clock()
+  else
+    hk.downAt = nil
+  end
+end
+function K.hideKey.finish(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard or not hk.downAt or not hk.matches(input.KeyCode) then return false end
+  local tap = os.clock() - hk.downAt <= hk.TAP
+  hk.downAt = nil
+  return tap
+end
+function K.hideKey.text()
+  local hk = K.hideKey
+  if hk.listening then return "tekan..." end
+  if os.clock() < hk.msgUntil then return "dipakai!" end
+  return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
+end
+K.hideKey.button = button(W - 106, 6, 64, 22, "")
+K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 10, Enum.TextTruncate.AtEnd
+table.insert(conns, K.hideKey.button.MouseButton1Click:Connect(function()
+  if not current() then return end
+  K.hideKey.listening = not K.hideKey.listening
+end))
+table.insert(conns, UIS.InputBegan:Connect(function(input)
+  if current() then K.hideKey.begin(input) end
+end))
+table.insert(conns, UIS.InputEnded:Connect(function(input)
+  if current() and K.hideKey.finish(input) then frame.Visible, tab.Visible = not frame.Visible, frame.Visible and not UIS.KeyboardEnabled end
+end))
+table.insert(conns, UIS.WindowFocusReleased:Connect(function() K.hideKey.downAt = nil end))
+task.spawn(function()
+  while current() do
+    pcall(function() K.hideKey.button.Text = K.hideKey.text() end)
+    task.wait(0.2)
+  end
+end)
+gui.Parent = GUI_PARENT
+
+local function stop()
+  alive, running = false, false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+  pcall(function() gui:Destroy() end)
+end
+G.BC_ORDER = { stop = stop }
+-- setelah rejoin: lanjut hanya kalau sebelumnya memang jalan (E.safe tetap menunggu pabrik termuat)
+if type(G.BC_RESUME) == "table" and G.BC_RESUME["order.lua"] then
+  G.BC_RESUME["order.lua"] = nil
+  if state.auto then running = true task.spawn(runLoop) end
+end
+task.spawn(function()
+  while current() and gui.Parent do
+    local ok, err = pcall(function()
+      startBtn.Text = running and "BERHENTI" or "MULAI"
+      startBtn.BackgroundColor3 = running and C.stop or C.go
+      for name, pg in pairs(pages) do
+        pg.Visible = name == activeCat
+        catBtns[name].BackgroundColor3 = name == activeCat and C.go or C.btn
+      end
+      local snap = E.snapshot()
+      local queuedAll = 0
+      for _, n in pairs(snap.queued) do queuedAll = queuedAll + n end
+      statsLbl.Text = ("%d pabrik, antre %s"):format(snap.total, commas(queuedAll))
+      for _, r in ipairs(rows) do
+        if (r.o.category or "Firearms") == activeCat then
+          local have, q, t = E.stock(r.o), snap.queued[r.o.id] or 0, state.targets[r.o.id] or 0
+          r.stock.Text, r.queue.Text = commas(have), commas(q)
+          r.stock.TextColor3 = t > 0 and have >= t and C.ok or C.text
+          r.queue.TextColor3 = t > 0 and have < t and have + q >= t and C.gold or C.dim
+          r.name.TextColor3 = E.why(r.o, snap.factories) and C.bad or C.text
+        end
+      end
+      if os.clock() - st.msgAt > 10 then st.msg = "" end
+      statusLbl.Text = st.status .. (st.msg ~= "" and ("\n" .. st.msg) or "")
+    end)
+    if not ok then statusLbl.Text = "Error panel: " .. tostring(err) end
+    task.wait(0.5)
+  end
+end)
