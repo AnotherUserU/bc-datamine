@@ -6,7 +6,7 @@
 --   * Bisa diputar 0/90/180/270 + cermin supaya sisi laut blueprint cocok dengan plot. Sisi laut dideteksi
 --     otomatis saat script dibuka (tombol LAUT untuk mendeteksi ulang).
 --   * Jalan dipasang dengan TARIK (seperti tool Line di game, sampai 128 ubin sekali tarik).
---   * Urutan khusus: Coal Power Plant (50% blueprint sekaligus) dipasang setelah semua Mine level maks + 1 Medium Refinery.
+--   * Urutan khusus: Coal Power Plant (50% blueprint sekaligus) dipasang setelah semua Mine level maks + 4 Medium Refinery.
 --     Kalau belum ada listrik sama sekali, 1 Coal Power Plant terdekat dipasang dulu sebagai pemancing.
 --   * Tahap Pertahanan (AA, drone, kantong missile) dilewati: butuh amunisi, dipasang belakangan.
 --   * Tiap putaran: kirim banyak sekaligus, lalu cocokkan ulang. Yang belum berdiri dicoba lagi dengan jeda
@@ -52,7 +52,7 @@ local K = {
   RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
   RETRY_MAX = 180,
   SKIP_STAGES = { [13] = true },   -- Pertahanan: dilewati dulu
-  REFINERY_BEFORE_CPP = 1,  -- + semua Mine level maks
+  REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
   CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
   CPP_STAGE_MAX = 9,        -- lahan CPP tahap >= 10 masih ditempati gedung sementara
   KEY_PANEL = Enum.KeyCode.Home,
@@ -1045,8 +1045,8 @@ local function phase0()
   local wantHouse = houseRes < P0.HOUSE_TARGET
   local energy, water, globalWater = sources()
   local energyLeft = stat("EnergyAvailable") - P0.ENERGY_MARGIN
-  -- jatah listrik Medium Refinery pertama (pembuka CPP) jangan dihabiskan hunian sementara
-  if countStanding("MediumRefinery") == 0 then energyLeft = energyLeft - 260 end
+  -- jatah listrik 4 Medium Refinery pertama (pembuka CPP) jangan dihabiskan hunian sementara
+  energyLeft = energyLeft - 220 * math.max(0, K.REFINERY_BEFORE_CPP - countStanding("MediumRefinery"))
   -- warga belum terlayani: hitung jumlah Water Tower yang benar-benar kurang (200 warga per tower)
   local unsupported = tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0
   if unsupported > 0 and lots[1] then
