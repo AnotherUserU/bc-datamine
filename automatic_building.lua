@@ -878,7 +878,10 @@ function Q.send(list)
     j.reason = res and ((res.reason ~= "" and res.reason) or (res.ok == false and "ditolak tanpa alasan") or j.reason)
       or "server tidak menjawab"
   end
-  if #list > 1 and res and res.reason ~= "" then note("server: %s", res.reason) end
+  if res and res.reason ~= "" then
+    if #list > 1 then note("server: %s", res.reason)
+    elseif list[1].tries <= 2 then note("server: %s (%s %.1f,%.1f percobaan %d)", res.reason, list[1].t, list[1].u, list[1].v, list[1].tries) end
+  end
 end
 -- satu langkah; true = antrean bersih (boleh lanjut)
 function Q.step()
@@ -1485,7 +1488,7 @@ pcall(function()
   local w = pg and pg:FindFirstChild("BuildModeGui") and pg.BuildModeGui:FindFirstChild("PlacementWarning", true)
   if w and w:IsA("TextLabel") then
     table.insert(conns, w:GetPropertyChangedSignal("Text"):Connect(function()
-      if w.Text ~= "" then st.warn = w.Text end
+      if w.Text ~= "" then st.warn, st.warnAt = w.Text, os.clock() end
     end))
   end
 end)
@@ -1704,6 +1707,7 @@ task.spawn(function()
       lightBtn.BackgroundColor3 = state.light and Color3.fromRGB(40, 150, 80) or Color3.fromRGB(55, 60, 75)
       flipBtn.Text = "BALIK ARAH: " .. (state.flip and "ON" or "OFF")
       statsLbl.Text = st.stats
+      if os.clock() - (st.warnAt or 0) > 15 then st.warn = "" end   -- pesan lama jangan tertinggal di panel
       statusLbl.Text = st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "")
       logLbl.Text = table.concat(st.log, "\n")
     end)
