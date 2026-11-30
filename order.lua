@@ -10,9 +10,7 @@
 local LOAD = { lines = {} }
 function LOAD.step(text)
   LOAD.lines[#LOAD.lines + 1] = os.date("%H:%M:%S ") .. text
-  pcall(writefile, "bc_order_log.txt", table.concat(LOAD.lines, "
-") .. "
-")
+  pcall(writefile, "bc_order_log.txt", table.concat(LOAD.lines, string.char(10)) .. string.char(10))
 end
 function LOAD.notify(text)
   pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Auto Order", Text = text, Duration = 15 }) end)
@@ -571,8 +569,7 @@ task.spawn(function()
   end
 end)
 end
-local ok, err = xpcall(main, function(e) return tostring(e) .. "
-" .. debug.traceback() end)
+local ok, err = xpcall(main, function(e) return tostring(e) .. string.char(10) .. debug.traceback() end)
 if not ok then
   LOAD.step("ERROR " .. tostring(err))
   warn("[Auto Order]", err)
