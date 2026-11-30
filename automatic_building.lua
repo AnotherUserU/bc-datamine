@@ -69,6 +69,7 @@ local K = {
   SKIP_STAGES = { [13] = true },   -- Pertahanan: bukan bagian urutan biasa, lihat Q.defenseTick
   DEF_RECHECK = 120,        -- detik sebelum posisi pertahanan yang ditolak dicoba lagi
   REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
+  EARLY_POP = { Barracks = 25000 },   -- dipasang lebih awal dari tahapnya begitu penduduk segini (untuk capture tengah)
   CPP_STARTER = 3,          -- CPP sebelum 4 Refinery (begitu semua Mine maks), supaya Refinery dapat listrik
   CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
   CPP_STAGE_MAX = 9,        -- lahan CPP tahap >= 10 masih ditempati gedung sementara
@@ -1417,9 +1418,13 @@ local function tick()
   local sorted = {}
   for _, it in ipairs(items) do
     local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
-    if not it.done and (it.stage == stage or pull or cppEarly[it]) then sorted[#sorted + 1] = it end
+    local early = K.EARLY_POP[it.t] and stat("Population") >= K.EARLY_POP[it.t]
+    if not it.done and (it.stage == stage or pull or cppEarly[it] or early) then sorted[#sorted + 1] = it end
   end
-  local function order(it) return (it.t == "CoalPowerPlant" and (firstCpp or gate or cppEarly[it])) and 0 or orderOf(it.t) end
+  local function order(it)
+    if K.EARLY_POP[it.t] and stat("Population") >= K.EARLY_POP[it.t] then return 0.5 end
+    return (it.t == "CoalPowerPlant" and (firstCpp or gate or cppEarly[it])) and 0 or orderOf(it.t)
+  end
   table.sort(sorted, function(a, b)
     if order(a) ~= order(b) then return order(a) < order(b) end
     return a.stage < b.stage
