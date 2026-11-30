@@ -6,7 +6,7 @@
 -- hanya launcher milik sendiri yang siap (tidak reload, ada stok). Maks 99 target per barrage; sisanya
 -- langsung dikirim sebagai barrage berikutnya, baru lanjut ke baris di bawahnya.
 -- ULANG ON (default): habis baris terakhir balik ke baris pertama, terus sampai BERHENTI ditekan.
--- Tombol "-" menyembunyikan panel; klik tab "ATTACK" untuk memunculkan lagi.
+-- Tombol "-" menyembunyikan panel sampai hilang total; munculkan lagi dengan Alt (atau tombol pilihan user).
 if game.GameId ~= 10757247806 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
@@ -682,8 +682,9 @@ local function clicked(fn)
     fn()
   end
 end
+-- tab kecil hanya untuk perangkat tanpa keyboard (HP); di PC panel hilang total, munculkan lagi dengan tombol pilihan user
 table.insert(conns, hideBtn.MouseButton1Click:Connect(clicked(function()
-  frame.Visible, tab.Visible = false, true
+  frame.Visible, tab.Visible = false, not UIS.KeyboardEnabled
 end)))
 table.insert(conns, tab.MouseButton1Click:Connect(clicked(function()
   frame.Visible, tab.Visible = true, false
@@ -786,7 +787,7 @@ table.insert(conns, UIS.InputBegan:Connect(function(input)
   if current() then K.hideKey.begin(input) end
 end))
 table.insert(conns, UIS.InputEnded:Connect(function(input)
-  if current() and K.hideKey.finish(input) then frame.Visible, tab.Visible = not frame.Visible, frame.Visible end
+  if current() and K.hideKey.finish(input) then frame.Visible, tab.Visible = not frame.Visible, frame.Visible and not UIS.KeyboardEnabled end
 end))
 table.insert(conns, UIS.WindowFocusReleased:Connect(function() K.hideKey.downAt = nil end))
 task.spawn(function()

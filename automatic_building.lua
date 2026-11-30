@@ -1689,9 +1689,10 @@ table.insert(conns, lp.Idled:Connect(function()
     vu:ClickButton2(Vector2.new())
   end)
 end))
+-- tab kecil hanya untuk perangkat tanpa keyboard (HP); di PC panel hilang total, munculkan lagi dengan tombol pilihan user
 local function togglePanel()
   local show = not frame.Visible
-  frame.Visible, tab.Visible = show, not show
+  frame.Visible, tab.Visible = show, not show and not UIS.KeyboardEnabled
 end
 table.insert(conns, hideBtn.MouseButton1Click:Connect(togglePanel))
 table.insert(conns, tab.MouseButton1Click:Connect(togglePanel))
