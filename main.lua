@@ -4,7 +4,7 @@
 -- memanggil fungsi game (remote, GameActions, modul game). Semua panggilan game ada di thread kerja; panel hanya
 -- membaca variabel biasa. Error render ditampilkan di panel (tidak disembunyikan).
 -- Jalankan ulang = versi lama (termasuk script ESP/capture/shuffle terpisah) berhenti sendiri.
--- Tombol: Insert/Delete = sembunyikan panel, "=" = MARK rudal, "-" = muat + scan ulang ESP.
+-- Tombol: Alt (bisa diganti di judul panel) = sembunyikan panel, "=" = MARK rudal, "-" = muat + scan ulang ESP.
 if game.GameId ~= 10757247806 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
@@ -1342,8 +1342,8 @@ local frame = new("Frame", { Size = UDim2.fromOffset(W, H), Position = UDim2.new
   BackgroundColor3 = C.bg, BorderSizePixel = 0 }, gui)
 corner(frame, 8)
 local titleLbl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 6),
-  Size = UDim2.new(1, -20, 0, 20), Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.text,
-  TextXAlignment = Enum.TextXAlignment.Left, Text = "BC Hub  [Insert/Delete]  (seret di sini)" }, frame)
+  Size = UDim2.new(1, -120, 0, 20), Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.text,
+  TextXAlignment = Enum.TextXAlignment.Left, Text = "BC Hub  (seret di sini)" }, frame)
 local hubErr = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, H - 18),
   Size = UDim2.new(1, -20, 0, 16), Font = Enum.Font.Code, TextSize = 11, TextColor3 = C.red,
   TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, frame)
@@ -1763,12 +1763,74 @@ end
 connect(UIS.InputBegan, function(i, processed)
   if processed or not current() or not unlocked then return end
   local k = i.KeyCode
-  if k == Enum.KeyCode.Insert or k == Enum.KeyCode.Delete then
-    gui.Enabled = not gui.Enabled
-  elseif k == Enum.KeyCode.Equals then
+  if k == Enum.KeyCode.Equals then
     mark()
   elseif k == Enum.KeyCode.Minus then
     fullRescan()
+  end
+end)
+
+-- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
+-- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
+-- (dipakai game untuk kamera & multi-select) tidak ikut membuka/menutup panel. Teks tombol diubah dari loop sendiri.
+K.hideKey = { file = "bc_key_hub.txt", name = "LeftAlt", listening = false, blocked = { Equals = true, Minus = true }, msgUntil = 0, TAP = 0.6 }
+pcall(function()
+  local saved = readfile(K.hideKey.file):match("%a%w*")
+  if saved and Enum.KeyCode[saved] then K.hideKey.name = saved end
+end)
+function K.hideKey.matches(code)
+  local n = K.hideKey.name
+  if n == "LeftAlt" or n == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+  return code.Name == n
+end
+function K.hideKey.begin(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard then hk.downAt = nil return end   -- klik mouse = bukan tap
+  local code = input.KeyCode
+  if hk.listening then
+    if code == Enum.KeyCode.Unknown then return end
+    hk.listening, hk.downAt = false, nil
+    if code == Enum.KeyCode.Escape then return end
+    if hk.blocked[code.Name] then hk.msgUntil = os.clock() + 2 return end   -- sudah dipakai fungsi lain
+    hk.name = (code.Name == "RightAlt") and "LeftAlt" or code.Name
+    pcall(writefile, hk.file, hk.name)
+  elseif hk.matches(code) and not UIS:GetFocusedTextBox() then
+    hk.downAt = os.clock()
+  else
+    hk.downAt = nil
+  end
+end
+function K.hideKey.finish(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard or not hk.downAt or not hk.matches(input.KeyCode) then return false end
+  local tap = os.clock() - hk.downAt <= hk.TAP
+  hk.downAt = nil
+  return tap
+end
+function K.hideKey.text()
+  local hk = K.hideKey
+  if hk.listening then return "tekan..." end
+  if os.clock() < hk.msgUntil then return "dipakai!" end
+  return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
+end
+K.hideKey.button = new("TextButton", { Position = UDim2.fromOffset(W - 106, 5), Size = UDim2.fromOffset(98, 20), BackgroundColor3 = C.card,
+  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.text, TextTruncate = Enum.TextTruncate.AtEnd,
+  Text = "" }, frame)
+connect(K.hideKey.button.MouseButton1Click, function()
+  if not current() then return end
+  K.hideKey.listening = not K.hideKey.listening
+end)
+connect(UIS.InputBegan, function(input)
+  if current() and unlocked then K.hideKey.begin(input) end
+end)
+connect(UIS.InputEnded, function(input)
+  if current() and unlocked and K.hideKey.finish(input) then gui.Enabled = not gui.Enabled end
+end)
+connect(UIS.WindowFocusReleased, function() K.hideKey.downAt = nil end)
+task.spawn(function()
+  while current() do
+    pcall(function() K.hideKey.button.Text = K.hideKey.text() end)
+    task.wait(0.2)
   end
 end)
 

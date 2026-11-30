@@ -46,7 +46,6 @@ local K = {
   BARRAGE_LIMIT = 99,      -- target per FireServer (game menolak target ke-101; 99 biar aman)
   CHUNK_GAP = 0.3,         -- detik antar-potongan kalau satu gelombang > 100
   DEFAULT_GAP = 3,         -- detik antar-gelombang
-  KEY_PANEL = Enum.KeyCode.End,          -- buka/tutup panel
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
   KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya (pindai kotanya)
   IDLE_WAIT = 5,           -- detik tunggu kalau satu putaran penuh tidak ada yang bisa ditembak
@@ -724,19 +723,78 @@ local onFire = clicked(function()
   task.spawn(runPlan, waves, math.max(0, tonumber(gapBox.Text) or K.DEFAULT_GAP))
 end)
 table.insert(conns, fireBtn.MouseButton1Click:Connect(onFire))
--- keybind: End = buka/tutup panel, PageDown = SERANG / BERHENTI, PageUp = ganti ke musuh berikutnya
+-- keybind: Alt (bisa diganti di judul panel) = buka/tutup panel, PageDown = SERANG / BERHENTI, PageUp = ganti ke musuh berikutnya
 table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
   if processed or not current() then return end
   local k = input.KeyCode
-  if k == K.KEY_PANEL then
-    local show = not frame.Visible
-    frame.Visible, tab.Visible = show, not show
-  elseif k == K.KEY_FIRE then
+  if k == K.KEY_FIRE then
     onFire()
   elseif k == K.KEY_NEXT_ENEMY and not running and not st.scanning then
     pickEnemy(1)
   end
 end))
+-- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
+-- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
+-- (dipakai game untuk kamera & multi-select) tidak ikut membuka/menutup panel. Teks tombol diubah dari loop sendiri.
+K.hideKey = { file = "bc_key_attack.txt", name = "LeftAlt", listening = false, blocked = { PageDown = true, PageUp = true }, msgUntil = 0, TAP = 0.6 }
+pcall(function()
+  local saved = readfile(K.hideKey.file):match("%a%w*")
+  if saved and Enum.KeyCode[saved] then K.hideKey.name = saved end
+end)
+function K.hideKey.matches(code)
+  local n = K.hideKey.name
+  if n == "LeftAlt" or n == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+  return code.Name == n
+end
+function K.hideKey.begin(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard then hk.downAt = nil return end   -- klik mouse = bukan tap
+  local code = input.KeyCode
+  if hk.listening then
+    if code == Enum.KeyCode.Unknown then return end
+    hk.listening, hk.downAt = false, nil
+    if code == Enum.KeyCode.Escape then return end
+    if hk.blocked[code.Name] then hk.msgUntil = os.clock() + 2 return end   -- sudah dipakai fungsi lain
+    hk.name = (code.Name == "RightAlt") and "LeftAlt" or code.Name
+    pcall(writefile, hk.file, hk.name)
+  elseif hk.matches(code) and not UIS:GetFocusedTextBox() then
+    hk.downAt = os.clock()
+  else
+    hk.downAt = nil
+  end
+end
+function K.hideKey.finish(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard or not hk.downAt or not hk.matches(input.KeyCode) then return false end
+  local tap = os.clock() - hk.downAt <= hk.TAP
+  hk.downAt = nil
+  return tap
+end
+function K.hideKey.text()
+  local hk = K.hideKey
+  if hk.listening then return "tekan..." end
+  if os.clock() < hk.msgUntil then return "dipakai!" end
+  return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
+end
+K.hideKey.button = button(222, 6, 60, 22, "")
+K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 10, Enum.TextTruncate.AtEnd
+table.insert(conns, K.hideKey.button.MouseButton1Click:Connect(function()
+  if not current() then return end
+  K.hideKey.listening = not K.hideKey.listening
+end))
+table.insert(conns, UIS.InputBegan:Connect(function(input)
+  if current() then K.hideKey.begin(input) end
+end))
+table.insert(conns, UIS.InputEnded:Connect(function(input)
+  if current() and K.hideKey.finish(input) then frame.Visible, tab.Visible = not frame.Visible, frame.Visible end
+end))
+table.insert(conns, UIS.WindowFocusReleased:Connect(function() K.hideKey.downAt = nil end))
+task.spawn(function()
+  while current() do
+    pcall(function() K.hideKey.button.Text = K.hideKey.text() end)
+    task.wait(0.2)
+  end
+end)
 gui.Parent = GUI_PARENT
 
 local function stop()

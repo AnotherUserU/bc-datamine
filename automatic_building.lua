@@ -13,7 +13,7 @@
 --   * Tiap putaran: kirim banyak sekaligus, lalu cocokkan ulang. Yang belum berdiri dicoba lagi dengan jeda
 --     yang makin panjang. Gedung yang butuh steel menunggu sampai stok steel cukup.
 -- Remote sama dengan game: BuildPlacementRemotes.PlaceBatch (gedung) dan PlaceRoad (tarikan jalan).
--- Log: bc_bpbuild_log.txt. Home = buka/tutup panel. Jalankan ulang = versi lama berhenti.
+-- Log: bc_bpbuild_log.txt. Alt (bisa diganti di judul panel) = buka/tutup panel. Jalankan ulang = versi lama berhenti.
 if game.GameId ~= 10757247806 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
@@ -70,7 +70,6 @@ local K = {
   CPP_STARTER = 3,          -- CPP sebelum 4 Refinery (begitu semua Mine maks), supaya Refinery dapat listrik
   CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
   CPP_STAGE_MAX = 9,        -- lahan CPP tahap >= 10 masih ditempati gedung sementara
-  KEY_PANEL = Enum.KeyCode.Home,
 }
 
 local alive, running = true, false
@@ -1617,9 +1616,68 @@ local function togglePanel()
 end
 table.insert(conns, hideBtn.MouseButton1Click:Connect(togglePanel))
 table.insert(conns, tab.MouseButton1Click:Connect(togglePanel))
-table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
-  if not processed and current() and input.KeyCode == K.KEY_PANEL then togglePanel() end
+-- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
+-- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
+-- (dipakai game untuk kamera & multi-select) tidak ikut membuka/menutup panel. Teks tombol diubah dari loop sendiri.
+K.hideKey = { file = "bc_key_building.txt", name = "LeftAlt", listening = false, blocked = {  }, msgUntil = 0, TAP = 0.6 }
+pcall(function()
+  local saved = readfile(K.hideKey.file):match("%a%w*")
+  if saved and Enum.KeyCode[saved] then K.hideKey.name = saved end
+end)
+function K.hideKey.matches(code)
+  local n = K.hideKey.name
+  if n == "LeftAlt" or n == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+  return code.Name == n
+end
+function K.hideKey.begin(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard then hk.downAt = nil return end   -- klik mouse = bukan tap
+  local code = input.KeyCode
+  if hk.listening then
+    if code == Enum.KeyCode.Unknown then return end
+    hk.listening, hk.downAt = false, nil
+    if code == Enum.KeyCode.Escape then return end
+    if hk.blocked[code.Name] then hk.msgUntil = os.clock() + 2 return end   -- sudah dipakai fungsi lain
+    hk.name = (code.Name == "RightAlt") and "LeftAlt" or code.Name
+    pcall(writefile, hk.file, hk.name)
+  elseif hk.matches(code) and not UIS:GetFocusedTextBox() then
+    hk.downAt = os.clock()
+  else
+    hk.downAt = nil
+  end
+end
+function K.hideKey.finish(input)
+  local hk = K.hideKey
+  if input.UserInputType ~= Enum.UserInputType.Keyboard or not hk.downAt or not hk.matches(input.KeyCode) then return false end
+  local tap = os.clock() - hk.downAt <= hk.TAP
+  hk.downAt = nil
+  return tap
+end
+function K.hideKey.text()
+  local hk = K.hideKey
+  if hk.listening then return "tekan..." end
+  if os.clock() < hk.msgUntil then return "dipakai!" end
+  return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
+end
+K.hideKey.button = button(226, 6, 74, 22, "")
+K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 10, Enum.TextTruncate.AtEnd
+table.insert(conns, K.hideKey.button.MouseButton1Click:Connect(function()
+  if not current() then return end
+  K.hideKey.listening = not K.hideKey.listening
 end))
+table.insert(conns, UIS.InputBegan:Connect(function(input)
+  if current() then K.hideKey.begin(input) end
+end))
+table.insert(conns, UIS.InputEnded:Connect(function(input)
+  if current() and K.hideKey.finish(input) then togglePanel() end
+end))
+table.insert(conns, UIS.WindowFocusReleased:Connect(function() K.hideKey.downAt = nil end))
+task.spawn(function()
+  while current() do
+    pcall(function() K.hideKey.button.Text = K.hideKey.text() end)
+    task.wait(0.2)
+  end
+end)
 gui.Parent = GUI_PARENT
 
 local function stop()
