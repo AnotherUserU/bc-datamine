@@ -1133,6 +1133,20 @@ local function prepareBlueprint(list)
       if not p.ready then building = building + (cat(g).energySupply or 0) end
     end end
   end
+  -- "terpakai" game dibatasi kapasitas: gedung yang belum kebagian listrik langsung menyedot pembangkit baru. Jadi
+  -- kekurangan = kebutuhan SEMUA gedungku - kapasitas, bukan cuma selisih ke gedung berikutnya.
+  local need, steelUse = 0, 0
+  for t, grid in pairs(own) do
+    local okD, per = pcall(Catalog.GetEnergyDemand, t, 0)
+    need = need + ownCount(t) * (okD and tonumber(per) or 0)
+    if t == "SteelMill" then
+      for _, l in pairs(grid) do for _, p in ipairs(l) do
+        local okS, up = pcall(Catalog.GetSteelUpgradeState, p.model:GetAttribute("SteelUpgradeLevel"))
+        steelUse = steelUse + (okS and up.outputPerMinute or 100)
+      end end
+    end
+  end
+  lack = math.max(lack, need + (cat(list[1].t).energyDemand or 0) + P0.ENERGY_MARGIN - stat("EnergyCapacity"))
   local cpp, fueled = 0, 0
   for _, l in pairs(own.CoalPowerPlant or {}) do for _, p in ipairs(l) do
     cpp = cpp + 1
@@ -1140,9 +1154,9 @@ local function prepareBlueprint(list)
   end end
   if os.clock() - (Q.energyNote or -99) > 20 then
     Q.energyNote = os.clock()
-    note("listrik: tersedia %d, kapasitas %d, terpakai %d | CPP %d (%d berbahan bakar) | Solar %d, Wind %d | malam %s", stat("EnergyAvailable"),
+    note("listrik: tersedia %d, kapasitas %d, terpakai %d | CPP %d (%d berbahan bakar) | Solar %d, Wind %d | malam %s | kebutuhan semua gedung %d, kurang %d, sedang dibangun %d | coal Steelworks %d/menit", stat("EnergyAvailable"),
       stat("EnergyCapacity"), stat("EnergyUsed"), cpp, fueled, ownCount("SolarPanel"), ownCount("WindTurbine"),
-      tostring(game:GetService("Lighting"):GetAttribute("IsNight")))
+      tostring(game:GetService("Lighting"):GetAttribute("IsNight")), need, lack, building, steelUse)
   end
   if stat("CityLevel") < 5 and lack > building and generatorsFor(list[1].u, list[1].v, lack - building, true) > 0 then
     return true, "menambah listrik untuk " .. list[1].t, true
