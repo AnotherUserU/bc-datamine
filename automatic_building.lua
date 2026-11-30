@@ -6,7 +6,8 @@
 --   * Bisa diputar 0/90/180/270 + cermin supaya sisi laut blueprint cocok dengan plot. Sisi laut dideteksi
 --     otomatis saat script dibuka (tombol LAUT untuk mendeteksi ulang).
 --   * Jalan dipasang dengan TARIK (seperti tool Line di game, sampai 128 ubin sekali tarik).
---   * Urutan khusus: Coal Power Plant (50% blueprint sekaligus) dipasang setelah semua Mine level maks + 4 Medium Refinery.
+--   * Urutan khusus: Coal Power Plant (50% blueprint sekaligus) dipasang setelah semua Mine level maks + 4 Medium Refinery
+--     (3 CPP pertama boleh sebelum Refinery, begitu Mine maks).
 --     Kalau belum ada listrik sama sekali, 1 Coal Power Plant terdekat dipasang dulu sebagai pemancing.
 --   * Tahap Pertahanan (AA, drone, kantong missile) dilewati: butuh amunisi, dipasang belakangan.
 --   * Tiap putaran: kirim banyak sekaligus, lalu cocokkan ulang. Yang belum berdiri dicoba lagi dengan jeda
@@ -53,6 +54,7 @@ local K = {
   RETRY_MAX = 180,
   SKIP_STAGES = { [13] = true },   -- Pertahanan: dilewati dulu
   REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
+  CPP_STARTER = 3,          -- CPP sebelum 4 Refinery (begitu semua Mine maks), supaya Refinery dapat listrik
   CPP_EARLY = 0.5,          -- bagian CPP blueprint yang langsung dibangun begitu syarat terpenuhi
   CPP_STAGE_MAX = 9,        -- lahan CPP tahap >= 10 masih ditempati gedung sementara
   KEY_PANEL = Enum.KeyCode.Home,
@@ -1288,11 +1290,13 @@ local function tick()
   if not clear then st.status = Q.summary() return end
   if not stage then return end
   -- 2. BLUEPRINT: hanya kelompok urutan terendah yang belum lengkap (kelompok berikutnya menunggu)
-  local gate = countStanding("Mine") >= totalOf("Mine") and mineTotal > 0 and mineMax >= mineTotal
+  local minesMax = countStanding("Mine") >= totalOf("Mine") and mineTotal > 0 and mineMax >= mineTotal
+  local gate = minesMax
     and countStanding("MediumRefinery") >= math.min(K.REFINERY_BEFORE_CPP, totalOf("MediumRefinery"))
   local cppEarly = {}
-  if gate then
-    local byStage, want = {}, math.ceil(totalOf("CoalPowerPlant") * K.CPP_EARLY) - countStanding("CoalPowerPlant")
+  if minesMax then
+    local goal = gate and math.ceil(totalOf("CoalPowerPlant") * K.CPP_EARLY) or K.CPP_STARTER
+    local byStage, want = {}, goal - countStanding("CoalPowerPlant")
     for _, it in ipairs(items) do
       if it.t == "CoalPowerPlant" and not it.done and it.stage <= K.CPP_STAGE_MAX then byStage[#byStage + 1] = it end
     end
@@ -1301,13 +1305,14 @@ local function tick()
   end
   local firstCpp = countStanding("CoalPowerPlant") == 0
   local group, groupOrder, locked, noSteel, heldCpp, coastal = {}, nil, 0, 0, 0, 0
+  local heldRef = 0
   local steelLeft, workersLeft, noWorker = steelStock, stat("WorkersAvailable"), 0
   local sorted = {}
   for _, it in ipairs(items) do
     local pull = not gate and (it.t == "Mine" or it.t == "Oilpump" or it.t == "SteelMill" or it.t == "MediumRefinery")
     if not it.done and (it.stage == stage or pull or cppEarly[it]) then sorted[#sorted + 1] = it end
   end
-  local function order(it) return (it.t == "CoalPowerPlant" and (firstCpp or gate)) and 0 or orderOf(it.t) end
+  local function order(it) return (it.t == "CoalPowerPlant" and (firstCpp or gate or cppEarly[it])) and 0 or orderOf(it.t) end
   table.sort(sorted, function(a, b)
     if order(a) ~= order(b) then return order(a) < order(b) end
     return a.stage < b.stage
@@ -1320,7 +1325,8 @@ local function tick()
     end
     if it.port and not it.portRot and unlockedT(it.t) then coastal = coastal + 1
     elseif not unlockedT(it.t) then locked = locked + 1
-    elseif it.t == "CoalPowerPlant" and not gate and not (firstCpp and #group == 0) then heldCpp = heldCpp + 1
+    elseif it.t == "CoalPowerPlant" and not gate and not cppEarly[it] and not (firstCpp and #group == 0) then heldCpp = heldCpp + 1
+    elseif it.t == "MediumRefinery" and countStanding("CoalPowerPlant") < math.min(K.CPP_STARTER, totalOf("CoalPowerPlant")) then heldRef = heldRef + 1
     elseif it.steel > steelLeft then noSteel = noSteel + 1
     elseif (c and c.workersRequired or 0) > workersLeft then noWorker = noWorker + 1
     elseif (groupOrder == nil or order(it) == groupOrder) and #group < K.BATCH then
@@ -1329,7 +1335,7 @@ local function tick()
       group[#group + 1] = it
     end
   end
-  local info = ("%s%s%s%s%s"):format(noWorker > 0 and (" | %d tunggu pekerja"):format(noWorker) or "", locked > 0 and (" | %d terkunci"):format(locked) or "", noSteel > 0 and (" | %d tunggu steel"):format(noSteel) or "",
+  local info = ("%s%s%s%s%s%s"):format(heldRef > 0 and (" | %d Refinery tunggu 3 CPP (Mine maks %d/%d)"):format(heldRef, mineMax, mineTotal) or "", noWorker > 0 and (" | %d tunggu pekerja"):format(noWorker) or "", locked > 0 and (" | %d terkunci"):format(locked) or "", noSteel > 0 and (" | %d tunggu steel"):format(noSteel) or "",
     heldCpp > 0 and (" | %d CPP tunggu Mine+Refinery"):format(heldCpp) or "", coastal > 0 and (" | %d port/dock menunggu template termuat"):format(coastal) or "")
   if #group > 0 then
     local wait, why, short = prepareBlueprint(group)
