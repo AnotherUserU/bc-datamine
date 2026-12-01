@@ -361,6 +361,24 @@ task.spawn(function()
     if now ~= n then n, since = now, os.clock() end
   end
   note("siap: %d gedung, %d langkah gudang, %d langkah AA/drone", n, #plan.seq, #plan.free)
+  -- rencana dibuat untuk SATU kota. Kalau gedungnya tidak cocok (kota / akun / slot lain), tolak sebelum menyentuh apa pun.
+  local match, all = 0, 0
+  for _, list in ipairs({ plan.seq, plan.free }) do
+    for _, op in ipairs(list) do
+      local fu, fv = toPlot(op.from[1], op.from[2])
+      local tu, tv = toPlot(op.to[1], op.to[2])
+      all = all + 1
+      if find(op.t, fu, fv) or find(op.t, tu, tv) then match = match + 1 end
+    end
+  end
+  if all == 0 or match < all * 0.8 then
+    note("KOTA TIDAK COCOK: %d dari %d gedung rencana ada di plot ini", match, all)
+    while current() do
+      V.mode, V.status = "diam", ("KOTA TIDAK COCOK: hanya %d dari %d gedung rencana ada di sini. Rencana ini untuk kota lain."):format(match, all)
+      task.wait(0.5)
+    end
+    return
+  end
   loadJournal()
   local bad = savePlot()
   while current() and bad do      -- tanpa simpanan yang sah, tidak ada yang boleh dipindah
