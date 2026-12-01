@@ -1,6 +1,7 @@
 -- Build and Conquer: PEMECAH GUDANG, AA, MISSILE. INTERNAL (Potassium).
 -- Memindah gedung (tool Move game: RelocateBuilding) mengikuti rencana bc_pecah.json: apartemen minggir dulu, gudang masuk,
 -- lalu AA dan drone disebar. TIDAK menghapus apa pun. Bisa dilanjutkan: progres dibaca dari gedung yang benar-benar berdiri.
+-- Plot disimpan otomatis (bc_plot_simpan.json) sebelum pemindahan pertama; ROLLBACK mengembalikan semuanya.
 -- COBA 1 = satu langkah lalu berhenti. Kalau gedung pindah ke titik yang salah, langsung berhenti. PVP harus mati.
 -- Setelah selesai semua: bc_blueprint.json diganti versi pecah (yang lama dicadangkan), supaya builder tidak mengembalikan.
 -- Thread: tombol hanya mengubah bendera; panel diperbarui thread panel; pemindahan di thread kerja. Log: bc_pecah_log.txt
@@ -19,7 +20,8 @@ local lp = game:GetService("Players").LocalPlayer
 local Placed = workspace:WaitForChild("PlacedRoads")
 local Move = RS:WaitForChild("BuildPlacementRemotes"):WaitForChild("RelocateBuilding", 15)
 local K = { PLAN = "bc_pecah.json", LOG = "bc_pecah_log.txt", STATE = "bc_bpbuild_state.json", P = 600, NEAR = 0.7, WAIT = 6, GAP = 0.15,
-  TRIES = 3, ROUNDS = 6, STABLE = 8 }
+  TRIES = 3, ROUNDS = 6, STABLE = 8,
+  SAVE = "bc_plot_simpan.json", JOURNAL = "bc_pecah_jurnal.json", BP = "bc_blueprint.json", BP_OLD = "bc_blueprint_sebelum_pecah.json" }
 local alive, conns = true, {}
 local function current() return alive and G.BCPecahRun == RUN_ID end
 local V = { mode = "diam", status = "Menyiapkan...", done = 0, total = 0, skip = 0, log = {} }
@@ -86,16 +88,82 @@ local function find(t, u, v)
     if m.Parent == Placed and math.abs(p.u - u) <= K.NEAR and math.abs(p.v - v) <= K.NEAR then return m, p end
   end
 end
+-- ===== SIMPAN & ROLLBACK =====
+-- SIMPAN = foto semua gedungku (jenis, titik, putaran) + salinan blueprint. Dibuat SEKALI sebelum pemindahan pertama dan
+-- tidak pernah ditimpa. JURNAL = tiap pemindahan yang benar-benar terjadi (titik & putaran asli), dipakai mundur.
+local journal = {}
+local function saveJournal()
+  return pcall(function() writefile(K.JOURNAL, Http:JSONEncode(journal)) end)
+end
+local function loadJournal()
+  local ok, d = pcall(function() return Http:JSONDecode(readfile(K.JOURNAL)) end)
+  if ok and type(d) == "table" then journal = d end
+end
+local function snapshot()
+  local list = {}
+  for t, l in pairs(own) do
+    for m, p in pairs(l) do
+      list[#list + 1] = { t = t, u = math.floor(p.u * 100 + 0.5) / 100, v = math.floor(p.v * 100 + 0.5) / 100,
+        r = tonumber(m:GetAttribute("RoadRotationDegrees")) or 0 }
+    end
+  end
+  return list
+end
+-- nil = berhasil, selain itu alasan gagal
+local function savePlot()
+  if isfile and isfile(K.SAVE) then
+    local ok, d = pcall(function() return Http:JSONDecode(readfile(K.SAVE)) end)
+    if not ok or type(d) ~= "table" or type(d.list) ~= "table" then return "simpanan lama rusak (" .. K.SAVE .. ")" end
+    V.saved = ("%s, %d gedung"):format(tostring(d.at), #d.list)
+    return nil
+  end
+  scan()
+  local list = snapshot()
+  local at = os.date("%Y-%m-%d %H:%M:%S")
+  local ok, err = pcall(function()
+    if not (isfile and isfile(K.BP_OLD)) then writefile(K.BP_OLD, readfile(K.BP)) end
+    writefile(K.SAVE, Http:JSONEncode({ at = at, rot = state.rot, mirror = state.mirror, list = list }))
+    local back = Http:JSONDecode(readfile(K.SAVE))
+    assert(#back.list == #list, "isi file tidak lengkap")
+  end)
+  if not ok then return "gagal menyimpan: " .. tostring(err) end
+  V.saved = ("%s, %d gedung"):format(at, #list)
+  note("plot disimpan: %d gedung -> %s", #list, K.SAVE)
+  return nil
+end
+-- bandingkan plot sekarang dengan simpanan
+local function compare()
+  local ok, d = pcall(function() return Http:JSONDecode(readfile(K.SAVE)) end)
+  if not ok then return "belum ada simpanan" end
+  scan()
+  local miss, first = 0, nil
+  for _, b in ipairs(d.list) do
+    if not find(b.t, b.u, b.v) then
+      miss = miss + 1
+      first = first or ("%s (%.1f,%.1f)"):format(b.t, b.u, b.v)
+    end
+  end
+  return ("%d dari %d gedung di titik simpanan%s"):format(#d.list - miss, #d.list, first and (", beda: " .. first) or "")
+end
 -- satu pemindahan: "selesai" | "dilewati" | "gagal" | "salah"
-local function moveOne(op)
-  local tu, tv = toPlot(op.to[1], op.to[2])
-  if find(op.t, tu, tv) then return "selesai" end
-  local fu, fv = toPlot(op.from[1], op.from[2])
-  local m = find(op.t, fu, fv)
-  if not m then return "dilewati" end
+local function moveCore(t, fu, fv, tu, tv, spin, back)
+  local op = { t = t, rot = spin }
+  local m, at = find(t, fu, fv)
+  if not m then return find(t, tu, tv) and "selesai" or "dilewati" end
+  -- mundur: titik asal masih berisi = memang belum kembali. maju: tujuan sudah terisi = sudah beres
+  if not back and find(t, tu, tv) then return "selesai" end
+  local r0 = tonumber(m:GetAttribute("RoadRotationDegrees")) or 0
   local w = toWorld(tu, tv)
   local okP, pv = pcall(m.GetPivot, m)
-  local rot = ((tonumber(m:GetAttribute("RoadRotationDegrees")) or 0) + (op.rot or 0)) % 360
+  local rot = back or (r0 + (op.rot or 0)) % 360
+  local function finish()
+    if not back then
+      journal[#journal + 1] = { t = t, u0 = at.u, v0 = at.v, r0 = r0, u = tu, v = tv }
+      local okJ, errJ = saveJournal()
+      V.journalErr = not okJ and tostring(errJ) or nil
+    end
+    return "selesai"
+  end
   table.clear(fresh)
   reply = nil
   own[op.t][m] = nil
@@ -108,7 +176,7 @@ local function moveOne(op)
         local u, v = locate(c)
         if u and math.abs(u - tu) <= K.NEAR and math.abs(v - tv) <= K.NEAR then
           own[op.t][c] = { u = u, v = v }
-          return "selesai"
+          return finish()
         end
       end
     end
@@ -116,20 +184,42 @@ local function moveOne(op)
   end
   -- belum sampai: pastikan keadaannya sebelum memutuskan
   scan()
-  if find(op.t, tu, tv) then return "selesai" end
   if find(op.t, fu, fv) then return "gagal" end
+  if find(op.t, tu, tv) then return finish() end
+  -- mendarat di titik lain: tetap dicatat di jurnal supaya rollback bisa mengembalikannya
+  for _, c in ipairs({ m, table.unpack(fresh) }) do
+    if not back and c.Parent == Placed and c:GetAttribute("RoadTemplateName") == op.t and isMine(c) then
+      local u, v = locate(c)
+      if u then
+        journal[#journal + 1] = { t = t, u0 = at.u, v0 = at.v, r0 = r0, u = u, v = v }
+        saveJournal()
+        note("%s mendarat di (%.1f,%.1f), diminta (%.1f,%.1f)", t, u, v, tu, tv)
+        break
+      end
+    end
+  end
   return "salah"
+end
+local function moveOne(op)
+  local tu, tv = toPlot(op.to[1], op.to[2])
+  local fu, fv = toPlot(op.from[1], op.from[2])
+  return moveCore(op.t, fu, fv, tu, tv, op.rot, nil)
 end
 local function pvp() return lp:GetAttribute("PvpEnabled") == true end
 local function ready(n)
   return n >= math.floor((tonumber(state.known) or 0) * 0.3) and n > 0
 end
 -- tahap 1 (gudang) harus urut; tahap 2 (AA & drone) boleh berputar, yang terhalang dicoba lagi belakangan
+local ROLL = {}      -- penanda: user minta rollback di tengah jalan
 local function waitGo()
+  if V.mode == "mundur" and not V.rolling then error(ROLL, 0) end
+  if V.mode == "diam" and V.rolling then return false end
+  if V.journalErr then V.mode = "diam" note("BERHENTI: jurnal gagal disimpan: %s", V.journalErr) V.journalErr = nil end
   while current() and (V.mode == "diam" or pvp()) do
     V.status = pvp() and V.mode ~= "diam" and "Matikan PVP dulu, gedung tidak bisa dipindah." or
       ("Siap. %d dari %d langkah beres."):format(V.done, V.total)
     task.wait(0.2)
+    if V.mode == "mundur" and not V.rolling then error(ROLL, 0) end
   end
   return current()
 end
@@ -140,6 +230,44 @@ local function halt(fmt, ...)
   V.mode = "diam"
   V.halted = fmt:format(...)
   note("BERHENTI: %s", V.halted)
+end
+-- mundur: jurnal dari yang terakhir. Yang terhalang dicoba lagi di putaran berikutnya.
+local function rollback()
+  V.done, V.total, V.skip = 0, #journal, 0
+  note("ROLLBACK %d pemindahan", #journal)
+  for round = 1, K.ROUNDS do
+    local moved = 0
+    for i = #journal, 1, -1 do
+      local j = journal[i]
+      if not waitGo() then return end
+      if V.mode ~= "mundur" then return end
+      V.status = ("ROLLBACK putaran %d: %d/%d, %s"):format(round, V.done, V.total, j.t)
+      local r = moveCore(j.t, j.u, j.v, j.u0, j.v0, 0, j.r0)
+      if r == "selesai" then
+        V.done, moved = V.done + 1, moved + 1
+        table.remove(journal, i)
+        saveJournal()
+        task.wait(K.GAP)
+      elseif r == "salah" then
+        halt("rollback: %s pindah ke titik yang tidak diminta", j.t)
+        return
+      elseif r == "dilewati" then
+        V.skip = V.skip + 1
+        note("rollback: %s (%.1f,%.1f) tidak berdiri lagi", j.t, j.u, j.v)
+        table.remove(journal, i)
+        saveJournal()
+      end
+    end
+    if #journal == 0 or moved == 0 then break end
+  end
+  if #journal == 0 then
+    local ok, err = pcall(function() if isfile and isfile(K.BP_OLD) then writefile(K.BP, readfile(K.BP_OLD)) end end)
+    if not ok then note("blueprint lama TIDAK dikembalikan: %s", tostring(err)) end
+  end
+  V.mode, V.rolled = "diam", true
+  V.status = ("ROLLBACK selesai: %d kembali, %d tidak bisa, %d sudah tidak berdiri. %s"):format(V.done, #journal, V.skip, compare())
+  V.final = V.status
+  note("%s", V.status)
 end
 local function run()
   for i, op in ipairs(plan.seq) do
@@ -198,8 +326,8 @@ local function run()
   for _, op in ipairs(queue) do note("TIDAK BISA: %s (%.1f,%.1f) -> (%.1f,%.1f)", op.t, op.from[1], op.from[2], op.to[1], op.to[2]) end
   local ok, err = pcall(function()
     local old = readfile("bc_blueprint.json")
-    if not (isfile and isfile("bc_blueprint_sebelum_pecah.json")) then writefile("bc_blueprint_sebelum_pecah.json", old) end
-    writefile("bc_blueprint.json", readfile("bc_blueprint_pecah.json"))
+    if not (isfile and isfile(K.BP_OLD)) then writefile(K.BP_OLD, old) end
+    writefile(K.BP, readfile("bc_blueprint_pecah.json"))
   end)
   note(ok and "bc_blueprint.json diganti versi pecah" or ("blueprint TIDAK diganti: " .. tostring(err)))
   V.finished = true
@@ -233,11 +361,33 @@ task.spawn(function()
     if now ~= n then n, since = now, os.clock() end
   end
   note("siap: %d gedung, %d langkah gudang, %d langkah AA/drone", n, #plan.seq, #plan.free)
-  local ok, err = pcall(run)
-  if not ok then halt("error %s", tostring(err)) end
-  while current() and V.halted and not V.finished do
-    V.status = "BERHENTI: " .. V.halted .. ". Jalankan ulang script untuk melanjutkan."
-    task.wait(0.5)
+  loadJournal()
+  local bad = savePlot()
+  while current() and bad do      -- tanpa simpanan yang sah, tidak ada yang boleh dipindah
+    V.mode, V.status = "diam", "TIDAK AMAN: " .. bad
+    task.wait(2)
+    bad = savePlot()
+  end
+  note("simpanan: %s | %s | jurnal %d", tostring(V.saved), compare(), #journal)
+  local forward = true
+  while current() do
+    if forward then
+      forward = false
+      local ok, err = pcall(run)
+      if not ok and err ~= ROLL then halt("error %s", tostring(err)) end
+    end
+    if V.mode == "mundur" then
+      V.rolling, V.halted, V.finished, V.final = true, nil, nil, nil
+      local ok, err = pcall(rollback)
+      if not ok then halt("rollback error %s", tostring(err)) end
+      V.rolling = false
+      V.mode = "diam"
+      V.final = V.final or "Rollback dihentikan. Klik ROLLBACK 2x untuk lanjut."
+    elseif V.final then V.status = V.final .. " Jalankan ulang script kalau mau memecah lagi."
+    elseif V.halted and not V.finished then
+      V.status = "BERHENTI: " .. V.halted .. ". Jalankan ulang script untuk lanjut, atau ROLLBACK."
+    end
+    task.wait(0.3)
   end
 end)
 
@@ -245,7 +395,7 @@ end)
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCPecah", false, 64
 local f = Instance.new("Frame")
-f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = UDim2.fromOffset(360, 250), UDim2.new(1, -372, 0, 120), Color3.fromRGB(22, 24, 30), 0
+f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = UDim2.fromOffset(360, 290), UDim2.new(1, -372, 0, 120), Color3.fromRGB(22, 24, 30), 0
 f.Active, f.Draggable, f.Parent = true, true, gui
 Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
 local function label(y, h, size, color, font)
@@ -255,9 +405,9 @@ local function label(y, h, size, color, font)
   l.TextXAlignment, l.TextYAlignment, l.TextWrapped, l.Parent = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true, f
   return l
 end
-local function button(x, w, text, color, fn)
+local function button(x, w, text, color, fn, y)
   local b = Instance.new("TextButton")
-  b.Position, b.Size, b.Text = UDim2.fromOffset(x, 32), UDim2.fromOffset(w, 30), text
+  b.Position, b.Size, b.Text = UDim2.fromOffset(x, y or 32), UDim2.fromOffset(w, 30), text
   b.Font, b.TextSize, b.TextColor3 = Enum.Font.GothamBold, 12, Color3.new(1, 1, 1)
   b.BackgroundColor3, b.BorderSizePixel, b.Parent = color, 0, f
   Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
@@ -273,8 +423,19 @@ label(8, 18, 14, white, Enum.Font.GothamBold).Text = "Pemecah gudang & AA (geser
 button(10, 108, "COBA 1", Color3.fromRGB(55, 100, 170), function() V.mode = "coba" end)
 button(126, 108, "JALAN SEMUA", Color3.fromRGB(40, 150, 80), function() V.mode = "semua" end)
 button(242, 108, "BERHENTI", Color3.fromRGB(170, 60, 60), function() V.mode = "diam" end)
-local stats, status = label(70, 18, 12, Color3.fromRGB(232, 212, 77), Enum.Font.GothamBold), label(92, 48, 12, white)
-local logs = label(144, 100, 10, Color3.fromRGB(150, 155, 165), Enum.Font.Code)
+-- rollback butuh dua klik dalam 4 detik supaya tidak kepencet
+local armed = -99
+button(10, 340, "ROLLBACK (klik 2x)", Color3.fromRGB(150, 100, 30), function()
+  if os.clock() - armed <= 4 then
+    armed = -99
+    V.mode = "mundur"
+  else
+    armed = os.clock()
+    V.hint = armed
+  end
+end, 66)
+local stats, status = label(102, 18, 12, Color3.fromRGB(232, 212, 77), Enum.Font.GothamBold), label(122, 62, 12, white)
+local logs = label(188, 96, 10, Color3.fromRGB(150, 155, 165), Enum.Font.Code)
 gui.Parent = GUI_PARENT
 G.BC_PECAH = { stop = function()
   alive = false
@@ -285,7 +446,9 @@ task.spawn(function()
   while current() and gui.Parent do
     pcall(function()
       stats.Text = ("%d/%d langkah | mode: %s"):format(V.done, V.total, V.mode)
-      status.Text = V.status
+      local text = V.status .. (V.saved and (string.char(10) .. "Simpanan: " .. V.saved) or "")
+      if V.hint and os.clock() - V.hint < 4 and V.mode ~= "mundur" then text = "Klik ROLLBACK sekali lagi untuk mengembalikan plot." end
+      status.Text = text
       logs.Text = table.concat(V.log, string.char(10))
     end)
     task.wait(0.2)
