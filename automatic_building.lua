@@ -1570,7 +1570,8 @@ function Q.fixPair()
       and (not dep or (tonumber(lp:GetAttribute(dep.totalAttribute)) or 0) >= dep.amount) then
       for _, list in pairs(own[it.t] or {}) do
         for _, p in ipairs(list) do
-          local atPocket = not p.ready
+          -- p.matched = sudah dihitung sebagai gedung blueprint (mis. 4 radar tahap 12), bukan salah titik
+          local atPocket = not p.ready or p.matched
           for _, k in ipairs(K.defense) do
             if k.t == it.t and math.abs(k.u - p.u) <= 1.3 and math.abs(k.v - p.v) <= 1.3 then atPocket = true break end
           end
