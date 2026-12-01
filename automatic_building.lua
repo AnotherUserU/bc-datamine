@@ -67,6 +67,7 @@ local K = {
   RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
   RETRY_MAX = 180,
   SKIP_STAGES = { [13] = true },   -- Pertahanan: bukan bagian urutan biasa, lihat Q.defenseTick
+  MAKE_ROOM = { ["S-500Launcher"] = true, ["Aquilla Base Launcher"] = true },   -- boleh menggeser apartemen 1 stud
   DEF_RECHECK = 120,        -- detik sebelum posisi pertahanan yang ditolak dicoba lagi
   REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
   -- dipasang lebih awal dari tahapnya begitu penduduk >= pop, sebanyak n (Barracks: capture tengah; LMF: produksi)
@@ -440,7 +441,7 @@ end
 local items, roads, stageTotal, previewList = {}, {}, {}, {}
 local function buildLists()
   items, roads, stageTotal, previewList = {}, {}, {}, {}
-  K.defense = {}
+  K.defense, K.pockets = {}, {}
   local swap = math.floor((state.rot or 0) / 90) % 2 == 1   -- putar 90/270: lebar & dalam bertukar
   pcall(scanCoast)
   local coastal = {}
@@ -462,6 +463,7 @@ local function buildLists()
       previewList[#previewList + 1] = { u = pu, v = pv, w = w, d = d, phase = b.phase, pocket = b.pocket, t = b.t }
     end
     -- pertahanan: hanya kantong yang jenis gedungnya jelas. Kantong missile (t kosong) tidak disentuh.
+    if b.stage == 13 then K.pockets[#K.pockets + 1] = { u = pu, v = pv, w = w, d = d } end
     if not misfit and b.stage == 13 and b.t ~= "" then
       K.defense[#K.defense + 1] = { t = b.t, u = pu, v = pv, w = w, d = d, r = transformRot(b.r), nextTry = 0 }
     end
@@ -1352,7 +1354,7 @@ function Q.ownedModels()
 end
 -- Titik calon untuk satu kantong. Kantong di blueprint menempel persis ke jalan / gedung, sedangkan game membulatkan
 -- posisi ke grid, jadi titik terdekat bisa menembus jalan (S-300: 278,28 -> 278,5 = 0,22 masuk jalan). Dipilih titik grid
--- terdekat yang tidak menembus apa pun melebihi kelonggaran game (0,25 / 2); terakhir titik asli tanpa pembulatan.
+-- terdekat yang tidak menembus apa pun melebihi kelonggaran game (0,25 / 2).
 Q.DEF_TOL = 0.125
 function Q.roadClear(u, v, w, d)
   for x = math.floor(u - w / 2 - 1), math.ceil(u + w / 2 + 1) do
@@ -1375,7 +1377,6 @@ function Q.defSpots(it)
     if a.u ~= b.u then return a.u < b.u end
     return a.v < b.v
   end)
-  list[#list + 1] = { u = it.u, v = it.v }
   for _, c in ipairs(list) do
     if math.abs(c.u - it.u) <= 1.25 and math.abs(c.v - it.v) <= 1.25 and Q.roadClear(c.u, c.v, it.w, it.d)
       and rectFree(c.u, c.v, it.w, it.d, Q.DEF_TOL) then
@@ -1384,6 +1385,158 @@ function Q.defSpots(it)
     end
   end
   return out
+end
+-- MEMBERI TEMPAT untuk S-500 & Aquila (tetap di kantongnya, di antara apartemen). Celahnya 2 stud tapi game membulatkan
+-- titiknya ke .5, jadi tepinya masuk 0,13 ke apartemen. Caranya, dari yang paling ringan:
+--   1. geser SATU apartemen 1 stud ke celah sebelahnya (RelocateBuilding, sama dengan tool Move)
+--   2. hapus Water Tower (bukan bagian blueprint, sisa Fase 0) yang menempati kantong
+-- Gedung lain tidak pernah dihapus. Satu tindakan sekali jalan dan hasilnya diperiksa dulu sebelum lanjut.
+Q.room = { op = nil, fails = 0, off = nil, moved = 0, deleted = 0 }
+function Q.overlaps(u, v, w, d, skip)
+  local out = {}
+  for _, g in pairs(own) do
+    for cx = math.floor((u - 24) / 8), math.floor((u + 24) / 8) do
+      for cz = math.floor((v - 24) / 8), math.floor((v + 24) / 8) do
+        for _, p in ipairs(g[cx .. ":" .. cz] or {}) do
+          if p ~= skip then
+            local pw, pd = sizeOf(p.t, p.rot)
+            if math.abs(p.u - u) < (w + pw) / 2 - Q.DEF_TOL and math.abs(p.v - v) < (d + pd) / 2 - Q.DEF_TOL then
+              out[#out + 1] = { p = p, w = pw, d = pd }
+            end
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+-- apartemen harus tetap dekat jalan (batas game 4 stud dari tepi, disisakan)
+function Q.nearRoad(u, v, w, d)
+  for x = math.floor(u - w / 2 - 3), math.ceil(u + w / 2 + 3) do
+    for z = math.floor(v - d / 2 - 3), math.ceil(v + d / 2 + 3) do
+      if roadHave[x .. ":" .. z] then return true end
+    end
+  end
+  return false
+end
+-- posisi baru untuk satu apartemen supaya tidak menyentuh (tu,tv,tw,td); nil = tidak ada
+function Q.shiftFor(b, tu, tv, tw, td)
+  local p, best = b.p, nil
+  local home
+  for _, it in ipairs(items) do
+    if it.t == p.t and math.abs(it.u - p.u) <= K.MATCH and math.abs(it.v - p.v) <= K.MATCH then home = it break end
+  end
+  if not home then return nil end
+  for _, s in ipairs({ { 0, 1 }, { 0, -1 }, { 1, 0 }, { -1, 0 } }) do
+    local u, v = p.u + s[1], p.v + s[2]
+    local clear = math.abs(u - tu) >= (b.w + tw) / 2 - Q.DEF_TOL or math.abs(v - tv) >= (b.d + td) / 2 - Q.DEF_TOL
+    -- maksimal 1 stud dari posisi blueprint, supaya tetap dihitung bagian blueprint
+    if clear and math.abs(u - home.u) <= 1.01 and math.abs(v - home.v) <= 1.01 and Q.roadClear(u, v, b.w, b.d)
+      and Q.nearRoad(u, v, b.w, b.d) and #Q.overlaps(u, v, b.w, b.d, p) == 0 then
+      local cost = 10
+      for _, k in ipairs(K.pockets) do
+        if math.abs(k.u - u) < (k.w + b.w) / 2 - Q.DEF_TOL and math.abs(k.v - v) < (k.d + b.d) / 2 - Q.DEF_TOL then cost = cost + 100 end
+      end
+      if not best or cost < best.cost then best = { u = u, v = v, cost = cost } end
+    end
+  end
+  return best
+end
+-- rencana termurah untuk satu kantong
+function Q.roomPlan(it)
+  local best
+  for du = -1, 1 do
+    for dv = -1, 1 do
+      local u, v = it.su + du, it.sv + dv
+      if math.abs(u - it.u) <= 1.25 and math.abs(v - it.v) <= 1.25 and Q.roadClear(u, v, it.w, it.d) then
+        local cost, acts, ok = math.abs(u - it.u) + math.abs(v - it.v), {}, true
+        for _, b in ipairs(Q.overlaps(u, v, it.w, it.d)) do
+          if b.p.t == "Water Tower" then
+            cost = cost + 1000
+            table.insert(acts, 1, { kind = "hapus", p = b.p })
+          else
+            local s = b.p.t == "Slim Apartment Tower" and Q.shiftFor(b, u, v, it.w, it.d) or nil
+            if not s then ok = false break end
+            cost = cost + s.cost
+            acts[#acts + 1] = { kind = "geser", p = b.p, u = s.u, v = s.v }
+          end
+        end
+        if ok and #acts > 0 and (not best or cost < best.cost) then best = { cost = cost, acts = acts } end
+      end
+    end
+  end
+  return best
+end
+-- periksa tindakan terakhir; true = boleh melakukan tindakan baru
+function Q.roomReady()
+  local op = Q.room.op
+  if not op then return true end
+  local done
+  if op.kind == "hapus" then done = op.model.Parent ~= Placed
+  else
+    local gx, gz = tonumber(op.model:GetAttribute("RoadGridX")), tonumber(op.model:GetAttribute("RoadGridZ"))
+    if gx and gz then
+      local u, v = toLocal(Vector3.new(gx, 0, gz))
+      done = math.abs(u - op.u) < 0.1 and math.abs(v - op.v) < 0.1
+      if not done and (math.abs(u - op.u0) > 0.1 or math.abs(v - op.v0) > 0.1) then
+        Q.room.off = ("apartemen pindah ke titik yang salah (%.1f,%.1f), diminta (%.1f,%.1f)"):format(u, v, op.u, op.v)
+        note("geser dihentikan: %s", Q.room.off)
+        Q.room.op = nil
+        return false
+      end
+    end
+  end
+  if done then
+    Q.room.fails, Q.room.op = 0, nil
+    if op.kind == "hapus" then Q.room.deleted = Q.room.deleted + 1 else Q.room.moved = Q.room.moved + 1 end
+    return true
+  end
+  if os.clock() - op.at < 8 then return false end
+  Q.room.op = nil
+  Q.room.fails = Q.room.fails + 1
+  op.item.nextTry = os.clock() + K.DEF_RECHECK
+  note("%s %s untuk %s tidak berhasil%s", op.kind, op.p.t, op.item.t, Q.response and Q.response.reason ~= "" and (": " .. Q.response.reason) or "")
+  if Q.room.fails >= 3 then
+    Q.room.off = "3 kali berturut-turut ditolak server"
+    note("geser dihentikan: %s", Q.room.off)
+  end
+  return false
+end
+-- true = sedang mengerjakan tindakan (tunggu putaran berikutnya)
+function Q.makeRoom(it)
+  if Q.room.off then return false end
+  if Q.room.op then return true end
+  if lp:GetAttribute("PvpEnabled") == true then
+    Q.room.why = "matikan PVP dulu supaya apartemen bisa digeser"
+    return false
+  end
+  local plan = Q.roomPlan(it)
+  if not plan then
+    it.nextTry = os.clock() + K.DEF_RECHECK
+    local list = {}
+    for _, b in ipairs(Q.overlaps(it.su, it.sv, it.w, it.d)) do list[#list + 1] = ("%s@%.1f,%.1f"):format(b.p.t, b.p.u, b.p.v) end
+    if not it.told then it.told = true note("%s (%.1f,%.1f) tidak bisa diberi tempat tanpa menghapus: %s", it.t, it.su, it.sv, table.concat(list, ", ")) end
+    return false
+  end
+  local a = plan.acts[1]
+  local remote = Remotes:FindFirstChild(a.kind == "hapus" and "DeleteSelection" or "RelocateBuilding")
+  if not remote then Q.room.off = "remote Move / Delete tidak ada" note("geser dihentikan: %s", Q.room.off) return false end
+  if a.kind == "hapus" and (tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0) > 0 then
+    Q.room.why = "Water Tower tidak dihapus: ada warga yang belum terlayani"
+    return false
+  end
+  Q.response = nil
+  Q.room.op = { kind = a.kind, p = a.p, model = a.p.model, u = a.u, v = a.v, u0 = a.p.u, v0 = a.p.v, at = os.clock(), item = it }
+  if a.kind == "hapus" then
+    note("hapus Water Tower (%.1f,%.1f) dari kantong %s", a.p.u, a.p.v, it.t)
+    pcall(remote.FireServer, remote, { a.p.model })
+  else
+    local w = toWorld(a.u, a.v)
+    local y = a.p.pivot and a.p.pivot.Y or w.Y
+    note("geser %s (%.1f,%.1f) -> (%.1f,%.1f) untuk %s", a.p.t, a.p.u, a.p.v, a.u, a.v, it.t)
+    pcall(remote.FireServer, remote, a.p.model, Vector3.new(w.X, y, w.Z), tonumber(a.p.rot) or 0)
+  end
+  return true
 end
 -- PERTAHANAN (tahap 13): dipanggil hanya setelah tahap 1-12 berdiri semua. Syarat per gedung dari game (RoadPlacement):
 -- atribut player deploymentStock.totalAttribute >= amount. true = semua sudah terisi.
@@ -1397,11 +1550,18 @@ function Q.defenseTick()
     if not clear then st.status = "Pertahanan: " .. Q.summary() return false end
   end
   local stock, used, wait, sent, left, filled = {}, {}, {}, 0, 0, 0
+  Q.roomReady()
+  Q.room.why = nil
   for _, it in ipairs(K.defense) do
     if not it.done then
       local c = cat(it.t)
       local dep = c and c.deploymentStock
       local spots = Q.defSpots(it)
+      local dep0 = c and c.deploymentStock
+      if #spots == 0 and K.MAKE_ROOM[it.t] and c and unlockedT(it.t) and os.clock() >= it.nextTry
+        and (not dep0 or (tonumber(lp:GetAttribute(dep0.totalAttribute)) or 0) >= dep0.amount) and Q.roomReady() then
+        Q.makeRoom(it)
+      end
       if #spots == 0 then
         filled = filled + 1          -- sudah ditempati gedung lain (mis. dipasang user sendiri)
       else
@@ -1446,7 +1606,12 @@ function Q.defenseTick()
     Q.step()
   end
   st.status = ("Pertahanan: sisa %d%s"):format(left, info ~= "" and (" | menunggu " .. info) or "")
-  return left == 0
+  if Q.room.op then st.status = "Memberi tempat S-500 / Aquila (geser 1 stud)... " .. st.status
+  elseif Q.room.why or Q.room.off then st.status = st.status .. " | " .. (Q.room.why or Q.room.off) end
+  -- kantong S-500 / Aquila yang masih menunggu geseran belum boleh dianggap selesai
+  local pendingRoom = false
+  for _, it in ipairs(K.defense) do if K.MAKE_ROOM[it.t] and not it.done and not Q.room.off then pendingRoom = true end end
+  return left == 0 and not pendingRoom
 end
 -- BUNTU PEKERJA / LISTRIK: tahap blueprint dihitung pas (tahap 9 cuma sisa 10 pekerja), jadi gedung yang didahulukan user
 -- (mis. Large Military Factory, 25 pekerja) bisa membuat gedung terakhir tahap itu menunggu selamanya, karena hunian
