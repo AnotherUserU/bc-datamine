@@ -1036,13 +1036,29 @@ local function sizeOf(t, r)
   if math.floor((tonumber(r) or 0) / 90 + 0.5) % 2 == 1 then w, d = d, w end
   return w, d
 end
+-- ukuran PERSIS (tanpa pembulatan ke atas) untuk cek kantong: sizeOf membulatkan 1,78 -> 2 dan 19,8 -> 20, sehingga
+-- kantong yang pas dikira terisi
+Q.exactCache = {}
+function Q.exact(t, r)
+  local rot = math.floor((tonumber(r) or 0) / 90 + 0.5) * 90 % 360
+  local key = t .. ":" .. rot
+  local e = Q.exactCache[key]
+  if not e then
+    local ok, w, d = pcall(Q.extents, t, rot)
+    if not (ok and w) then return sizeOf(t, r) end
+    e = { w, d }
+    Q.exactCache[key] = e
+  end
+  return e[1], e[2]
+end
 local function rectFree(u, v, w, d, tol)
+  local measure = tol and Q.exact or sizeOf
   tol = tol or 0.05
   for _, grid in pairs(own) do
     for cx = math.floor((u - 24) / 8), math.floor((u + 24) / 8) do
       for cz = math.floor((v - 24) / 8), math.floor((v + 24) / 8) do
         for _, p in ipairs(grid[cx .. ":" .. cz] or {}) do
-          local pw, pd = sizeOf(p.t, p.rot)
+          local pw, pd = measure(p.t, p.rot)
           -- port & drydock: plotAnchorFootprint (48 stud) bukan tapak nyata, badannya cuma 0,5-1 stud di darat
           if PORT_INSET[p.t] then pw, pd = -w - 1, -d - 1 end
           if math.abs(p.u - u) < (w + pw) / 2 - tol and math.abs(p.v - v) < (d + pd) / 2 - tol then return false end
@@ -1051,7 +1067,7 @@ local function rectFree(u, v, w, d, tol)
     end
   end
   for _, j in ipairs(Q.jobs) do
-    local pw, pd = sizeOf(j.t, j.r)
+    local pw, pd = measure(j.t, j.r)
     if math.abs(j.u - u) < (w + pw) / 2 - tol and math.abs(j.v - v) < (d + pd) / 2 - tol then return false end
   end
   return true
@@ -1357,7 +1373,7 @@ end
 -- Titik calon untuk satu kantong. Kantong di blueprint menempel persis ke jalan / gedung, sedangkan game membulatkan
 -- posisi ke grid, jadi titik terdekat bisa menembus jalan (S-300: 278,28 -> 278,5 = 0,22 masuk jalan). Dipilih titik grid
 -- terdekat yang tidak menembus apa pun melebihi kelonggaran game (0,25 / 2).
-Q.DEF_TOL = 0.125
+Q.DEF_TOL = 0.1255        -- batas game 0,125 + sedikit untuk galat angka pecahan (ada kantong tepat di batas)
 function Q.roadClear(u, v, w, d)
   for x = math.floor(u - w / 2 - 1), math.ceil(u + w / 2 + 1) do
     for z = math.floor(v - d / 2 - 1), math.ceil(v + d / 2 + 1) do
@@ -1401,7 +1417,7 @@ function Q.overlaps(u, v, w, d, skip)
       for cz = math.floor((v - 24) / 8), math.floor((v + 24) / 8) do
         for _, p in ipairs(g[cx .. ":" .. cz] or {}) do
           if p ~= skip then
-            local pw, pd = sizeOf(p.t, p.rot)
+            local pw, pd = Q.exact(p.t, p.rot)
             if PORT_INSET[p.t] then pw, pd = -w - 1, -d - 1 end
             if math.abs(p.u - u) < (w + pw) / 2 - Q.DEF_TOL and math.abs(p.v - v) < (d + pd) / 2 - Q.DEF_TOL then
               out[#out + 1] = { p = p, w = pw, d = pd }
@@ -1564,6 +1580,15 @@ function Q.defenseTick()
       if #spots == 0 and K.MAKE_ROOM[it.t] and c and unlockedT(it.t) and os.clock() >= it.nextTry
         and (not dep0 or (tonumber(lp:GetAttribute(dep0.totalAttribute)) or 0) >= dep0.amount) and Q.roomReady() then
         Q.makeRoom(it)
+      end
+      if #spots == 0 and not it.told then
+        it.told = true
+        local names = {}
+        for _, b in ipairs(Q.overlaps(it.su, it.sv, it.w, it.d)) do
+          names[#names + 1] = ("%s@%.1f,%.1f %.2fx%.2f"):format(b.p.t, b.p.u, b.p.v, b.w, b.d)
+        end
+        note("kantong %s (%.1f,%.1f) terisi: %s%s", it.t, it.su, it.sv, #names > 0 and table.concat(names, ", ") or "-",
+          Q.roadClear(it.su, it.sv, it.w, it.d) and "" or " + jalan")
       end
       if #spots == 0 then
         filled = filled + 1          -- sudah ditempati gedung lain (mis. dipasang user sendiri)
