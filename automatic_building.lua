@@ -835,6 +835,7 @@ end
 -- penolakan server jelas milik gedung itu (jawaban borongan hanya memuat satu alasan untuk semuanya).
 local Q = { jobs = {}, bad = {}, VERIFY = 6, SINGLES = 8, TEMP_TRIES = 5, response = nil }
 local function jobKey(t, u, v) return ("%s@%.1f:%.1f"):format(t, u, v) end
+Q.defTurn, Q.defDiag = {}, {}
 function Q.add(kind, t, u, v, r, tol, w, d)
   Q.jobs[#Q.jobs + 1] = { kind = kind, t = t, u = u, v = v, r = r or 0, w = w, d = d, tol = tol or K.MATCH, tries = 0, nextTry = 0 }
 end
@@ -960,6 +961,9 @@ function Q.step()
       else
         keep[#keep + 1] = j
       end
+    elseif j.kind == "def" and j.turn and Q.defTurn[j.t] == nil then
+      Q.defTurn[j.t] = j.turn
+      note("%s ternyata pas dengan putaran +%d, dipakai untuk sisanya", j.t, j.turn)
     elseif j.kind == "temp" then
       Q.placedTemp(j)
     end
@@ -981,10 +985,19 @@ function Q.step()
   end
   for _, j in ipairs(singles) do
     if not (current() and running) then return false end
+    -- pertahanan yang ditolak "occupied": coba putaran lain (90, 180, 270). Yang berhasil diingat untuk jenis itu.
+    if j.kind == "def" and j.tries >= 2 and tostring(j.reason):lower():find("occupied") then
+      j.r0 = j.r0 or j.r
+      j.turn = (j.tries - 1) % 4 * 90
+      j.r = (j.r0 + j.turn) % 360
+    end
     Q.send({ j })
     if j.tries == 3 or j.tries % 10 == 0 then
       note("BELUM BERDIRI %s (%.1f,%.1f) percobaan %d: %s", j.t, j.u, j.v, j.tries, tostring(j.reason or "diterima server, model belum muncul"))
-      if j.kind == "bp" and tostring(j.reason):lower():find("occupied") then pcall(Q.blockers, j) end
+      if j.kind ~= "temp" and tostring(j.reason):lower():find("occupied") and (j.kind == "bp" or not Q.defDiag[j.t]) then
+        if j.kind == "def" then Q.defDiag[j.t] = true end   -- cukup satu contoh per jenis di log
+        pcall(Q.blockers, j)
+      end
     end
   end
   -- yang paling lama macet dipindah ke belakang supaya semua kebagian giliran
@@ -1380,7 +1393,7 @@ function Q.defenseTick()
           if dep then stock[dep.totalAttribute] = stock[dep.totalAttribute] - dep.amount end
           used[it.t] = (used[it.t] or 0) + 1
           local tol = math.min(1, math.abs(it.w - it.d) / 2 + 0.1)
-          Q.add("def", it.t, it.su, it.sv, Q.fitRot(it.t, it.w, it.d, it.r, tol) or it.r, 0.9, it.w, it.d)
+          Q.add("def", it.t, it.su, it.sv, ((Q.fitRot(it.t, it.w, it.d, it.r, tol) or it.r) + (Q.defTurn[it.t] or 0)) % 360, 0.9, it.w, it.d)
           Q.jobs[#Q.jobs].item = it
           sent = sent + 1
         end
