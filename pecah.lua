@@ -19,7 +19,7 @@ local RS, Http = game:GetService("ReplicatedStorage"), game:GetService("HttpServ
 local lp = game:GetService("Players").LocalPlayer
 local Placed = workspace:WaitForChild("PlacedRoads")
 local Move = RS:WaitForChild("BuildPlacementRemotes"):WaitForChild("RelocateBuilding", 15)
-local K = { PLAN = "bc_pecah.json", LOG = "bc_pecah_log.txt", STATE = "bc_bpbuild_state.json", P = 600, NEAR = 0.7, WAIT = 6, GAP = 0.15,
+local K = { PLAN = "bc_pecah.json", PLANS = { "bc_pecah.json", "bc_pecah_teman.json" }, LOG = "bc_pecah_log.txt", STATE = "bc_bpbuild_state.json", P = 600, NEAR = 0.7, WAIT = 6, GAP = 0.15,
   TRIES = 3, ROUNDS = 6, STABLE = 8,
   SAVE = "bc_plot_simpan.json", JOURNAL = "bc_pecah_jurnal.json", BP = "bc_blueprint.json", BP_OLD = "bc_blueprint_sebelum_pecah.json" }
 local alive, conns = true, {}
@@ -37,9 +37,18 @@ end
 -- ===== MESIN =====
 local plan, state, plot, half
 local function load()
+  K.SAVE, K.JOURNAL = "bc_plot_simpan.json", "bc_pecah_jurnal.json"
   local ok, err = pcall(function() plan = Http:JSONDecode(readfile(K.PLAN)) end)
   if not ok then return "File " .. K.PLAN .. " tidak ada / rusak: " .. tostring(err) end
-  ok, err = pcall(function() state = Http:JSONDecode(readfile(K.STATE)) end)
+  if plan.coord == "plot" then
+    -- rencana dari pendataan plot (bukan blueprint): koordinat langsung, file simpanan dipisah per kota
+    state = { rot = 0, mirror = false, known = plan.known }
+    if type(plan.tag) == "string" and plan.tag:match("^%w+$") then
+      K.SAVE, K.JOURNAL = "bc_plot_simpan_" .. plan.tag .. ".json", "bc_pecah_jurnal_" .. plan.tag .. ".json"
+    end
+  else
+    ok, err = pcall(function() state = Http:JSONDecode(readfile(K.STATE)) end)
+  end
   if not ok or not tonumber(state.rot) then return "Arah blueprint tidak terbaca (" .. K.STATE .. ")" end
   if not Move then return "Remote RelocateBuilding tidak ada (game di-update?)" end
   for _, p in ipairs(workspace:WaitForChild("Plots"):GetChildren()) do
@@ -121,7 +130,7 @@ local function savePlot()
   local list = snapshot()
   local at = os.date("%Y-%m-%d %H:%M:%S")
   local ok, err = pcall(function()
-    if not (isfile and isfile(K.BP_OLD)) then writefile(K.BP_OLD, readfile(K.BP)) end
+    if plan.coord ~= "plot" and not (isfile and isfile(K.BP_OLD)) then writefile(K.BP_OLD, readfile(K.BP)) end
     writefile(K.SAVE, Http:JSONEncode({ at = at, rot = state.rot, mirror = state.mirror, list = list }))
     local back = Http:JSONDecode(readfile(K.SAVE))
     assert(#back.list == #list, "isi file tidak lengkap")
@@ -200,10 +209,32 @@ local function moveCore(t, fu, fv, tu, tv, spin, back)
   end
   return "salah"
 end
+local function stock(m)
+  local n = 0
+  for k, v in pairs(m:GetAttributes()) do
+    if type(v) == "number" and k:find("Stored$") then n = n + v end
+  end
+  return n
+end
 local function moveOne(op)
   local tu, tv = toPlot(op.to[1], op.to[2])
   local fu, fv = toPlot(op.from[1], op.from[2])
-  return moveCore(op.t, fu, fv, tu, tv, op.rot, nil)
+  local before = find(op.t, fu, fv)
+  local had = before and stock(before) or 0
+  local r = moveCore(op.t, fu, fv, tu, tv, op.rot, nil)
+  if r ~= "selesai" or had <= 0 then return r end
+  -- gudang berisi: isinya harus ikut pindah. Model baru butuh waktu sebelum atributnya sampai.
+  local t0, now = os.clock(), 0
+  repeat
+    local m = find(op.t, tu, tv)
+    now = m and stock(m) or 0
+    if now < had * 0.9 then task.wait(0.1) end
+  until now >= had * 0.9 or os.clock() - t0 > 5 or not current()
+  if now < had * 0.9 and current() then
+    V.mode = "diam"
+    note("BERHENTI: isi %s turun dari %d ke %d setelah pindah", op.t, had, now)
+  end
+  return r
 end
 local function pvp() return lp:GetAttribute("PvpEnabled") == true end
 local function ready(n)
@@ -242,7 +273,12 @@ local function rollback()
       if not waitGo() then return end
       if V.mode ~= "mundur" then return end
       V.status = ("ROLLBACK putaran %d: %d/%d, %s"):format(round, V.done, V.total, j.t)
-      local r = moveCore(j.t, j.u, j.v, j.u0, j.v0, 0, j.r0)
+      -- balasan hilang: ulang di tempat, karena langkah sebelumnya menunggu langkah ini
+      local r
+      for _ = 1, 2 do
+        r = moveCore(j.t, j.u, j.v, j.u0, j.v0, 0, j.r0)
+        if r ~= "gagal" or V.mode ~= "mundur" then break end
+      end
       if r == "selesai" then
         V.done, moved = V.done + 1, moved + 1
         table.remove(journal, i)
@@ -260,7 +296,7 @@ local function rollback()
     end
     if #journal == 0 or moved == 0 then break end
   end
-  if #journal == 0 then
+  if #journal == 0 and plan.coord ~= "plot" then
     local ok, err = pcall(function() if isfile and isfile(K.BP_OLD) then writefile(K.BP, readfile(K.BP_OLD)) end end)
     if not ok then note("blueprint lama TIDAK dikembalikan: %s", tostring(err)) end
   end
@@ -270,16 +306,27 @@ local function rollback()
   note("%s", V.status)
 end
 local function run()
+  local bad, streak = {}, 0
   for i, op in ipairs(plan.seq) do
     local tries = 0
+    if op.g and bad[op.g] then
+      V.skip = V.skip + 1
+      continue
+    end
     while true do
       if not waitGo() then return end
       V.status = ("Gudang: langkah %d/%d, %s -> (%.1f, %.1f)"):format(i, #plan.seq, op.t, op.to[1], op.to[2])
       local before = find(op.t, toPlot(op.to[1], op.to[2])) ~= nil
       local r = moveOne(op)
       if r == "selesai" then
-        V.done = V.done + 1
+        V.done, streak = V.done + 1, 0
         if not before then after() task.wait(K.GAP) end
+        break
+      elseif r == "dilewati" and op.g then
+        bad[op.g], streak = true, streak + 1
+        V.skip = V.skip + 1
+        note("kelompok %d dilewati: %s (%.1f,%.1f) tidak ada di titik asal", op.g, op.t, op.from[1], op.from[2])
+        if streak >= 6 then halt("6 kelompok berturut-turut gagal, kotanya sudah berubah dari simpanan") return end
         break
       elseif r == "dilewati" then
         halt("%s di (%.1f, %.1f) tidak ditemukan, urutan tidak aman dilanjutkan", op.t, op.from[1], op.from[2])
@@ -290,7 +337,13 @@ local function run()
       end
       tries = tries + 1
       note("gagal %d: %s (%.1f,%.1f) -> (%.1f,%.1f) %s", tries, op.t, op.from[1], op.from[2], op.to[1], op.to[2], tostring(reply or ""))
-      if tries >= K.TRIES then
+      if tries >= K.TRIES and op.g then
+        bad[op.g], streak = true, streak + 1
+        V.skip = V.skip + 1
+        note("kelompok %d dilewati: server menolak %s", op.g, op.t)
+        if streak >= 6 then halt("6 kelompok berturut-turut ditolak server") return end
+        break
+      elseif tries >= K.TRIES then
         halt("server menolak langkah %d (%s)", i, op.t)
         return
       end
@@ -324,15 +377,17 @@ local function run()
   end
   V.left = #queue
   for _, op in ipairs(queue) do note("TIDAK BISA: %s (%.1f,%.1f) -> (%.1f,%.1f)", op.t, op.from[1], op.from[2], op.to[1], op.to[2]) end
-  local ok, err = pcall(function()
+  local ok, err = true, nil
+  if plan.coord ~= "plot" then ok, err = pcall(function()
     local old = readfile("bc_blueprint.json")
     if not (isfile and isfile(K.BP_OLD)) then writefile(K.BP_OLD, old) end
     writefile(K.BP, readfile("bc_blueprint_pecah.json"))
   end)
-  note(ok and "bc_blueprint.json diganti versi pecah" or ("blueprint TIDAK diganti: " .. tostring(err)))
+    note(ok and "bc_blueprint.json diganti versi pecah" or ("blueprint TIDAK diganti: " .. tostring(err)))
+  end
   V.finished = true
   V.mode = "diam"
-  V.status = ("SELESAI. %d beres, %d tidak berdiri, %d tidak bisa dipindah."):format(V.done, V.skip, #queue)
+  V.status = ("SELESAI. %d beres, %d dilewati, %d tidak bisa dipindah."):format(V.done, V.skip, #queue)
   note("%s", V.status)
 end
 -- ===== akhir MESIN =====
@@ -345,7 +400,12 @@ pcall(function()
 end)
 task.spawn(function()
   while current() do
-    local err = load()
+    local err
+    for _, p in ipairs(K.PLANS) do
+      K.PLAN = p
+      err = load()
+      if not err then break end
+    end
     if not err then break end
     V.status = err
     task.wait(2)
@@ -362,15 +422,30 @@ task.spawn(function()
   end
   note("siap: %d gedung, %d langkah gudang, %d langkah AA/drone", n, #plan.seq, #plan.free)
   -- rencana dibuat untuk SATU kota. Kalau gedungnya tidak cocok (kota / akun / slot lain), tolak sebelum menyentuh apa pun.
+  -- tiap file rencana dicoba, dipakai yang cocok dengan kota yang sedang dibuka
+  local function cocok()
+    local match, all = 0, 0
+    for _, list in ipairs({ plan.seq, plan.free }) do
+      for _, op in ipairs(list) do
+        local fu, fv = toPlot(op.from[1], op.from[2])
+        local tu, tv = toPlot(op.to[1], op.to[2])
+        all = all + 1
+        if find(op.t, fu, fv) or find(op.t, tu, tv) then match = match + 1 end
+      end
+    end
+    return match, all
+  end
   local match, all = 0, 0
-  for _, list in ipairs({ plan.seq, plan.free }) do
-    for _, op in ipairs(list) do
-      local fu, fv = toPlot(op.from[1], op.from[2])
-      local tu, tv = toPlot(op.to[1], op.to[2])
-      all = all + 1
-      if find(op.t, fu, fv) or find(op.t, tu, tv) then match = match + 1 end
+  for _, p in ipairs(K.PLANS) do
+    K.PLAN = p
+    local err = load()
+    if not err then
+      match, all = cocok()
+      note("%s: %d dari %d gedung cocok", p, match, all)
+      if all > 0 and match >= all * 0.8 then break end
     end
   end
+  V.total = plan and plan.seq and plan.free and #plan.seq + #plan.free or 0
   if all == 0 or match < all * 0.8 then
     note("KOTA TIDAK COCOK: %d dari %d gedung rencana ada di plot ini", match, all)
     while current() do
