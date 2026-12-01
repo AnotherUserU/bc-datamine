@@ -67,7 +67,7 @@ local K = {
   RETRY_BASE = 20,          -- detik jeda coba ulang, dikali jumlah percobaan (maks RETRY_MAX)
   RETRY_MAX = 180,
   SKIP_STAGES = { [13] = true },   -- Pertahanan: bukan bagian urutan biasa, lihat Q.defenseTick
-  MAKE_ROOM = { ["S-500Launcher"] = true, ["Aquilla Base Launcher"] = true },   -- boleh menggeser apartemen 1 stud
+  MAKE_ROOM = {},           -- jenis yang boleh menggeser apartemen (mati: server tidak memproses geseran, S-500 pindah kantong)
   DEF_RECHECK = 120,        -- detik sebelum posisi pertahanan yang ditolak dicoba lagi
   REFINERY_BEFORE_CPP = 4,  -- + semua Mine level maks
   -- dipasang lebih awal dari tahapnya begitu penduduk >= pop, sebanyak n (Barracks: capture tengah; LMF: produksi)
@@ -1043,6 +1043,8 @@ local function rectFree(u, v, w, d, tol)
       for cz = math.floor((v - 24) / 8), math.floor((v + 24) / 8) do
         for _, p in ipairs(grid[cx .. ":" .. cz] or {}) do
           local pw, pd = sizeOf(p.t, p.rot)
+          -- port & drydock: plotAnchorFootprint (48 stud) bukan tapak nyata, badannya cuma 0,5-1 stud di darat
+          if PORT_INSET[p.t] then pw, pd = -w - 1, -d - 1 end
           if math.abs(p.u - u) < (w + pw) / 2 - tol and math.abs(p.v - v) < (d + pd) / 2 - tol then return false end
         end
       end
@@ -1400,6 +1402,7 @@ function Q.overlaps(u, v, w, d, skip)
         for _, p in ipairs(g[cx .. ":" .. cz] or {}) do
           if p ~= skip then
             local pw, pd = sizeOf(p.t, p.rot)
+            if PORT_INSET[p.t] then pw, pd = -w - 1, -d - 1 end
             if math.abs(p.u - u) < (w + pw) / 2 - Q.DEF_TOL and math.abs(p.v - v) < (d + pd) / 2 - Q.DEF_TOL then
               out[#out + 1] = { p = p, w = pw, d = pd }
             end
