@@ -835,7 +835,7 @@ end
 -- penolakan server jelas milik gedung itu (jawaban borongan hanya memuat satu alasan untuk semuanya).
 local Q = { jobs = {}, bad = {}, VERIFY = 6, SINGLES = 8, TEMP_TRIES = 5, response = nil }
 local function jobKey(t, u, v) return ("%s@%.1f:%.1f"):format(t, u, v) end
-Q.defTurn, Q.defDiag = {}, {}
+Q.defDiag = {}
 function Q.add(kind, t, u, v, r, tol, w, d)
   Q.jobs[#Q.jobs + 1] = { kind = kind, t = t, u = u, v = v, r = r or 0, w = w, d = d, tol = tol or K.MATCH, tries = 0, nextTry = 0 }
 end
@@ -961,9 +961,6 @@ function Q.step()
       else
         keep[#keep + 1] = j
       end
-    elseif j.kind == "def" and j.turn and Q.defTurn[j.t] == nil then
-      Q.defTurn[j.t] = j.turn
-      note("%s ternyata pas dengan putaran +%d, dipakai untuk sisanya", j.t, j.turn)
     elseif j.kind == "temp" then
       Q.placedTemp(j)
     end
@@ -985,11 +982,10 @@ function Q.step()
   end
   for _, j in ipairs(singles) do
     if not (current() and running) then return false end
-    -- pertahanan yang ditolak "occupied": coba putaran lain (90, 180, 270). Yang berhasil diingat untuk jenis itu.
-    if j.kind == "def" and j.tries >= 2 and tostring(j.reason):lower():find("occupied") then
-      j.r0 = j.r0 or j.r
-      j.turn = (j.tries - 1) % 4 * 90
-      j.r = (j.r0 + j.turn) % 360
+    -- pertahanan yang ditolak: coba titik calon berikutnya (lihat Q.defSpots)
+    if j.kind == "def" and j.cands and #j.cands > 1 and j.tries >= 2 then
+      local c = j.cands[(j.tries - 1) % #j.cands + 1]
+      j.u, j.v = c.u, c.v
     end
     Q.send({ j })
     if j.tries == 3 or j.tries % 10 == 0 then
@@ -1038,20 +1034,21 @@ local function sizeOf(t, r)
   if math.floor((tonumber(r) or 0) / 90 + 0.5) % 2 == 1 then w, d = d, w end
   return w, d
 end
-local function rectFree(u, v, w, d)
+local function rectFree(u, v, w, d, tol)
+  tol = tol or 0.05
   for _, grid in pairs(own) do
     for cx = math.floor((u - 24) / 8), math.floor((u + 24) / 8) do
       for cz = math.floor((v - 24) / 8), math.floor((v + 24) / 8) do
         for _, p in ipairs(grid[cx .. ":" .. cz] or {}) do
           local pw, pd = sizeOf(p.t, p.rot)
-          if math.abs(p.u - u) < (w + pw) / 2 - 0.05 and math.abs(p.v - v) < (d + pd) / 2 - 0.05 then return false end
+          if math.abs(p.u - u) < (w + pw) / 2 - tol and math.abs(p.v - v) < (d + pd) / 2 - tol then return false end
         end
       end
     end
   end
   for _, j in ipairs(Q.jobs) do
     local pw, pd = sizeOf(j.t, j.r)
-    if math.abs(j.u - u) < (w + pw) / 2 - 0.05 and math.abs(j.v - v) < (d + pd) / 2 - 0.05 then return false end
+    if math.abs(j.u - u) < (w + pw) / 2 - tol and math.abs(j.v - v) < (d + pd) / 2 - tol then return false end
   end
   return true
 end
@@ -1353,12 +1350,47 @@ function Q.ownedModels()
   end
   return n
 end
+-- Titik calon untuk satu kantong. Kantong di blueprint menempel persis ke jalan / gedung, sedangkan game membulatkan
+-- posisi ke grid, jadi titik terdekat bisa menembus jalan (S-300: 278,28 -> 278,5 = 0,22 masuk jalan). Dipilih titik grid
+-- terdekat yang tidak menembus apa pun melebihi kelonggaran game (0,25 / 2); terakhir titik asli tanpa pembulatan.
+Q.DEF_TOL = 0.125
+function Q.roadClear(u, v, w, d)
+  for x = math.floor(u - w / 2 - 1), math.ceil(u + w / 2 + 1) do
+    for z = math.floor(v - d / 2 - 1), math.ceil(v + d / 2 + 1) do
+      if roadHave[x .. ":" .. z] and math.abs(x - u) < w / 2 + 1 - Q.DEF_TOL and math.abs(z - v) < d / 2 + 1 - Q.DEF_TOL then
+        return false
+      end
+    end
+  end
+  return true
+end
+function Q.defSpots(it)
+  local list, out = {}, {}
+  for du = -1, 1 do
+    for dv = -1, 1 do list[#list + 1] = { u = it.su + du, v = it.sv + dv } end
+  end
+  table.sort(list, function(a, b)
+    local da, db = (a.u - it.u) ^ 2 + (a.v - it.v) ^ 2, (b.u - it.u) ^ 2 + (b.v - it.v) ^ 2
+    if math.abs(da - db) > 1e-6 then return da < db end
+    if a.u ~= b.u then return a.u < b.u end
+    return a.v < b.v
+  end)
+  list[#list + 1] = { u = it.u, v = it.v }
+  for _, c in ipairs(list) do
+    if math.abs(c.u - it.u) <= 1.25 and math.abs(c.v - it.v) <= 1.25 and Q.roadClear(c.u, c.v, it.w, it.d)
+      and rectFree(c.u, c.v, it.w, it.d, Q.DEF_TOL) then
+      out[#out + 1] = c
+      if #out >= 4 then break end
+    end
+  end
+  return out
+end
 -- PERTAHANAN (tahap 13): dipanggil hanya setelah tahap 1-12 berdiri semua. Syarat per gedung dari game (RoadPlacement):
 -- atribut player deploymentStock.totalAttribute >= amount. true = semua sudah terisi.
 function Q.defenseTick()
   for _, it in ipairs(K.defense) do
     it.su, it.sv = snapAxis(it.u, it.w), snapAxis(it.v, it.d)
-    it.done = standing(it.t, it.su, it.sv, 0.9)
+    it.done = standing(it.t, it.u, it.v, 1.3) and true or standing(it.t, it.su, it.sv, 0.9)
   end
   if #Q.jobs > 0 then
     local clear = Q.step()
@@ -1369,7 +1401,8 @@ function Q.defenseTick()
     if not it.done then
       local c = cat(it.t)
       local dep = c and c.deploymentStock
-      if not rectFree(it.su, it.sv, it.w, it.d) then
+      local spots = Q.defSpots(it)
+      if #spots == 0 then
         filled = filled + 1          -- sudah ditempati gedung lain (mis. dipasang user sendiri)
       else
         left = left + 1
@@ -1393,8 +1426,8 @@ function Q.defenseTick()
           if dep then stock[dep.totalAttribute] = stock[dep.totalAttribute] - dep.amount end
           used[it.t] = (used[it.t] or 0) + 1
           local tol = math.min(1, math.abs(it.w - it.d) / 2 + 0.1)
-          Q.add("def", it.t, it.su, it.sv, ((Q.fitRot(it.t, it.w, it.d, it.r, tol) or it.r) + (Q.defTurn[it.t] or 0)) % 360, 0.9, it.w, it.d)
-          Q.jobs[#Q.jobs].item = it
+          Q.add("def", it.t, spots[1].u, spots[1].v, Q.fitRot(it.t, it.w, it.d, it.r, tol) or it.r, 0.9, it.w, it.d)
+          Q.jobs[#Q.jobs].item, Q.jobs[#Q.jobs].cands = it, spots
           sent = sent + 1
         end
       end
