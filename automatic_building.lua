@@ -1557,6 +1557,99 @@ function Q.makeRoom(it)
   end
   return true
 end
+-- PERTAHANAN YANG SALAH TITIK (mis. kantongnya dipindah di blueprint baru, atau dipasang manual di tempat lain):
+-- dipindah dulu ke kantong kosong sejenis (RelocateBuilding); kalau server tidak memindahkannya, dihapus lalu dipasang
+-- ulang oleh alur biasa. Hanya kalau masih ada kantong sejenis yang kosong DAN amunisi + uang untuk memasang ulang ada,
+-- jadi tambahan milik user di luar blueprint tidak disentuh. Satu per satu, hasilnya diperiksa.
+Q.fix = { op = nil, moveFails = 0, deleted = 0, off = nil, why = nil, WAIT = 8, MAX_DELETE = 40 }
+function Q.fixPair()
+  for _, it in ipairs(K.defense) do
+    local c = not it.done and cat(it.t) or nil
+    local dep = c and c.deploymentStock
+    if c and unlockedT(it.t) and os.clock() >= (it.fixAt or 0) and stat("Money") >= (c.cost or 0)
+      and (not dep or (tonumber(lp:GetAttribute(dep.totalAttribute)) or 0) >= dep.amount) then
+      for _, list in pairs(own[it.t] or {}) do
+        for _, p in ipairs(list) do
+          local atPocket = not p.ready
+          for _, k in ipairs(K.defense) do
+            if k.t == it.t and math.abs(k.u - p.u) <= 1.3 and math.abs(k.v - p.v) <= 1.3 then atPocket = true break end
+          end
+          if not atPocket then
+            local spot = Q.defSpots(it)[1]
+            if not spot and Q.roadClear(it.su, it.sv, it.w, it.d) and #Q.overlaps(it.su, it.sv, it.w, it.d, p) == 0 then
+              spot = { u = it.su, v = it.sv }      -- kantongnya hanya terhalang gedung yang salah titik itu sendiri
+            end
+            if spot then return it, p, spot end
+          end
+        end
+      end
+    end
+  end
+end
+function Q.fixDelete(op)
+  if Q.fix.deleted >= Q.fix.MAX_DELETE then
+    Q.fix.off = "sudah menghapus " .. Q.fix.deleted .. ", berhenti supaya aman"
+    note("%s", Q.fix.off)
+    Q.fix.op = nil
+    return
+  end
+  local remote = Remotes:FindFirstChild("DeleteSelection")
+  if not remote then Q.fix.off = "remote Delete tidak ada" Q.fix.op = nil return end
+  note("hapus %s (%.1f,%.1f), dipasang ulang di (%.1f,%.1f)", op.t, op.u0, op.v0, op.u, op.v)
+  op.kind, op.at = "hapus", os.clock()
+  pcall(remote.FireServer, remote, { op.model })
+end
+-- true = sedang memindah / menghapus, jangan kirim yang lain dulu
+function Q.fixStep()
+  Q.fix.why = nil
+  if Q.fix.off then return false end
+  local op = Q.fix.op
+  if not op then
+    local it, p, spot = Q.fixPair()
+    if not it then return false end
+    if lp:GetAttribute("PvpEnabled") == true then
+      Q.fix.why = "matikan PVP: " .. it.t .. " perlu dipindah"
+      return false
+    end
+    op = { kind = "pindah", it = it, t = it.t, model = p.model, u = spot.u, v = spot.v, u0 = p.u, v0 = p.v, at = os.clock() }
+    Q.fix.op = op
+    local remote = Remotes:FindFirstChild("RelocateBuilding")
+    if not remote or Q.fix.moveFails >= 2 then Q.fixDelete(op) return true end   -- Move terbukti tidak jalan di server ini
+    local w = toWorld(op.u, op.v)
+    local rot = Q.fitRot(it.t, it.w, it.d, it.r, math.min(1, math.abs(it.w - it.d) / 2 + 0.1)) or it.r
+    note("pindah %s (%.1f,%.1f) -> (%.1f,%.1f)", op.t, op.u0, op.v0, op.u, op.v)
+    Q.response = nil
+    pcall(remote.FireServer, remote, op.model, Vector3.new(w.X, p.pivot and p.pivot.Y or w.Y, w.Z), rot)
+    return true
+  end
+  local gone = op.model.Parent ~= Placed
+  if op.kind == "pindah" and not gone then
+    local gx, gz = tonumber(op.model:GetAttribute("RoadGridX")), tonumber(op.model:GetAttribute("RoadGridZ"))
+    local u, v = op.u0, op.v0
+    if gx and gz then u, v = toLocal(Vector3.new(gx, 0, gz)) end
+    if math.abs(u - op.u) <= 0.6 and math.abs(v - op.v) <= 0.6 then
+      note("%s berhasil dipindah", op.t)
+      Q.fix.moveFails, Q.fix.op = 0, nil
+      return false
+    end
+    if os.clock() - op.at < Q.fix.WAIT then return true end
+    Q.fix.moveFails = Q.fix.moveFails + 1
+    note("%s tidak bisa dipindah%s", op.t, Q.response and Q.response.reason ~= "" and (": " .. Q.response.reason) or " (server diam)")
+    Q.fixDelete(op)
+    return Q.fix.op ~= nil
+  end
+  if gone then
+    -- dihapus, atau server memindah dengan model baru: putaran berikutnya dicek ulang dari gedung yang berdiri
+    if op.kind == "hapus" then Q.fix.deleted = Q.fix.deleted + 1 end
+    Q.fix.op = nil
+    return false
+  end
+  if os.clock() - op.at < Q.fix.WAIT then return true end
+  note("%s (%.1f,%.1f) tidak bisa dihapus, dilewati", op.t, op.u0, op.v0)
+  op.it.fixAt = os.clock() + K.DEF_RECHECK
+  Q.fix.op = nil
+  return false
+end
 -- PERTAHANAN (tahap 13): dipanggil hanya setelah tahap 1-12 berdiri semua. Syarat per gedung dari game (RoadPlacement):
 -- atribut player deploymentStock.totalAttribute >= amount. true = semua sudah terisi.
 function Q.defenseTick()
@@ -1567,6 +1660,10 @@ function Q.defenseTick()
   if #Q.jobs > 0 then
     local clear = Q.step()
     if not clear then st.status = "Pertahanan: " .. Q.summary() return false end
+  end
+  if Q.fixStep() then
+    st.status = ("Pertahanan: %s %s ke kantongnya..."):format(Q.fix.op and Q.fix.op.kind or "pindah", Q.fix.op and Q.fix.op.t or "")
+    return false
   end
   local stock, used, wait, sent, left, filled = {}, {}, {}, 0, 0, 0
   Q.roomReady()
@@ -1634,12 +1731,13 @@ function Q.defenseTick()
     Q.step()
   end
   st.status = ("Pertahanan: sisa %d%s"):format(left, info ~= "" and (" | menunggu " .. info) or "")
+  if Q.fix.why or Q.fix.off then st.status = st.status .. " | " .. (Q.fix.why or Q.fix.off) end
   if Q.room.op then st.status = "Memberi tempat S-500 / Aquila (geser 1 stud)... " .. st.status
   elseif Q.room.why or Q.room.off then st.status = st.status .. " | " .. (Q.room.why or Q.room.off) end
   -- kantong S-500 / Aquila yang masih menunggu geseran belum boleh dianggap selesai
   local pendingRoom = false
   for _, it in ipairs(K.defense) do if K.MAKE_ROOM[it.t] and not it.done and not Q.room.off then pendingRoom = true end end
-  return left == 0 and not pendingRoom
+  return left == 0 and not pendingRoom and not Q.fix.why
 end
 -- BUNTU PEKERJA / LISTRIK: tahap blueprint dihitung pas (tahap 9 cuma sisa 10 pekerja), jadi gedung yang didahulukan user
 -- (mis. Large Military Factory, 25 pekerja) bisa membuat gedung terakhir tahap itu menunggu selamanya, karena hunian
