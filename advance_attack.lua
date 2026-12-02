@@ -508,7 +508,10 @@ local function enemies()
         pvp = p:GetAttribute("PvpEnabled") == true }
     end
   end
-  table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+  table.sort(list, function(a, b)
+    if a.pvp ~= b.pvp then return a.pvp end
+    return a.name:lower() < b.name:lower()
+  end)
   return list
 end
 
@@ -857,8 +860,9 @@ task.spawn(function()
           local e = list[i]
           r.Visible = e ~= nil
           if e then
-            r.Text = e.name .. (e.pvp and "" or "  (PVP mati)") .. (e.uid == st.enemyUid and "  [dimuat]" or "")
+            r.Text = (e.pvp and "[PVP ON]  " or "[PVP OFF]  ") .. e.name .. (e.uid == st.enemyUid and "  [dimuat]" or "")
             r.BackgroundColor3 = e.uid == st.sel and C.go or C.btn
+            r.TextColor3 = e.pvp and Color3.fromRGB(255, 120, 110) or C.dim
           end
         end
         listFrame.CanvasSize = UDim2.fromOffset(0, 8 + math.min(#list, K.LIST_ROWS) * 28)
