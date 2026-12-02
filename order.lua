@@ -178,7 +178,9 @@ function E.why(o, factories)
   return not any and "tidak ada pabrik" or nil
 end
 -- potret keadaan: antrean per jenis (termasuk yang sedang dikirim), pabrik yang bisa dipakai
+E.storeAttrs = nil
 function E.snapshot()
+  E.storeAttrs = E.storeAttrs or Orders.GetStorageAttributes()
   E.expire()
   local snap = { queued = {}, factories = {}, total = 0, full = 0, slots = 0 }
   local extra = {}
@@ -191,18 +193,24 @@ function E.snapshot()
   for _, p in ipairs(E.unsure) do plus(p.factory, p.order, p.count) end
   for _, f in ipairs(E.factories()) do
     local q = E.queueOf(f)
-    local seconds = 0
+    local seconds, output = 0, extra[f] or 0
     for _, id in ipairs(q) do
       snap.queued[id] = (snap.queued[id] or 0) + 1
       local o = Orders.Get(id)
       seconds = seconds + (o and o.cycleTime or 0)
+      output = output + (o and o.outputPerCycle or 1)
     end
+    -- gudang pabrik: isi + hasil antrean tidak boleh lewat WeaponStorageCapacity (Large Military 500), kalau lewat produksi berhenti
+    local stored = 0
+    for _, a in ipairs(E.storeAttrs) do stored = stored + (tonumber(f:GetAttribute(a)) or 0) end
+    local space = (tonumber(f:GetAttribute("WeaponStorageCapacity")) or 200) - stored - output
     local length = #q + (extra[f] or 0)
     local stuck = tostring(f:GetAttribute("WeaponProductionStatus") or ""):lower():find("storage full", 1, true) ~= nil
     local ready = f:GetAttribute("UnderConstruction") ~= true and f:GetAttribute("Destroyed") ~= true
     snap.total = snap.total + 1
     if stuck then snap.full = snap.full + 1 end
     local room = math.max(0, math.min(state.depth, K.QUEUE_MAX) - length)
+    room = math.max(0, math.min(room, space))
     -- pabrik yang punya pesanan belum pasti tidak disentuh dulu
     local busy = extra[f] ~= nil
     snap.factories[#snap.factories + 1] = { model = f, length = length, room = room, busy = busy, seconds = seconds,
