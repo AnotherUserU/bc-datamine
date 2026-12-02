@@ -486,15 +486,24 @@ end))
 -- ===== target dari daftar musuh (tanpa perlu geser kamera peta) =====
 -- Musuh = pemilik plot lain yang bukan sekutu (PVP mati tetap tampil supaya kotanya bisa dilihat dulu). Titik target = bangunannya yang paling
 -- dekat ke tengah-tengah semua bangunannya (pasti kena bangunan, bukan tanah kosong).
+-- Plot musuh TIDAK pernah ada di workspace.Plots (hanya plot sendiri). Posisinya dari atribut pemain
+-- SavedPlotOriginX/Z (= tengah plot, sama persis dengan plot sendiri). Ukuran plot = ukuran plot sendiri.
+local function ownPlot()
+  local f = workspace:FindFirstChild("Plots")
+  for _, p in ipairs(f and f:GetChildren() or {}) do
+    if p:IsA("BasePart") and p:GetAttribute("OwnerUserId") == lp.UserId then return p end
+  end
+end
 local function enemies()
   local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
-  local list, plots = {}, workspace:FindFirstChild("Plots")
-  for _, plot in ipairs(plots and plots:GetChildren() or {}) do
-    local uid = plot:GetAttribute("OwnerUserId")
-    local p = type(uid) == "number" and uid > 0 and uid ~= lp.UserId
-      and not allies:find("," .. uid .. ",", 1, true) and Players:GetPlayerByUserId(uid)
-    if p then
-      list[#list + 1] = { uid = uid, name = p.DisplayName, plot = plot, pvp = p:GetAttribute("PvpEnabled") == true }
+  local mine = ownPlot()
+  local y, size = mine and mine.Position.Y or 0, mine and mine.Size or Vector3.new(600, 1, 600)
+  local list = {}
+  for _, p in ipairs(Players:GetPlayers()) do
+    local x, z = tonumber(p:GetAttribute("SavedPlotOriginX")), tonumber(p:GetAttribute("SavedPlotOriginZ"))
+    if p ~= lp and x and z and p:GetAttribute("ChoosingPlot") ~= true and not allies:find("," .. p.UserId .. ",", 1, true) then
+      list[#list + 1] = { uid = p.UserId, name = p.DisplayName, center = Vector3.new(x, y, z), size = size,
+        pvp = p:GetAttribute("PvpEnabled") == true }
     end
   end
   table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
@@ -510,8 +519,7 @@ local function enemyPoint(e)
     end
   end
   if #parts == 0 then
-    local ok, cf = pcall(e.plot.GetPivot, e.plot)
-    return ok and cf.Position or nil, 0
+    return e.center, 0
   end
   local mid, best, bestD = sum / #parts, nil, math.huge
   for _, pos in ipairs(parts) do
@@ -525,15 +533,8 @@ end
 -- jadi kamera dipindah ke atas kota itu, tunggu sampai jumlah bangunan berhenti naik, lalu kamera kembali.
 -- titik-titik kamera: tengah kota + 4 kuadran (kota besar tidak ter-load semua dari satu titik)
 local function scanSpots(e)
-  local ok, cf, size = pcall(function()
-    if e.plot:IsA("BasePart") then return e.plot.CFrame, e.plot.Size end
-    return e.plot:GetBoundingBox()
-  end)
-  if not ok then
-    local p = enemyPoint(e)
-    return p and { p } or {}
-  end
-  local c, hx, hz = cf.Position, math.min(size.X / 4, K.SCAN_SPREAD), math.min(size.Z / 4, K.SCAN_SPREAD)
+  local c, size = e.center, e.size
+  local hx, hz = math.min(size.X / 4, K.SCAN_SPREAD), math.min(size.Z / 4, K.SCAN_SPREAD)
   return { c, c + Vector3.new(hx, 0, hz), c + Vector3.new(-hx, 0, hz), c + Vector3.new(-hx, 0, -hz),
     c + Vector3.new(hx, 0, -hz), c }
 end
