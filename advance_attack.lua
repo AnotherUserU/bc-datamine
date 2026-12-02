@@ -47,7 +47,7 @@ local K = {
   CHUNK_GAP = 0.3,         -- detik antar-potongan kalau satu gelombang > 100
   DEFAULT_GAP = 3,         -- detik antar-gelombang
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
-  KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya (pindai kotanya)
+  KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya di daftar (langsung dimuat)
   IDLE_WAIT = 5,           -- detik tunggu kalau satu putaran penuh tidak ada yang bisa ditembak
   ALL_COUNT = 9999,        -- jumlah untuk "semua <jenis>"
   NAVY_WEAPONS = { "Tomahawk", "SLBM" },   -- senjata kapal untuk sasaran darat (ShipKinds role "land")
@@ -484,7 +484,7 @@ table.insert(conns, MissileRemotes:WaitForChild("MissileResult").OnClientEvent:C
 end))
 
 -- ===== target dari daftar musuh (tanpa perlu geser kamera peta) =====
--- Musuh = pemilik plot lain yang PVP-nya aktif dan bukan sekutu. Titik target = bangunannya yang paling
+-- Musuh = pemilik plot lain yang bukan sekutu (PVP mati tetap tampil supaya kotanya bisa dilihat dulu). Titik target = bangunannya yang paling
 -- dekat ke tengah-tengah semua bangunannya (pasti kena bangunan, bukan tanah kosong).
 local function enemies()
   local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
@@ -493,8 +493,8 @@ local function enemies()
     local uid = plot:GetAttribute("OwnerUserId")
     local p = type(uid) == "number" and uid > 0 and uid ~= lp.UserId
       and not allies:find("," .. uid .. ",", 1, true) and Players:GetPlayerByUserId(uid)
-    if p and p:GetAttribute("PvpEnabled") == true then
-      list[#list + 1] = { uid = uid, name = p.DisplayName, plot = plot }
+    if p then
+      list[#list + 1] = { uid = uid, name = p.DisplayName, plot = plot, pvp = p:GetAttribute("PvpEnabled") == true }
     end
   end
   table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
@@ -580,27 +580,36 @@ local function scanCity(e)
   local targets, nAd = enemyTargets(e.uid)
   st.targets = targets
   st.target = targets[1] and targets[1].pos or spots[1]
-  st.status = ("Kota %s: %d sasaran (%d AD duluan), dimuat %d dtk. Klik nama musuh untuk pindai ulang.")
-    :format(e.name, #targets, nAd, math.floor(os.clock() - started))
+  st.status = ("Kota %s: %d sasaran (%d AD duluan), dimuat %d dtk.%s LOAD lagi = muat ulang.")
+    :format(e.name, #targets, nAd, math.floor(os.clock() - started), e.pvp and "" or " PVP-nya MATI, belum bisa diserang.")
 end
 
-local function pickEnemy(step)
+local function loadEnemy(uid)
   local list = enemies()
-  if #list == 0 then
-    st.enemyName, st.status = nil, "Tidak ada musuh dengan PVP aktif (selain sekutu)."
+  local e
+  for _, x in ipairs(list) do if x.uid == uid then e = x end end
+  if not e then
+    st.status = "Pemain itu sudah keluar / tidak punya plot. Pilih lagi."
     return
   end
-  local idx = 1
-  for i, e in ipairs(list) do if e.uid == st.enemyUid then idx = i end end
-  if st.enemyUid then idx = (idx - 1 + step) % #list + 1 end
-  local e = list[idx]
-  st.enemyUid, st.enemyName, st.targets, st.picking = e.uid, ("%s (%d/%d)"):format(e.name, idx, #list), {}, false
+  st.sel, st.enemyUid, st.enemyName, st.targets, st.picking = e.uid, e.uid, e.name, {}, false
   st.scanning = true
   task.spawn(function()
     local ok, err = pcall(scanCity, e)
     st.scanning = false
     if not ok then st.status = "Pindai gagal: " .. tostring(err) end
   end)
+end
+-- PageUp: musuh berikutnya di daftar lalu langsung dimuat
+local function pickEnemy(step)
+  local list = enemies()
+  if #list == 0 then
+    st.status = "Tidak ada pemain lain yang punya plot (selain sekutu)."
+    return
+  end
+  local idx = 0
+  for i, e in ipairs(list) do if e.uid == (st.sel or st.enemyUid) then idx = i end end
+  loadEnemy(list[(idx - 1 + step) % #list + 1].uid)
 end
 
 -- ===== panel =====
@@ -655,10 +664,26 @@ local gapBox = make("TextBox", {
   BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
   Text = tostring(K.DEFAULT_GAP),
 })
-local prevBtn = button(10, 182, 30, 30, "<")
-local enemyBtn = button(44, 182, 232, 30, "PILIH MUSUH")
-local nextBtn = button(280, 182, 30, 30, ">")
+local enemyBtn = button(10, 182, 222, 30, "PILIH MUSUH")
+local loadBtn = button(238, 182, 72, 30, "LOAD", C.go)
 enemyBtn.TextTruncate = Enum.TextTruncate.AtEnd
+-- daftar nama dibuat sekarang (thread panel); isinya diisi loop panel. Klik hanya mengubah st.sel.
+K.LIST_ROWS = 30
+local listFrame = make("ScrollingFrame", {
+  Position = UDim2.fromOffset(10, 214), Size = UDim2.fromOffset(300, 200), BackgroundColor3 = C.field,
+  BorderSizePixel = 0, ScrollBarThickness = 6, CanvasSize = UDim2.new(), Visible = false, ZIndex = 20,
+})
+local rows = {}
+for i = 1, K.LIST_ROWS do
+  local r = make("TextButton", {
+    Position = UDim2.fromOffset(4, 4 + (i - 1) * 28), Size = UDim2.new(1, -14, 0, 26), BackgroundColor3 = C.btn,
+    BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = C.text, Text = "",
+    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Visible = false, ZIndex = 21,
+  }, listFrame)
+  make("UIPadding", { PaddingLeft = UDim.new(0, 8) }, r)
+  rows[i] = r
+end
+st.list = {}
 local pickBtn = button(10, 218, 96, 30, "KLIK PETA")
 local loopBtn = button(112, 218, 96, 30, "ULANG: ON")
 local fireBtn = button(214, 218, 96, 30, "SERANG", C.go)
@@ -697,13 +722,22 @@ table.insert(conns, pickBtn.MouseButton1Click:Connect(clicked(function()
   st.picking = not st.picking
   st.status = st.picking and "Klik lokasi target di peta/dunia..." or "Batal pilih target."
 end)))
-for btn, step in pairs({ [prevBtn] = -1, [enemyBtn] = 0, [nextBtn] = 1 }) do
-  table.insert(conns, btn.MouseButton1Click:Connect(clicked(function()
-    if running then st.status = "Hentikan serangan dulu untuk ganti target." return end
-    if st.scanning then return end
-    pickEnemy(step)
-  end)))
+table.insert(conns, enemyBtn.MouseButton1Click:Connect(clicked(function()
+  st.listOpen = not st.listOpen
+end)))
+for i, r in ipairs(rows) do
+  table.insert(conns, r.MouseButton1Click:Connect(function()
+    local e = st.list[i]
+    if e and current() then st.sel, st.listOpen = e.uid, false end
+  end))
 end
+table.insert(conns, loadBtn.MouseButton1Click:Connect(clicked(function()
+  if running then st.status = "Hentikan serangan dulu untuk ganti target." return end
+  if st.scanning then return end
+  if not st.sel then st.listOpen, st.status = true, "Pilih nama musuh dulu, lalu LOAD." return end
+  st.listOpen = false
+  loadEnemy(st.sel)
+end)))
 table.insert(conns, navyBtn.MouseButton1Click:Connect(clicked(function() st.navy = not st.navy end)))
 table.insert(conns, repairBtn.MouseButton1Click:Connect(clicked(function() st.repair = not st.repair end)))
 table.insert(conns, loopBtn.MouseButton1Click:Connect(clicked(function()
@@ -808,7 +842,25 @@ G.BC_ATTACK = { stop = stop }
 task.spawn(function()
   while current() and gui.Parent do
     pcall(function()
-      enemyBtn.Text = st.enemyName and ("MUSUH: " .. st.enemyName) or "PILIH MUSUH"
+      local list = enemies()
+      st.list = list
+      local selName
+      for _, e in ipairs(list) do if e.uid == st.sel then selName = e.name end end
+      enemyBtn.Text = (selName and ("MUSUH: " .. selName) or ("PILIH MUSUH (%d)"):format(#list)) .. (st.listOpen and "  ▲" or "  ▼")
+      loadBtn.Text = st.scanning and "..." or ((st.sel and st.sel == st.enemyUid and st.targets) and "ULANG" or "LOAD")
+      listFrame.Visible = st.listOpen == true
+      if st.listOpen then
+        for i, r in ipairs(rows) do
+          local e = list[i]
+          r.Visible = e ~= nil
+          if e then
+            r.Text = e.name .. (e.pvp and "" or "  (PVP mati)") .. (e.uid == st.enemyUid and "  [dimuat]" or "")
+            r.BackgroundColor3 = e.uid == st.sel and C.go or C.btn
+          end
+        end
+        listFrame.CanvasSize = UDim2.fromOffset(0, 8 + math.min(#list, K.LIST_ROWS) * 28)
+        if #list == 0 then st.status = "Belum ada pemain lain yang punya plot." end
+      end
       pickBtn.Text = st.picking and "BATAL" or "KLIK PETA"
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
       navyBtn.Text = "KAPAL CADANGAN: " .. (st.navy and "ON" or "OFF")
