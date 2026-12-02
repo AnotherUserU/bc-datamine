@@ -502,7 +502,9 @@ local function enemies()
   for _, p in ipairs(Players:GetPlayers()) do
     local x, z = tonumber(p:GetAttribute("SavedPlotOriginX")), tonumber(p:GetAttribute("SavedPlotOriginZ"))
     if p ~= lp and x and z and p:GetAttribute("ChoosingPlot") ~= true and not allies:find("," .. p.UserId .. ",", 1, true) then
-      list[#list + 1] = { uid = p.UserId, name = p.DisplayName, center = Vector3.new(x, y, z), size = size,
+      local country = p:GetAttribute("CountryName")
+      local label = (type(country) == "string" and country ~= "") and (country .. " - " .. p.DisplayName) or p.DisplayName
+      list[#list + 1] = { uid = p.UserId, name = label, center = Vector3.new(x, y, z), size = size,
         pvp = p:GetAttribute("PvpEnabled") == true }
     end
   end
