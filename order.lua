@@ -74,7 +74,7 @@ local K = {
   FACTORIES = { LargeMilitaryFactory = true, MilitaryFactory = true, ["Shipyard Drydock"] = true },
   CATEGORIES = { "Firearms", "Vehicles", "Artillery", "Drones", "Missiles", "Interceptors", "Naval" },
   QUEUE_MAX = 50,          -- batas game per pabrik
-  CHUNK = 5,               -- jumlah per permintaan (sama dengan tombol +5 di HQ)
+  CHUNK = 50,              -- jumlah per permintaan: game sendiri mengirim QueueMany sampai antrean 50 penuh
   IN_FLIGHT = 8,           -- permintaan yang boleh menunggu jawaban sekaligus
   SEND_GAP = 0.1,
   ACK_TIMEOUT = 4,         -- detik tanpa jawaban server
