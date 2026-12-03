@@ -54,9 +54,11 @@ local K = {
   NAVY_RANGE = { Tomahawk = { 150, 12000 }, SLBM = { 300, 12000 } },
   REPAIR_EVERY = 10,       -- detik antar-cek auto repair
   REPAIR_RETRY = 30,       -- detik sebelum minta repair bangunan yang sama lagi
-  SCAN_HEIGHT = 600,       -- kamera pindai: tinggi & mundur dari tengah kota musuh
-  SCAN_BACK = 400,
-  SCAN_MAX = 90,           -- detik maks seluruh pindai
+  -- kamera pindai: tinggi & mundur dari titik. Dari jauh (600/400) game hanya menampilkan gambar pengganti kota
+  -- (LandmarkProxies), bangunan asli tidak dikirim -> 0 sasaran. Dekat = bangunan asli termuat.
+  SCAN_HEIGHT = 140,
+  SCAN_BACK = 90,
+  SCAN_MAX = 150,          -- detik maks seluruh pindai (9 titik)
   SCAN_SPOT_MAX = 20,      -- detik maks di satu titik kamera
   SCAN_SPOT_MIN = 5,       -- detik min di satu titik (load sering mulai telat)
   SCAN_STABLE = 4,         -- pindah titik kalau jumlah bangunan tidak naik 4 detik berturut-turut
@@ -583,9 +585,12 @@ end
 -- titik-titik kamera: tengah kota + 4 kuadran (kota besar tidak ter-load semua dari satu titik)
 local function scanSpots(e)
   local c, size = e.center, e.size
-  local hx, hz = math.min(size.X / 4, K.SCAN_SPREAD), math.min(size.Z / 4, K.SCAN_SPREAD)
-  return { c, c + Vector3.new(hx, 0, hz), c + Vector3.new(-hx, 0, hz), c + Vector3.new(-hx, 0, -hz),
-    c + Vector3.new(hx, 0, -hz), c }
+  local hx, hz = math.min(size.X / 3, K.SCAN_SPREAD), math.min(size.Z / 3, K.SCAN_SPREAD)
+  -- 3x3 titik: kamera dekat hanya memuat sekitar titiknya, jadi kota disapu per bagian
+  local list = {}
+  for _, a in ipairs({ -1, 0, 1 }) do for _, b in ipairs({ -1, 0, 1 }) do list[#list + 1] = c + Vector3.new(a * hx, 0, b * hz) end end
+  table.sort(list, function(p, q) return (p - c).Magnitude < (q - c).Magnitude end)
+  return list
 end
 
 -- tahan kamera di satu titik sampai jumlah bangunan tidak naik selama SCAN_STABLE detik
