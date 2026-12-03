@@ -545,7 +545,9 @@ local function enemies()
     local x, z = tonumber(p:GetAttribute("SavedPlotOriginX")), tonumber(p:GetAttribute("SavedPlotOriginZ"))
     if p ~= lp and x and z and p:GetAttribute("ChoosingPlot") ~= true and not allies:find("," .. p.UserId .. ",", 1, true) then
       local country = p:GetAttribute("CountryName")
-      local label = (type(country) == "string" and country ~= "") and (country .. " - " .. p.DisplayName) or p.DisplayName
+      -- display name bisa beda dengan username (profil Roblox memakai username): tampilkan keduanya
+      local who = p.DisplayName ~= p.Name and (p.DisplayName .. " (@" .. p.Name .. ")") or p.Name
+      local label = (type(country) == "string" and country ~= "") and (country .. " - " .. who) or who
       list[#list + 1] = { uid = p.UserId, name = label, center = Vector3.new(x, y, z), size = size,
         pvp = p:GetAttribute("PvpEnabled") == true }
     end
