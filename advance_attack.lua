@@ -538,40 +538,46 @@ local function ownPlot()
     if p:IsA("BasePart") and p:GetAttribute("OwnerUserId") == lp.UserId then return p end
   end
 end
--- Data Travel (pemilik tiap plot id) disegarkan tiap 10 dtk di thread terpisah; enemies() hanya membaca tabelnya.
-local travelOwner = {}       -- plot id -> nama pemilik (display name atau username)
-task.spawn(function()
-  local snap = RS:WaitForChild("TravelRemotes", 30)
-  snap = snap and snap:WaitForChild("Snapshot", 30)
-  while current() and snap do
-    local ok, res = pcall(snap.InvokeServer, snap, 0, 0)
-    if ok and type(res) == "table" and type(res.rows) == "table" then
-      local t = {}
-      for _, r in ipairs(res.rows) do
-        if type(r) == "table" and r.kind == "plot" and r.occupied and r.ownerName then t[tonumber(r.id)] = tostring(r.ownerName) end
-      end
-      travelOwner = t
-    end
-    task.wait(10)
-  end
-end)
--- posisi plot tiap pemain: part plot asli kalau termuat, kalau tidak dari Travel + PlotProxy<id>
-local function plotCenters()
-  local at = {}
+-- Pemilik plot: hanya dari part plot asli (workspace.Plots, OwnerUserId). Nomor plot Travel tidak sama dengan
+-- nomor PlotProxy, jadi tidak dipakai. Plot yang belum diketahui dialirkan satu per satu di thread ini.
+local plotOwnerAt = {}        -- "x:z" PlotProxy -> { uid, pos, at }
+local function proxyKey(p) return math.floor(p.X / 50 + 0.5) .. ":" .. math.floor(p.Z / 50 + 0.5) end
+local function readPlots()
   local plots = workspace:FindFirstChild("Plots")
   for _, p in ipairs(plots and plots:GetChildren() or {}) do
     local o = p:IsA("BasePart") and p:GetAttribute("OwnerUserId")
-    if type(o) == "number" and o > 0 then at[o] = p.Position end
+    if type(o) == "number" then plotOwnerAt[proxyKey(p.Position)] = { uid = o, pos = p.Position, at = os.clock() } end
   end
-  local prox = workspace:FindFirstChild("LandmarkProxies")
-  for id, owner in pairs(travelOwner) do
-    local part = prox and prox:FindFirstChild("PlotProxy" .. id)
-    if part then
-      for _, pl in ipairs(Players:GetPlayers()) do
-        if (pl.DisplayName == owner or pl.Name == owner) and not at[pl.UserId] then at[pl.UserId] = part.Position end
+end
+task.spawn(function()
+  while current() do
+    readPlots()
+    local prox = workspace:FindFirstChild("LandmarkProxies")
+    for _, c in ipairs(prox and prox:GetChildren() or {}) do
+      if not current() then return end
+      if c:IsA("BasePart") and c.Name:sub(1, 9) == "PlotProxy" then
+        local k = proxyKey(c.Position)
+        local known = plotOwnerAt[k]
+        local owner = known and Players:GetPlayerByUserId(known.uid)
+        -- belum diketahui, pemiliknya sudah keluar, atau data lebih dari 3 menit: muat ulang
+        if not known or not owner or os.clock() - known.at > 180 then
+          pcall(lp.RequestStreamAroundAsync, lp, c.Position, 8)
+          task.wait(1)
+          readPlots()
+          -- tidak termuat kali ini: pemilik lama (kalau ada) tetap dipakai, dicoba lagi nanti
+          if not plotOwnerAt[k] or plotOwnerAt[k].at < os.clock() - 5 then
+            plotOwnerAt[k] = { uid = known and known.uid or 0, pos = c.Position, at = os.clock() }
+          end
+        end
       end
     end
+    task.wait(5)
   end
+end)
+local function plotCenters()
+  readPlots()
+  local at = {}
+  for _, v in pairs(plotOwnerAt) do if v.uid > 0 then at[v.uid] = v.pos end end
   return at
 end
 local function enemies()
