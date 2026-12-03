@@ -223,13 +223,24 @@ local function buildPart(part, aim, used, entries)
   local got = 0
   for _, l in ipairs(readyLaunchers(part.templates, used)) do
     if got >= part.count then break end
-    used[l] = true
     local shots = math.min(shotsOf(l), part.count - got)
+    local first = aim()
+    if not first then break end        -- semua sasaran sudah kena batas maks per bangunan
+    used[l] = true
     if SEPARATE[l:GetAttribute("RoadTemplateName")] then
-      for _ = 1, shots do entries[#entries + 1] = { launcher = l, point = aim() } end
+      entries[#entries + 1] = { launcher = l, point = first }
+      local n = 1
+      for _ = 2, shots do
+        local p = aim()
+        if not p then break end
+        entries[#entries + 1] = { launcher = l, point = p }
+        n = n + 1
+      end
+      shots = n
     else
-      local e = { launcher = l, point = aim() }
+      local e = { launcher = l, point = first }
       if shots >= 2 then e.point2 = aim() end
+      if shots >= 2 and not e.point2 then shots = 1 end
       entries[#entries + 1] = e
     end
     got = got + shots
@@ -353,12 +364,27 @@ local function makeAim()
       else
         lists, phase = { list }, ("sisa %d bangunan"):format(#list)
       end
+      local limit = math.floor(tonumber(st.markText) or 3)
       local turn, idx = 0, {}
+      st.hits = st.hits or setmetatable({}, { __mode = "k" })
+      local function free(t) return limit <= 0 or (st.hits[t.model] or 0) < limit end
+      local function take(t) st.hits[t.model] = (st.hits[t.model] or 0) + 1 return t.pos end
+      -- cari di daftar l mulai dari posisi idx berikutnya, lewati yang kuotanya habis
+      local function pick(l, k)
+        for _ = 1, #l do
+          idx[k] = (idx[k] or 0) % #l + 1
+          local t = l[idx[k]]
+          if free(t) then return take(t) end
+        end
+      end
+      if limit > 0 then phase = phase .. (" | maks %d/bangunan"):format(limit) end
       return function()
-        turn = turn % #lists + 1
-        local l = lists[turn]
-        idx[turn] = (idx[turn] or 0) % #l + 1
-        return l[idx[turn]].pos
+        for _ = 1, #lists do
+          turn = turn % #lists + 1
+          local p = pick(lists[turn], turn)
+          if p then return p end
+        end
+        return pick(list, "semua")      -- tahap ini habis kuotanya: sasaran lain mana pun; nil = semua habis
       end, #list, phase
     end
   end
@@ -432,6 +458,7 @@ local function navyFire(count, aim)
   for _ = 1, count do
     if not (current() and running) then break end
     local point = aim()
+    if not point then break end
     local pick
     for _, s in ipairs(shooters) do
       local range = K.NAVY_RANGE[s.weapon]
@@ -770,6 +797,7 @@ local function loadEnemy(uid)
   end
   st.sel, st.enemyUid, st.enemyName, st.targets, st.picking, st.baseMil = e.uid, e.uid, e.name, {}, false, nil
   st.enemyCenter = e.center
+  st.hits = setmetatable({}, { __mode = "k" })
   st.scanning = true
   task.spawn(function()
     local ok, err = pcall(scanCity, e)
@@ -835,9 +863,18 @@ local planBox = make("TextBox", {
   MultiLine = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
   Text = (type(savedPlan) == "string" and savedPlan:match("%S")) and savedPlan or K.DEFAULT_PLAN,
 })
-label(158, 14, 11, C.dim).Text = "Jeda antar-gelombang (detik):"
+label(158, 14, 11, C.dim).Text = "Jeda (dtk):"
+local markLbl = make("TextLabel", {
+  BackgroundTransparency = 1, Position = UDim2.fromOffset(150, 158), Size = UDim2.fromOffset(110, 14),
+  Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = C.dim, Text = "Maks/bangunan (0=bebas):",
+  TextXAlignment = Enum.TextXAlignment.Left, TextScaled = false,
+})
+local markBox = make("TextBox", {
+  Position = UDim2.fromOffset(270, 155), Size = UDim2.fromOffset(40, 20), BackgroundColor3 = C.field,
+  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false, Text = "3",
+})
 local gapBox = make("TextBox", {
-  Position = UDim2.fromOffset(210, 155), Size = UDim2.fromOffset(100, 20), BackgroundColor3 = C.field,
+  Position = UDim2.fromOffset(80, 155), Size = UDim2.fromOffset(60, 20), BackgroundColor3 = C.field,
   BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
   Text = tostring(K.DEFAULT_GAP),
 })
@@ -1105,7 +1142,7 @@ task.spawn(function()
       repairBtn.BackgroundColor3 = st.repair and C.go or C.btn
       loopBtn.Text = st.loop and "ULANG: ON" or "ULANG: OFF"
       loopBtn.BackgroundColor3 = st.loop and C.go or C.btn
-      st.planText, st.gapText = planBox.Text, gapBox.Text
+      st.planText, st.gapText, st.markText = planBox.Text, gapBox.Text, markBox.Text
       replyBtn.Text = "BALAS OTOMATIS: " .. (st.autoReply and (st.replyUid and "MEMBALAS..." or "ON") or "OFF")
       replyBtn.BackgroundColor3 = st.autoReply and C.stop or C.btn
       fireBtn.Text = running and "BERHENTI" or "SERANG"
