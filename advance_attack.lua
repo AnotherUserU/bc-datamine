@@ -240,16 +240,30 @@ local function catalogItem(template)
     and select(2, pcall(Catalog.GetItemByTemplateName, template))
   return type(item) == "table" and item or nil
 end
+-- Sasaran serangan (beda dengan daftar auto repair di atas). AD: jarak jauh + menengah saja.
+local TARGET_AD = {}
+for _, t in ipairs({ "Mistral Launcher", "VL MICA Launcher", "Pantsir", "Iron Dome", "Enduring Shield Launcher",
+  "S-300 Launcher", "US PAC-2 Launcher", "PatriotPac2", "US PAC-3 MSE Launcher", "PatriotPac3", "SAMP-TG",
+  "S-400 Launcher", "THAAD Launcher", "S-500Launcher", "Arrow3", "Aquilla Base Launcher" }) do TARGET_AD[t] = true end
+-- Launcher: rudal + drone kelas Geran-5 (Karrar, One Way Effector, Barracuda). Artileri & drone kecil bukan sasaran khusus.
+local TARGET_LAUNCHER = {}
+for t in pairs(LAUNCHER_TEMPLATES) do TARGET_LAUNCHER[t] = true end
+for _, l in ipairs({ GROUP.shahed, GROUP.shahed236, { "M270Launcher", "ATACMS Cluster Launcher", "Himars PrSM",
+  "Typhon Launcher", "Dark Eagle Launcher", "Blackbeard Launcher" } }) do
+  for _, t in ipairs(l) do TARGET_LAUNCHER[t] = nil end
+end
+-- rank: 1 AD, 2 radar, 3 launcher, 4 gudang militer (bukan Large Military Factory), 5 sisanya
 local function rankOf(template)
   local item = catalogItem(template)
   local category = item and item.category
   if category == "Roads" or (not category and tostring(template):lower():find("road")) then return nil end
   if costCache[template] == nil then costCache[template] = tonumber(item and item.cost) or 0 end
   local cost = costCache[template]
-  if AD_TEMPLATES[template] then return 1, cost end
+  if TARGET_AD[template] then return 1, cost end
   if template == "Early Warning Radar" then return 2, cost end
-  if LAUNCHER_TEMPLATES[template] then return 3, cost end
-  return 4, cost
+  if TARGET_LAUNCHER[template] then return 3, cost end
+  if tostring(template):find("Warehouse") then return 4, cost end
+  return 5, cost
 end
 local function byPriority(a, b)
   if a.rank ~= b.rank then return a.rank < b.rank end
@@ -290,19 +304,38 @@ local function currentTargets(uid)
 end
 
 -- aim() untuk satu gelombang: tersebar kalau target = musuh, satu titik kalau target = klik peta
+-- Tahap 1: selama AD+launcher yang masih berdiri > separuh jumlah awal (hasil LOAD), rudal dibagi 50% AD (+radar)
+-- dan 50% launcher, berselang-seling. Tahap 2: gudang militer. Tahap 3: semua sisa (AD/launcher dulu, lalu termahal).
 local function makeAim()
   local single = st.target
   if st.enemyUid then
     local list = currentTargets(st.enemyUid)
     if #list > 0 then
-      local i = 0
+      local ad, la, wh = {}, {}, {}
+      for _, t in ipairs(list) do
+        if t.rank <= 2 then ad[#ad + 1] = t elseif t.rank == 3 then la[#la + 1] = t elseif t.rank == 4 then wh[#wh + 1] = t end
+      end
+      local base = st.baseMil or (#ad + #la)
+      local lists, phase
+      if base > 0 and #ad + #la > base * 0.5 then
+        lists, phase = {}, ("50/50 AD %d + launcher %d (awal %d)"):format(#ad, #la, base)
+        if #ad > 0 then lists[#lists + 1] = ad end
+        if #la > 0 then lists[#lists + 1] = la end
+      elseif #wh > 0 then
+        lists, phase = { wh }, ("gudang %d"):format(#wh)
+      else
+        lists, phase = { list }, ("sisa %d bangunan"):format(#list)
+      end
+      local turn, idx = 0, {}
       return function()
-        i = i % #list + 1
-        return list[i].pos
-      end, #list
+        turn = turn % #lists + 1
+        local l = lists[turn]
+        idx[turn] = (idx[turn] or 0) % #l + 1
+        return l[idx[turn]].pos
+      end, #list, phase
     end
   end
-  return function() return single end, 1
+  return function() return single end, 1, nil
 end
 
 -- kirim entries[from..to] sebagai satu barrage
@@ -409,7 +442,8 @@ local function runPlan(waves, gap)
     for i, wave in ipairs(waves) do
       if not (current() and running) then break end
       st.status = ("Putaran %d, gelombang %d/%d: %s"):format(round, i, #waves, wave.text)
-      local aim = makeAim()   -- daftar sasaran disegarkan tiap gelombang (bangunan hancur dilewati)
+      local aim, _, phase = makeAim()   -- daftar sasaran disegarkan tiap gelombang (bangunan hancur dilewati)
+      if phase then note(("G%d sasaran: %s"):format(i, phase)) end
       local sent
       sent, carry = fireWave(i, wave, aim, used, carry, i == #waves)
       fired = fired + sent
@@ -585,6 +619,8 @@ local function scanCity(e)
   if not ok then error(err) end
   local targets, nAd = enemyTargets(e.uid)
   st.targets = targets
+  st.baseMil = 0
+  for _, t in ipairs(targets) do if t.rank <= 3 then st.baseMil = st.baseMil + 1 end end
   st.target = targets[1] and targets[1].pos or spots[1]
   st.status = ("Kota %s: %d sasaran (%d AD duluan), dimuat %d dtk.%s LOAD lagi = muat ulang.")
     :format(e.name, #targets, nAd, math.floor(os.clock() - started), e.pvp and "" or " PVP-nya MATI, belum bisa diserang.")
@@ -598,7 +634,7 @@ local function loadEnemy(uid)
     st.status = "Pemain itu sudah keluar / tidak punya plot. Pilih lagi."
     return
   end
-  st.sel, st.enemyUid, st.enemyName, st.targets, st.picking = e.uid, e.uid, e.name, {}, false
+  st.sel, st.enemyUid, st.enemyName, st.targets, st.picking, st.baseMil = e.uid, e.uid, e.name, {}, false, nil
   st.scanning = true
   task.spawn(function()
     local ok, err = pcall(scanCity, e)
@@ -627,7 +663,7 @@ local C = {
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCAttack", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(320, 514), UDim2.new(1, -332, 0, 60)
+frame.Size, frame.Position = UDim2.fromOffset(320, 546), UDim2.new(1, -332, 0, 60)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -695,9 +731,10 @@ local loopBtn = button(112, 218, 96, 30, "ULANG: ON")
 local fireBtn = button(214, 218, 96, 30, "SERANG", C.go)
 local navyBtn = button(10, 254, 148, 28, "KAPAL CADANGAN")
 local repairBtn = button(162, 254, 148, 28, "AUTO REPAIR")
-navyBtn.TextSize, repairBtn.TextSize = 11, 11
-local statusLbl = label(290, 58, 12)
-local logLbl = label(350, 156, 11, C.dim, Enum.Font.Code)
+local replyBtn = button(10, 286, 300, 28, "BALAS OTOMATIS")
+navyBtn.TextSize, repairBtn.TextSize, replyBtn.TextSize = 11, 11, 11
+local statusLbl = label(322, 58, 12)
+local logLbl = label(382, 156, 11, C.dim, Enum.Font.Code)
 
 local tab = make("TextButton", {
   Position = UDim2.new(1, -92, 0, 80), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
@@ -764,6 +801,60 @@ local onFire = clicked(function()
   task.spawn(runPlan, waves, math.max(0, tonumber(gapBox.Text) or K.DEFAULT_GAP))
 end)
 table.insert(conns, fireBtn.MouseButton1Click:Connect(onFire))
+table.insert(conns, replyBtn.MouseButton1Click:Connect(clicked(function()
+  st.autoReply = not st.autoReply
+  st.replyUid, st.replyPending = nil, nil
+end)))
+
+-- ===== BALAS OTOMATIS =====
+-- MissileFlight dikirim server ke semua pemain (kadang dalam "VisualBatch"): ownerUserId = penembak, to = titik sasaran.
+local function hitsMyPlot(pos)
+  local p = ownPlot()
+  if not p then return false end
+  local l = p.CFrame:PointToObjectSpace(pos)
+  return math.abs(l.X) <= p.Size.X / 2 + 10 and math.abs(l.Z) <= p.Size.Z / 2 + 10
+end
+local function onFlight(fl)
+  if not (st.autoReply and current() and type(fl) == "table" and typeof(fl.to) == "Vector3") then return end
+  local uid = tonumber(fl.ownerUserId)
+  if not uid or uid == lp.UserId or st.replyUid then return end
+  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
+  if allies:find("," .. uid .. ",", 1, true) or not hitsMyPlot(fl.to) then return end
+  st.replyUid, st.replyPending = uid, true      -- yang PERTAMA menyerang; berikutnya diabaikan sampai balasan selesai
+end
+table.insert(conns, MissileRemotes:WaitForChild("MissileFlight").OnClientEvent:Connect(function(first, ...)
+  if first == "VisualBatch" then
+    for _, item in ipairs((...) or {}) do pcall(onFlight, item[1]) end
+  else
+    pcall(onFlight, first)
+  end
+end))
+task.spawn(function()
+  while current() do
+    if st.replyPending then
+      st.replyPending = false
+      local uid = st.replyUid
+      local p = Players:GetPlayerByUserId(uid)
+      local who = p and (tostring(p:GetAttribute("CountryName") or "") ~= "" and (p:GetAttribute("CountryName") .. " - " .. p.DisplayName) or p.DisplayName) or tostring(uid)
+      note("DISERANG oleh " .. who .. ": muat kota lalu balas")
+      pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Diserang!", Text = who .. " menyerang. Membalas...", Duration = 8 }) end)
+      if running then running = false end
+      while current() and (running or st.scanning) do task.wait(0.2) end
+      loadEnemy(uid)
+      task.wait(0.5)
+      while current() and st.scanning do task.wait(0.3) end
+      local waves = st.planText and parsePlan(st.planText)
+      if current() and st.autoReply and waves and st.target and st.enemyUid == uid then
+        running, st.serverMsg = true, ""
+        runPlan(waves, math.max(0, tonumber(st.gapText) or K.DEFAULT_GAP))
+      elseif not waves then
+        st.status = "Balas otomatis: rencana di panel salah."
+      end
+      st.replyUid = nil      -- siap membalas serangan berikutnya
+    end
+    task.wait(0.3)
+  end
+end)
 -- keybind: Alt (bisa diganti di judul panel) = buka/tutup panel, PageDown = SERANG / BERHENTI, PageUp = ganti ke musuh berikutnya
 table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
   if processed or not current() then return end
@@ -876,6 +967,9 @@ task.spawn(function()
       repairBtn.BackgroundColor3 = st.repair and C.go or C.btn
       loopBtn.Text = st.loop and "ULANG: ON" or "ULANG: OFF"
       loopBtn.BackgroundColor3 = st.loop and C.go or C.btn
+      st.planText, st.gapText = planBox.Text, gapBox.Text
+      replyBtn.Text = "BALAS OTOMATIS: " .. (st.autoReply and (st.replyUid and "MEMBALAS..." or "ON") or "OFF")
+      replyBtn.BackgroundColor3 = st.autoReply and C.stop or C.btn
       fireBtn.Text = running and "BERHENTI" or "SERANG"
       fireBtn.BackgroundColor3 = running and C.stop or C.go
       local tgt = st.target and ("Target: %.0f, %.0f"):format(st.target.X, st.target.Z) or "Target: belum ada"
