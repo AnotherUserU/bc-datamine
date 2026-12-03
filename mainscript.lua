@@ -810,7 +810,7 @@ local function releaseStale(byUnit)
     if not byUnit[u] then release(u, "unit hilang / hancur")
     elseif not a.zone.Parent then release(u, "zona hilang (tidak ter-stream)")
     elseif zoneOn[a.zone] == false then release(u, "zona dimatikan")
-    elseif not cap.garrison and zoneMine(a.zone) then release(u, "zona sudah direbut")
+    elseif (not cap.garrison or cap.perZone == 0) and zoneMine(a.zone) then release(u, "zona sudah direbut")
     elseif (a.fails or 0) >= K.MAX_FAILS then
       banned[u] = banned[u] or {}
       banned[u][a.zone] = os.clock() + K.BAN_SECONDS
@@ -824,9 +824,18 @@ local function assignUnits(units)
   for _, a in pairs(assign) do count[a.zone] = (count[a.zone] or 0) + 1 end
   local pool = {}
   for _, e in ipairs(units) do if not assign[e.unit] then pool[#pool + 1] = e end end
+  -- 0 = tanpa jatah: semua unit bebas dibagi rata ke zona yang belum milikmu; semua milikmu = unit diam
+  local open = {}
+  for _, z in ipairs(zones()) do if zoneOn[z] ~= false and not zoneMine(z) then open[#open + 1] = z end end
+  local share = cap.perZone
+  if share == 0 then
+    local busy = 0
+    for _ in pairs(assign) do busy = busy + 1 end
+    share = #open > 0 and math.ceil((#pool + busy) / #open) or 0
+  end
   for _, z in ipairs(zones()) do
     if zoneOn[z] ~= false and not zoneMine(z) then
-      local need = cap.perZone - (count[z] or 0)
+      local need = share - (count[z] or 0)
       while need > 0 do
         local best, bd = nil, math.huge
         for i, e in ipairs(pool) do
@@ -1598,9 +1607,9 @@ do
     log("CAP", "Auto Capture " .. (cap.on and "ON" or "OFF"))
   end)
   ui.capGar = button(pg, function() cap.garrison = not cap.garrison end)
-  local perBox = input(pg, "Unit per zona", "3", function(box)
+  local perBox = input(pg, "Unit per zona (0 = otomatis)", "3", function(box)
     local n = numberOf(box)
-    cap.perZone = (n and n > 0) and math.floor(n) or cap.perZone
+    cap.perZone = (n and n >= 0) and math.floor(n) or cap.perZone   -- 0 = semua unit berputar ke zona yang belum milikmu
     box.Text = tostring(cap.perZone)
     assign = {}
     log("CAP", "Unit per zona = " .. cap.perZone)
