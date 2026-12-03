@@ -43,7 +43,7 @@ local Placed = workspace:WaitForChild("PlacedRoads")
 local K = {
   PLAN_FILE = "bc_attack_plan.txt",
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
-  BARRAGE_LIMIT = 99,      -- target per FireServer (game menolak target ke-101; 99 biar aman)
+  BARRAGE_LIMIT = 99,      -- SASARAN per FireServer (launcher 2 tembakan dihitung 2)
   CHUNK_GAP = 0.3,         -- detik antar-potongan kalau satu gelombang > 100
   DEFAULT_GAP = 3,         -- detik antar-gelombang
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
@@ -344,7 +344,9 @@ local function sendBarrage(entries, from, to)
   for j = from, to do chunk[#chunk + 1] = entries[j] end
   local ok, err = pcall(Volley.FireServer, Volley, chunk)
   if not ok then note("GAGAL kirim: " .. tostring(err)) return 0 end
-  return #chunk
+  local n = 0
+  for _, e in ipairs(chunk) do n = n + (e.point2 and 2 or 1) end
+  return n
 end
 
 -- ===== cadangan kapal: tutup kekurangan launcher darat (rusak / repair / reload) =====
@@ -412,12 +414,18 @@ local function fireWave(index, wave, aim, used, carry, isLast)
       short = short + (part.count - got)
     end
   end
-  local limit, sent, i = K.BARRAGE_LIMIT, 0, 1
-  local overflow = #entries > limit
-  while #entries - i + 1 >= limit and current() and running do
-    sent = sent + sendBarrage(entries, i, i + limit - 1)
-    i = i + limit
-    if #entries - i + 1 > 0 then task.wait(K.CHUNK_GAP) end
+  -- batas game = 99 SASARAN per kiriman (launcher 2 tembakan = 2 sasaran)
+  local function weight(e) return e.point2 and 2 or 1 end
+  local limit, sent, i, total = K.BARRAGE_LIMIT, 0, 1, 0
+  for _, e in ipairs(entries) do total = total + weight(e) end
+  local overflow = total > limit
+  while current() and running do
+    local j, sum = i, 0
+    while j <= #entries and sum + weight(entries[j]) <= limit do sum, j = sum + weight(entries[j]), j + 1 end
+    if j > #entries then break end      -- sisanya kurang dari satu kiriman penuh
+    sent = sent + sendBarrage(entries, i, j - 1)
+    i = j
+    task.wait(K.CHUNK_GAP)
   end
   local rest, nextCarry = #entries - i + 1, {}
   if rest > 0 and overflow and not isLast then
