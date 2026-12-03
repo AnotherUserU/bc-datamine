@@ -17,6 +17,15 @@ end
 local ok, res = pcall(snap.InvokeServer, snap, 0, 0)
 out[#out + 1] = "ok=" .. tostring(ok) .. " type=" .. typeof(res)
 if ok and type(res) == "table" then dump(res, "", 0) else out[#out + 1] = tostring(res) end
+out[#out + 1] = "== zona termuat (CollectionService CaptureZone) =="
+for _, z in ipairs(game:GetService("CollectionService"):GetTagged("CaptureZone")) do
+  local ok2, p = pcall(function() return z.Position end)
+  local a = {}
+  for k, v in pairs(z:GetAttributes()) do a[#a + 1] = k .. "=" .. tostring(v) end
+  table.sort(a)
+  out[#out + 1] = ("%s | %s | pos %s | size %s | %s"):format(z.Name, z.ClassName, ok2 and ("%.0f,%.0f"):format(p.X, p.Z) or "?",
+    z:IsA("BasePart") and ("%.0fx%.0f"):format(z.Size.X, z.Size.Z) or "-", table.concat(a, " "))
+end
 local s = table.concat(out, string.char(10))
 pcall(writefile, "bc_travelprobe.txt", s)
 pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Travel probe", Text = "Selesai, bilang cek.", Duration = 8 }) end)
