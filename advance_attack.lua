@@ -579,13 +579,22 @@ local function scanSpots(e)
 end
 
 -- tahan kamera di satu titik sampai jumlah bangunan tidak naik selama SCAN_STABLE detik
+local scanView = nil          -- dipakai render step scan (kamera dikunci di sini selama LOAD)
+local streamRemotes = {}
+pcall(function() streamRemotes.focus = RS:FindFirstChild("RemoteViewFocus") end)
+pcall(function() streamRemotes.cam = RS:FindFirstChild("PlotInterestRemotes") and RS.PlotInterestRemotes:FindFirstChild("CameraPosition") end)
+local function askStream(spot, view)
+  task.spawn(pcall, lp.RequestStreamAroundAsync, lp, spot)
+  if streamRemotes.focus then pcall(streamRemotes.focus.FireServer, streamRemotes.focus, Vector3.new(spot.X, 2, spot.Z)) end
+  if streamRemotes.cam then pcall(streamRemotes.cam.FireServer, streamRemotes.cam, view.Position) end
+end
 local function holdUntilStable(cam, spot, e, label, started)
   local view = CFrame.lookAt(spot + Vector3.new(0, K.SCAN_HEIGHT, K.SCAN_BACK), spot)
   local last, stable, t0 = -1, 0, os.clock()
-  -- minta server mengalirkan area ini juga (fungsi yang sama dipakai peta rudal game)
-  task.spawn(pcall, lp.RequestStreamAroundAsync, lp, spot)
+  scanView = view
   while os.clock() - t0 < K.SCAN_SPOT_MAX and os.clock() - started < K.SCAN_MAX and current() do
     cam.CFrame = view
+    askStream(spot, view)   -- server diminta mengalirkan area ini (sama dengan yang dikirim kamera game)
     task.wait(1)
     local n = #enemyTargets(e.uid)
     st.status = ("Memuat kota %s %s: %d bangunan (%d dtk)"):format(e.name, label, n, math.floor(os.clock() - started))
@@ -604,6 +613,11 @@ local function scanCity(e)
   local cam = workspace.CurrentCamera
   local saved = { type = cam.CameraType, subject = cam.CameraSubject, cframe = cam.CFrame }
   local started = os.clock()
+  -- kamera RTS game mengatur kamera tiap frame; render step ini jalan sesudahnya supaya kamera tetap di kota musuh
+  local RunService = game:GetService("RunService")
+  pcall(RunService.BindToRenderStep, RunService, "BCAttackScan", Enum.RenderPriority.Camera.Value + 20, function()
+    if scanView then cam.CameraType = Enum.CameraType.Scriptable cam.CFrame = scanView end
+  end)
   local ok, err = pcall(function()
     cam.CameraType = Enum.CameraType.Scriptable
     for i, spot in ipairs(spots) do
@@ -611,6 +625,8 @@ local function scanCity(e)
       holdUntilStable(cam, spot, e, ("titik %d/%d"):format(i, #spots), started)
     end
   end)
+  scanView = nil
+  pcall(RunService.UnbindFromRenderStep, RunService, "BCAttackScan")
   pcall(function()
     cam.CameraType = saved.type
     cam.CameraSubject = saved.subject
