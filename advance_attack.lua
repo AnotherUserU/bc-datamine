@@ -184,12 +184,29 @@ local function shotsOf(l)
   return 1
 end
 
+-- cache launcher milik sendiri: sapu penuh PlacedRoads paling cepat tiap 20 dtk, model baru masuk lewat ChildAdded
+local LAUNCHABLE = {}
+for _, a in ipairs(ALIASES) do for _, t in ipairs(a[2]) do LAUNCHABLE[t] = true end end
+for t in pairs(SEPARATE) do LAUNCHABLE[t] = true end
+local myLaunch, myLaunchAt = {}, -math.huge
+local function isMyLauncher(l)
+  return l:IsA("Model") and l:GetAttribute("PlacementOwnerUserId") == lp.UserId and LAUNCHABLE[l:GetAttribute("RoadTemplateName")] == true
+end
+local function myLaunchers()
+  if os.clock() - myLaunchAt > 20 then
+    myLaunchAt = os.clock()
+    local list = {}
+    for _, l in ipairs(Placed:GetChildren()) do if isMyLauncher(l) then list[l] = true end end
+    myLaunch = list
+  end
+  return myLaunch
+end
+table.insert(conns, Placed.ChildAdded:Connect(function(l) task.delay(1, function() if l.Parent == Placed and pcall(isMyLauncher, l) and isMyLauncher(l) then myLaunch[l] = true end end) end))
 local function readyLaunchers(templates, used)
   local want, now, list = {}, workspace:GetServerTimeNow(), {}
   for _, t in ipairs(templates) do want[t] = true end
-  for _, l in ipairs(Placed:GetChildren()) do
-    if l:IsA("Model") and not used[l] and want[l:GetAttribute("RoadTemplateName")]
-      and l:GetAttribute("PlacementOwnerUserId") == lp.UserId
+  for l in pairs(myLaunchers()) do
+    if l.Parent == Placed and not used[l] and want[l:GetAttribute("RoadTemplateName")]
       and l:GetAttribute("UnderConstruction") ~= true and l:GetAttribute("Destroyed") ~= true
       and not ((l:GetAttribute("ReloadingUntil") or 0) > now)
       and l:GetAttribute("MissileLoaded") ~= false and l:GetAttribute("AwaitingMissileStock") ~= true then
@@ -293,8 +310,16 @@ end
 -- Sasaran untuk gelombang ini: hasil pindai (st.targets) dikurangi yang sudah hancur, ditambah bangunan
 -- yang sekarang ter-load tapi belum ada di daftar. Bangunan yang tidak ter-load lagi tetap dipakai
 -- (posisinya tidak berubah), jadi kamera tidak perlu tetap di kota musuh.
+-- sapu penuh kota musuh paling cepat tiap 30 dtk; di antaranya cukup cek Destroyed pada daftar yang sudah ada
+local liveCache = { uid = nil, at = -math.huge, list = {} }
 local function currentTargets(uid)
-  local live, seen, list = enemyTargets(uid), {}, {}
+  if liveCache.uid ~= uid or os.clock() - liveCache.at > 30 then
+    liveCache.uid, liveCache.at, liveCache.list = uid, os.clock(), (enemyTargets(uid))
+  end
+  local live, seen, list = {}, {}, {}
+  for _, t in ipairs(liveCache.list) do
+    if not (t.model.Parent ~= nil and t.model:GetAttribute("Destroyed") == true) then live[#live + 1] = t end
+  end
   for _, t in ipairs(live) do seen[t.model] = true end
   for _, t in ipairs(st.targets or {}) do
     local gone = t.model.Parent ~= nil and t.model:GetAttribute("Destroyed") == true
