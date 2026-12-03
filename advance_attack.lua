@@ -490,6 +490,7 @@ end
 -- satu putaran = semua baris dari atas ke bawah. Mode ulang: putar terus sampai BERHENTI ditekan.
 local function runPlan(waves, gap)
   local round = 0
+  if st.enemyUid and st.holdCam then pcall(st.holdCam) end
   repeat
     round = round + 1
     local fired, used, carry = 0, {}, {}   -- used: launcher yang sudah dipakai di putaran ini
@@ -508,6 +509,7 @@ local function runPlan(waves, gap)
       task.wait(K.IDLE_WAIT)
     end
   until not (st.loop and current() and running)
+  if st.releaseCam then pcall(st.releaseCam) end
   st.status = running and "Selesai. Cek log di bawah." or "Dihentikan."
   running = false
 end
@@ -679,6 +681,31 @@ local function askStream(spot, view)
   if streamRemotes.focus then pcall(streamRemotes.focus.FireServer, streamRemotes.focus, Vector3.new(spot.X, 2, spot.Z)) end
   if streamRemotes.cam then pcall(streamRemotes.cam.FireServer, streamRemotes.cam, view.Position) end
 end
+-- Selama SERANG: kamera di atas kota musuh (jalan sesudah kamera RTS game) + minta server mengalirkan area itu tiap 2 dtk
+local holdRS = game:GetService("RunService")
+function st.holdCam()
+  local c = st.enemyCenter
+  if not c or st.holding then return end
+  local cam = workspace.CurrentCamera
+  st.holding = { type = cam.CameraType, subject = cam.CameraSubject, cframe = cam.CFrame }
+  local view = CFrame.lookAt(c + Vector3.new(0, K.SCAN_HEIGHT, K.SCAN_BACK), c)
+  pcall(holdRS.BindToRenderStep, holdRS, "BCAttackHold", Enum.RenderPriority.Camera.Value + 21, function()
+    if scanView then return end      -- LOAD sedang jalan: kamera dipegang LOAD
+    cam.CameraType = Enum.CameraType.Scriptable
+    cam.CFrame = view
+  end)
+  task.spawn(function()
+    while st.holding and current() do askStream(c, view) task.wait(2) end
+  end)
+end
+function st.releaseCam()
+  local h = st.holding
+  if not h then return end
+  st.holding = nil
+  pcall(holdRS.UnbindFromRenderStep, holdRS, "BCAttackHold")
+  local cam = workspace.CurrentCamera
+  pcall(function() cam.CameraType = h.type cam.CameraSubject = h.subject cam.CFrame = h.cframe end)
+end
 local function holdUntilStable(cam, spot, e, label, started)
   local view = CFrame.lookAt(spot + Vector3.new(0, K.SCAN_HEIGHT, K.SCAN_BACK), spot)
   local last, stable, t0 = -1, 0, os.clock()
@@ -742,6 +769,7 @@ local function loadEnemy(uid)
     return
   end
   st.sel, st.enemyUid, st.enemyName, st.targets, st.picking, st.baseMil = e.uid, e.uid, e.name, {}, false, nil
+  st.enemyCenter = e.center
   st.scanning = true
   task.spawn(function()
     local ok, err = pcall(scanCity, e)
@@ -1037,6 +1065,7 @@ end)
 gui.Parent = GUI_PARENT
 
 local function stop()
+  if st.releaseCam then pcall(st.releaseCam) end
   alive, running = false, false
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   pcall(function() gui:Destroy() end)
