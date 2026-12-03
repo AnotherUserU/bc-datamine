@@ -380,14 +380,14 @@ local function sendBarrage(entries, from, to)
     local t0 = os.clock()
     local ok, err = pcall(Volley.FireServer, Volley, chunk)
     if not ok then note("GAGAL kirim: " .. tostring(err)) return 0 end
-    -- tunggu jawaban server sebentar; tidak ada jawaban = diterima
-    while os.clock() - t0 < 0.8 and not (st.lastRes and st.lastRes.at >= t0) and current() and running do task.wait(0.05) end
+    -- cek jawaban server tiap frame, paling lama 0,3 dtk; tidak ada jawaban = diterima
+    while os.clock() - t0 < 0.3 and not (st.lastRes and st.lastRes.at >= t0) and current() and running do task.wait() end
     local r = st.lastRes
     if not (r and r.at >= t0 and not r.ok and isWaitMsg(r.msg)) then break end
     local secs = tonumber(tostring(r.msg):match("(%d+%.?%d*)%s*s")) or 1.5
-    secs = math.clamp(secs, 0.3, 30)
+    secs = math.clamp(secs, 0.1, 30)
     st.status = ("Volley limit: tunggu %.1f dtk lalu kirim ulang (%d)"):format(secs, try)
-    task.wait(secs + 0.1)
+    task.wait(secs + 0.05)
     if not (current() and running) then return 0 end
   end
   local n = 0
