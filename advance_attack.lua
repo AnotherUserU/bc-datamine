@@ -977,11 +977,22 @@ end)))
 
 -- ===== BALAS OTOMATIS =====
 -- MissileFlight dikirim server ke semua pemain (kadang dalam "VisualBatch"): ownerUserId = penembak, to = titik sasaran.
+-- serangan ke kita = sasaran di plot ATAU sampai 250 stud di luarnya (dock, pelabuhan, laut depan; 3 Des malam
+-- 36 Hypersonic jatuh 60-90 stud di luar tepi plot dan tidak dibalas), atau dekat kapal sendiri
 local function hitsMyPlot(pos)
   local p = ownPlot()
-  if not p then return false end
-  local l = p.CFrame:PointToObjectSpace(pos)
-  return math.abs(l.X) <= p.Size.X / 2 + 10 and math.abs(l.Z) <= p.Size.Z / 2 + 10
+  if p then
+    local l = p.CFrame:PointToObjectSpace(pos)
+    if math.abs(l.X) <= p.Size.X / 2 + 250 and math.abs(l.Z) <= p.Size.Z / 2 + 250 then return true end
+  end
+  local ships = workspace:FindFirstChild("Ships")
+  for _, sh in ipairs(ships and ships:GetChildren() or {}) do
+    if sh:GetAttribute("OwnerUserId") == lp.UserId then
+      local ok, cf = pcall(sh.GetPivot, sh)
+      if ok and (Vector2.new(cf.Position.X, cf.Position.Z) - Vector2.new(pos.X, pos.Z)).Magnitude <= 120 then return true end
+    end
+  end
+  return false
 end
 local function onFlight(fl)
   if not (st.autoReply and current() and type(fl) == "table" and typeof(fl.to) == "Vector3") then return end
