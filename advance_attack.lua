@@ -548,7 +548,7 @@ local function enemies()
       -- display name bisa beda dengan username (profil Roblox memakai username): tampilkan keduanya
       local who = p.DisplayName ~= p.Name and (p.DisplayName .. " (@" .. p.Name .. ")") or p.Name
       local label = (type(country) == "string" and country ~= "") and (country .. " - " .. who) or who
-      list[#list + 1] = { uid = p.UserId, name = label, center = Vector3.new(x, y, z), size = size,
+      list[#list + 1] = { uid = p.UserId, name = label, who = who, country = (type(country) == "string" and country ~= "") and country or nil, center = Vector3.new(x, y, z), size = size,
         pvp = p:GetAttribute("PvpEnabled") == true }
     end
   end
@@ -744,9 +744,9 @@ local listFrame = make("ScrollingFrame", {
 local rows = {}
 for i = 1, K.LIST_ROWS do
   local r = make("TextButton", {
-    Position = UDim2.fromOffset(4, 4 + (i - 1) * 28), Size = UDim2.new(1, -14, 0, 26), BackgroundColor3 = C.btn,
+    Position = UDim2.fromOffset(4, 4 + (i - 1) * 40), Size = UDim2.new(1, -14, 0, 38), BackgroundColor3 = C.btn,
     BorderSizePixel = 0, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = C.text, Text = "",
-    TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Visible = false, ZIndex = 21,
+    TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true, Visible = false, ZIndex = 21,
   }, listFrame)
   make("UIPadding", { PaddingLeft = UDim.new(0, 8) }, r)
   rows[i] = r
@@ -977,12 +977,14 @@ task.spawn(function()
           local e = list[i]
           r.Visible = e ~= nil
           if e then
-            r.Text = (e.pvp and "[PVP ON]  " or "[PVP OFF]  ") .. e.name .. (e.uid == st.enemyUid and "  [dimuat]" or "")
+            -- 2 baris supaya tidak terpotong: negara, lalu pemain
+            r.Text = (e.pvp and "[PVP ON]  " or "[PVP OFF]  ") .. (e.country or e.who) .. (e.uid == st.enemyUid and "  [dimuat]" or "")
+              .. (e.country and (string.char(10) .. e.who) or "")
             r.BackgroundColor3 = e.uid == st.sel and C.go or C.btn
             r.TextColor3 = e.pvp and Color3.fromRGB(255, 120, 110) or C.dim
           end
         end
-        listFrame.CanvasSize = UDim2.fromOffset(0, 8 + math.min(#list, K.LIST_ROWS) * 28)
+        listFrame.CanvasSize = UDim2.fromOffset(0, 8 + math.min(#list, K.LIST_ROWS) * 40)
         if #list == 0 then st.status = "Belum ada pemain lain yang punya plot." end
       end
       pickBtn.Text = st.picking and "BATAL" or "KLIK PETA"
