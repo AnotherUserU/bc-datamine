@@ -538,13 +538,51 @@ local function ownPlot()
     if p:IsA("BasePart") and p:GetAttribute("OwnerUserId") == lp.UserId then return p end
   end
 end
+-- Data Travel (pemilik tiap plot id) disegarkan tiap 10 dtk di thread terpisah; enemies() hanya membaca tabelnya.
+local travelOwner = {}       -- plot id -> nama pemilik (display name atau username)
+task.spawn(function()
+  local snap = RS:WaitForChild("TravelRemotes", 30)
+  snap = snap and snap:WaitForChild("Snapshot", 30)
+  while current() and snap do
+    local ok, res = pcall(snap.InvokeServer, snap, 0, 0)
+    if ok and type(res) == "table" and type(res.rows) == "table" then
+      local t = {}
+      for _, r in ipairs(res.rows) do
+        if type(r) == "table" and r.kind == "plot" and r.occupied and r.ownerName then t[tonumber(r.id)] = tostring(r.ownerName) end
+      end
+      travelOwner = t
+    end
+    task.wait(10)
+  end
+end)
+-- posisi plot tiap pemain: part plot asli kalau termuat, kalau tidak dari Travel + PlotProxy<id>
+local function plotCenters()
+  local at = {}
+  local plots = workspace:FindFirstChild("Plots")
+  for _, p in ipairs(plots and plots:GetChildren() or {}) do
+    local o = p:IsA("BasePart") and p:GetAttribute("OwnerUserId")
+    if type(o) == "number" and o > 0 then at[o] = p.Position end
+  end
+  local prox = workspace:FindFirstChild("LandmarkProxies")
+  for id, owner in pairs(travelOwner) do
+    local part = prox and prox:FindFirstChild("PlotProxy" .. id)
+    if part then
+      for _, pl in ipairs(Players:GetPlayers()) do
+        if (pl.DisplayName == owner or pl.Name == owner) and not at[pl.UserId] then at[pl.UserId] = part.Position end
+      end
+    end
+  end
+  return at
+end
 local function enemies()
   local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
   local mine = ownPlot()
   local y, size = mine and mine.Position.Y or 0, mine and mine.Size or Vector3.new(600, 1, 600)
   local list = {}
+  local centers = plotCenters()
   for _, p in ipairs(Players:GetPlayers()) do
-    local x, z = tonumber(p:GetAttribute("SavedPlotOriginX")), tonumber(p:GetAttribute("SavedPlotOriginZ"))
+    local c = centers[p.UserId]
+    local x, z = c and c.X, c and c.Z
     if p ~= lp and x and z and p:GetAttribute("ChoosingPlot") ~= true and not allies:find("," .. p.UserId .. ",", 1, true) then
       local country = p:GetAttribute("CountryName")
       -- display name bisa beda dengan username (profil Roblox memakai username): tampilkan keduanya
