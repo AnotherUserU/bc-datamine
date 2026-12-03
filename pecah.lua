@@ -155,16 +155,20 @@ local function compare()
   return ("%d dari %d gedung di titik simpanan%s"):format(#d.list - miss, #d.list, first and (", beda: " .. first) or "")
 end
 -- satu pemindahan: "selesai" | "dilewati" | "gagal" | "salah"
-local function moveCore(t, fu, fv, tu, tv, spin, back)
+local function moveCore(t, fu, fv, tu, tv, spin, back, face)
   local op = { t = t, rot = spin }
   local m, at = find(t, fu, fv)
   if not m then return find(t, tu, tv) and "selesai" or "dilewati" end
+  -- putar di tempat: titik sama, yang dicek arahnya
+  local same = math.abs(fu - tu) < 0.3 and math.abs(fv - tv) < 0.3
   -- mundur: titik asal masih berisi = memang belum kembali. maju: tujuan sudah terisi = sudah beres
-  if not back and find(t, tu, tv) then return "selesai" end
+  if not back and not same and find(t, tu, tv) then return "selesai" end
   local r0 = tonumber(m:GetAttribute("RoadRotationDegrees")) or 0
   local w = toWorld(tu, tv)
   local okP, pv = pcall(m.GetPivot, m)
-  local rot = back or (r0 + (op.rot or 0)) % 360
+  local rot = back or face or (r0 + (op.rot or 0)) % 360
+  if same and r0 % 360 == rot % 360 then return "selesai" end
+  local function rotOk(c) return not same or (tonumber(c:GetAttribute("RoadRotationDegrees")) or 0) % 360 == rot % 360 end
   local function finish()
     if not back then
       journal[#journal + 1] = { t = t, u0 = at.u, v0 = at.v, r0 = r0, u = tu, v = tv }
@@ -183,7 +187,7 @@ local function moveCore(t, fu, fv, tu, tv, spin, back)
     for _, c in ipairs({ m, table.unpack(fresh) }) do
       if c.Parent == Placed and c:GetAttribute("RoadTemplateName") == op.t and isMine(c) then
         local u, v = locate(c)
-        if u and math.abs(u - tu) <= K.NEAR and math.abs(v - tv) <= K.NEAR then
+        if u and math.abs(u - tu) <= K.NEAR and math.abs(v - tv) <= K.NEAR and rotOk(c) then
           own[op.t][c] = { u = u, v = v }
           return finish()
         end
@@ -193,6 +197,11 @@ local function moveCore(t, fu, fv, tu, tv, spin, back)
   end
   -- belum sampai: pastikan keadaannya sebelum memutuskan
   scan()
+  if same then
+    local c = find(op.t, tu, tv)
+    if c and rotOk(c) then return finish() end
+    return "gagal"
+  end
   if find(op.t, fu, fv) then return "gagal" end
   if find(op.t, tu, tv) then return finish() end
   -- mendarat di titik lain: tetap dicatat di jurnal supaya rollback bisa mengembalikannya
@@ -216,12 +225,19 @@ local function stock(m)
   end
   return n
 end
+-- langkah ini sudah beres sebelum dikirim? (putar di tempat: arahnya juga harus sudah benar)
+local function already(op)
+  local m = find(op.t, toPlot(op.to[1], op.to[2]))
+  if not m then return false end
+  if op.face then return (tonumber(m:GetAttribute("RoadRotationDegrees")) or 0) % 360 == op.face % 360 end
+  return true
+end
 local function moveOne(op)
   local tu, tv = toPlot(op.to[1], op.to[2])
   local fu, fv = toPlot(op.from[1], op.from[2])
   local before = find(op.t, fu, fv)
   local had = before and stock(before) or 0
-  local r = moveCore(op.t, fu, fv, tu, tv, op.rot, nil)
+  local r = moveCore(op.t, fu, fv, tu, tv, op.rot, nil, op.face)
   if r ~= "selesai" or had <= 0 then return r end
   -- gudang berisi: isinya harus ikut pindah. Model baru butuh waktu sebelum atributnya sampai.
   local t0, now = os.clock(), 0
@@ -316,7 +332,7 @@ local function run()
     while true do
       if not waitGo() then return end
       V.status = ("Gudang: langkah %d/%d, %s -> (%.1f, %.1f)"):format(i, #plan.seq, op.t, op.to[1], op.to[2])
-      local before = find(op.t, toPlot(op.to[1], op.to[2])) ~= nil
+      local before = already(op)
       local r = moveOne(op)
       if r == "selesai" then
         V.done, streak = V.done + 1, 0
@@ -356,7 +372,7 @@ local function run()
     for i, op in ipairs(queue) do
       if not waitGo() then return end
       V.status = ("AA & drone putaran %d: %d/%d, %s"):format(round, i, #queue, op.t)
-      local before = find(op.t, toPlot(op.to[1], op.to[2])) ~= nil
+      local before = already(op)
       local r = moveOne(op)
       if r == "selesai" then
         V.done = V.done + 1
