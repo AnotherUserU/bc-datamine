@@ -570,6 +570,10 @@ end
 local function zoneMine(z) return attr(z, "CaptureState") == "Captured" and attr(z, "CaptureOwnerUserId") == lp.UserId end
 local function zoneStatus(z)
   local s, owner = attr(z, "CaptureState"), attr(z, "CaptureOwnerUserId")
+  if type(z) == "table" and not z.live then
+    local t = (s == "Captured" and owner == lp.UserId) and "MILIKMU" or (s == "Captured" and type(owner) == "number" and owner ~= 0) and tostring(attr(z, "CaptureOwnerName") or owner) or "kosong"
+    return t .. " (terakhir)"
+  end
   if s == "Contested" then return "CONTESTED" end
   if s ~= "Captured" or type(owner) ~= "number" or owner == 0 then return "kosong" end
   if owner == lp.UserId then return "MILIKMU" end
@@ -584,11 +588,64 @@ local function rank(z)
   for i, t in ipairs(K.PRIORITY) do if t == title then return i end end
   return #K.PRIORITY + 1
 end
+-- Zona = "proxy" tetap per nama. Termuat (main land di-load): dibaca dari part dan disimpan ke K.ZONE_FILE.
+-- Tidak termuat: dipakai simpanan (posisi tetap, pemilik = terakhir terlihat). Main land cukup di-load sekali.
+-- Semua zona milik kita (data terakhir) = tidak ada tugas baru, unit diam.
+K.ZONE_FILE = "bc_capture_zones.json"
+local ZATTR = { "CaptureState", "CaptureOwnerUserId", "CaptureOwnerName" }
+local proxies, zoneDirty = {}, false
+local function proxyGet(p, k)
+  local live = p.live
+  if live and live.Parent then
+    local ok, v = pcall(live.GetAttribute, live, k)
+    if ok then
+      if p.attrs[k] ~= v then p.attrs[k], zoneDirty = v, true end
+      return v
+    end
+  end
+  return p.attrs[k]
+end
+local function newProxy(name, cf, size, attrs)
+  local p = { Name = name, CFrame = cf, Size = size, Position = cf.Position, Parent = true, attrs = attrs or {} }
+  p.GetAttribute = proxyGet
+  p.IsA = function(_, c) return c == "BasePart" end
+  proxies[name] = p
+  return p
+end
+pcall(function()
+  for name, d in pairs(HttpService:JSONDecode(readfile(K.ZONE_FILE))) do
+    newProxy(name, CFrame.new(table.unpack(d.cf)), Vector3.new(table.unpack(d.size)), d.attrs)
+    if d.title then titleCache[name] = { title = d.title, rig = d.rig == true } end
+  end
+end)
+local function saveZones()
+  zoneDirty = false
+  local out = {}
+  for name, p in pairs(proxies) do
+    local tc = titleCache[name]
+    out[name] = { cf = { p.CFrame:GetComponents() }, size = { p.Size.X, p.Size.Y, p.Size.Z }, attrs = p.attrs,
+      title = tc and tc.title, rig = tc and tc.rig }
+  end
+  pcall(writefile, K.ZONE_FILE, HttpService:JSONEncode(out))
+end
 local function zones()
-  local list = {}
+  for _, p in pairs(proxies) do p.live = nil end
   for _, z in ipairs(CS:GetTagged("CaptureZone")) do
+    if z:IsA("BasePart") and z.Parent then
+      local p = proxies[z.Name]
+      if not p or (p.CFrame.Position - z.CFrame.Position).Magnitude > 1 or (p.Size - z.Size).Magnitude > 1 then
+        p, zoneDirty = newProxy(z.Name, z.CFrame, z.Size, p and p.attrs), true
+      end
+      if titleCache[z.Name] and not p.titled then p.titled, zoneDirty = true, true end
+      p.live = z
+      for _, k in ipairs(ZATTR) do p:GetAttribute(k) end
+    end
+  end
+  if zoneDirty then saveZones() end
+  local list = {}
+  for _, z in pairs(proxies) do
     local _, rig = zoneTitle(z)
-    if z:IsA("BasePart") and z.Parent and not rig then list[#list + 1] = z end
+    if not rig then list[#list + 1] = z end
   end
   table.sort(list, function(a, b)
     local ra, rb = rank(a), rank(b)
