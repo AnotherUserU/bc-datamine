@@ -572,7 +572,7 @@ local function zoneStatus(z)
   local s, owner = attr(z, "CaptureState"), attr(z, "CaptureOwnerUserId")
   if type(z) == "table" and not z.live then
     local t = (s == "Captured" and owner == lp.UserId) and "MILIKMU" or (s == "Captured" and type(owner) == "number" and owner ~= 0) and tostring(attr(z, "CaptureOwnerName") or owner) or "kosong"
-    return t .. " (terakhir)"
+    return t .. (z.snap and " (server)" or " (terakhir)")
   end
   if s == "Contested" then return "CONTESTED" end
   if s ~= "Captured" or type(owner) ~= "number" or owner == 0 then return "kosong" end
@@ -596,6 +596,7 @@ local ZATTR = { "CaptureState", "CaptureOwnerUserId", "CaptureOwnerName" }
 local proxies, zoneDirty = {}, false
 local function proxyGet(p, k)
   local live = p.live
+  if not (live and live.Parent) and p.snap then return p.snap[k] end
   if live and live.Parent then
     local ok, v = pcall(live.GetAttribute, live, k)
     if ok then
@@ -605,36 +606,84 @@ local function proxyGet(p, k)
   end
   return p.attrs[k]
 end
-local function newProxy(name, cf, size, attrs)
-  local p = { Name = name, CFrame = cf, Size = size, Position = cf.Position, Parent = true, attrs = attrs or {} }
+local function newProxy(key, name, cf, size, attrs)
+  local p = { Key = key, Name = name, CFrame = cf, Size = size, Position = cf.Position, Parent = true, attrs = attrs or {} }
   p.GetAttribute = proxyGet
   p.IsA = function(_, c) return c == "BasePart" end
-  proxies[name] = p
+  proxies[key] = p
   return p
 end
 pcall(function()
   for name, d in pairs(HttpService:JSONDecode(readfile(K.ZONE_FILE))) do
-    newProxy(name, CFrame.new(table.unpack(d.cf)), Vector3.new(table.unpack(d.size)), d.attrs)
-    if d.title then titleCache[name] = { title = d.title, rig = d.rig == true } end
+    if d.name then newProxy(name, d.name, CFrame.new(table.unpack(d.cf)), Vector3.new(table.unpack(d.size)), d.attrs) end
+    if d.title and d.name then titleCache[d.name] = { title = d.title, rig = d.rig == true } end
   end
 end)
 local function saveZones()
   zoneDirty = false
   local out = {}
   for name, p in pairs(proxies) do
-    local tc = titleCache[name]
-    out[name] = { cf = { p.CFrame:GetComponents() }, size = { p.Size.X, p.Size.Y, p.Size.Z }, attrs = p.attrs,
+    local tc = titleCache[p.Name]
+    out[name] = { name = p.Name, cf = { p.CFrame:GetComponents() }, size = { p.Size.X, p.Size.Y, p.Size.Z }, attrs = p.attrs,
       title = tc and tc.title, rig = tc and tc.rig }
   end
   pcall(writefile, K.ZONE_FILE, HttpService:JSONEncode(out))
 end
+-- Status dari server (sama dengan menu Travel). Jenis dicocokkan lewat judul; nomor = urutan Z. Hanya dipakai
+-- kalau jumlah zona sejenis yang posisinya sudah diketahui sama dengan jumlah baris Travel jenis itu.
+local travelInfo = ""
+task.spawn(function()
+  local snap = RS:WaitForChild("TravelRemotes", 30)
+  snap = snap and snap:WaitForChild("Snapshot", 30)
+  while alive and snap do
+    local ok, res = pcall(snap.InvokeServer, snap, 0, 0)
+    if ok and type(res) == "table" and type(res.rows) == "table" then
+      local rowsBy, known, total = {}, 0, 0
+      for _, r in ipairs(res.rows) do
+        if type(r) == "table" and r.kind == "zone" then
+          local base = tostring(r.name or ""):gsub("%s*%d+$", ""):upper()
+          if base ~= "OIL RIG" then
+            local n = tonumber(tostring(r.name or ""):match("(%d+)$")) or 1
+            rowsBy[base] = rowsBy[base] or {}
+            table.insert(rowsBy[base], { n = n, r = r })
+            total = total + 1
+          end
+        end
+      end
+      local byTitle = {}
+      for _, p in pairs(proxies) do
+        local t = (zoneTitle(p)):upper()
+        byTitle[t] = byTitle[t] or {}
+        table.insert(byTitle[t], p)
+      end
+      for base, rows in pairs(rowsBy) do
+        local ps = byTitle[base] or {}
+        table.sort(rows, function(a, b) return a.n < b.n end)
+        table.sort(ps, function(a, b) return a.Position.Z < b.Position.Z end)
+        if #ps == #rows then
+          for i, x in ipairs(rows) do
+            local r = x.r
+            ps[i].snap = { CaptureState = r.state, CaptureOwnerName = r.holderName,
+              CaptureOwnerUserId = r.mine and lp.UserId or (r.occupied and -1 or 0) }
+            known = known + 1
+          end
+        else
+          for _, p in ipairs(ps) do p.snap = nil end
+        end
+      end
+      travelInfo = ("status server %d/%d zona"):format(known, total)
+    end
+    task.wait(10)
+  end
+end)
 local function zones()
   for _, p in pairs(proxies) do p.live = nil end
   for _, z in ipairs(CS:GetTagged("CaptureZone")) do
     if z:IsA("BasePart") and z.Parent then
-      local p = proxies[z.Name]
-      if not p or (p.CFrame.Position - z.CFrame.Position).Magnitude > 1 or (p.Size - z.Size).Magnitude > 1 then
-        p, zoneDirty = newProxy(z.Name, z.CFrame, z.Size, p and p.attrs), true
+      local key = ("%s@%d,%d"):format(z.Name, math.floor(z.Position.X / 8 + 0.5), math.floor(z.Position.Z / 8 + 0.5))
+      local p = proxies[key]
+      if not p or (p.Size - z.Size).Magnitude > 1 then
+        p, zoneDirty = newProxy(key, z.Name, z.CFrame, z.Size, p and p.attrs), true
       end
       if titleCache[z.Name] and not p.titled then p.titled, zoneDirty = true, true end
       p.live = z
@@ -650,7 +699,8 @@ local function zones()
   table.sort(list, function(a, b)
     local ra, rb = rank(a), rank(b)
     if ra ~= rb then return ra < rb end
-    return a.Name < b.Name
+    if a.Name ~= b.Name then return a.Name < b.Name end
+    return a.Position.Z < b.Position.Z
   end)
   return list
 end
@@ -1719,8 +1769,9 @@ local function renderCapture()
       r.TextColor3 = not on and C.muted or (zoneMine(z) and C.blue or C.text)
     end
   end
-  ui.capStatus.Text = cap.on and cap.status
-    or ("OFF. %d zona darat%s"):format(#list, #list == 0 and " (arahkan kamera ke tengah map)" or "")
+  ui.capStatus.Text = (cap.on and cap.status
+    or ("OFF. %d zona darat%s"):format(#list, #list == 0 and " (sekali saja: Travel ke Main Island supaya posisi zona tersimpan)" or ""))
+    .. (travelInfo ~= "" and (" | " .. travelInfo) or "")
   local ago = os.clock() - cap.lastTickAt
   if not cap.on then
     ui.capBeat.Text, ui.capBeat.TextColor3 = "Loop: hidup (OFF)", C.muted

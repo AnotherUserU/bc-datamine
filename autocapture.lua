@@ -150,23 +150,23 @@ local function proxyGet(p, k)
   end
   return p.attrs[k]
 end
-local function newProxy(name, cf, size, attrs)
-  local p = { Name = name, CFrame = cf, Size = size, Position = cf.Position, Parent = true, attrs = attrs or {} }
+local function newProxy(key, name, cf, size, attrs)
+  local p = { Key = key, Name = name, CFrame = cf, Size = size, Position = cf.Position, Parent = true, attrs = attrs or {} }
   p.GetAttribute = proxyGet
   p.IsA = function(_, c) return c == "BasePart" end
-  proxies[name] = p
+  proxies[key] = p
   return p
 end
 pcall(function()
   for name, d in pairs(Http:JSONDecode(readfile(ZONE_FILE))) do
-    newProxy(name, CFrame.new(table.unpack(d.cf)), Vector3.new(table.unpack(d.size)), d.attrs)
+    if d.name then newProxy(name, d.name, CFrame.new(table.unpack(d.cf)), Vector3.new(table.unpack(d.size)), d.attrs) end
   end
 end)
 local function saveZones()
   zoneDirty = false
   local out = {}
   for name, p in pairs(proxies) do
-    out[name] = { cf = { p.CFrame:GetComponents() }, size = { p.Size.X, p.Size.Y, p.Size.Z }, attrs = p.attrs }
+    out[name] = { name = p.Name, cf = { p.CFrame:GetComponents() }, size = { p.Size.X, p.Size.Y, p.Size.Z }, attrs = p.attrs }
   end
   pcall(writefile, ZONE_FILE, Http:JSONEncode(out))
 end
@@ -175,9 +175,10 @@ local function zones()
   for _, p in pairs(proxies) do p.live = nil end
   for _, z in ipairs(CS:GetTagged("CaptureZone")) do
     if z:IsA("BasePart") and z.Parent then
-      local p = proxies[z.Name]
-      if not p or (p.CFrame.Position - z.CFrame.Position).Magnitude > 1 or (p.Size - z.Size).Magnitude > 1 then
-        p, zoneDirty = newProxy(z.Name, z.CFrame, z.Size, p and p.attrs), true
+      local key = ("%s@%d,%d"):format(z.Name, math.floor(z.Position.X / 8 + 0.5), math.floor(z.Position.Z / 8 + 0.5))
+      local p = proxies[key]
+      if not p or (p.Size - z.Size).Magnitude > 1 then
+        p, zoneDirty = newProxy(key, z.Name, z.CFrame, z.Size, p and p.attrs), true
       end
       p.live = z
       for _, k in ipairs(ZATTR) do p:GetAttribute(k) end
@@ -192,7 +193,8 @@ local function zones()
   table.sort(list, function(a, b)
     local ra, rb = rank(a), rank(b)
     if ra ~= rb then return ra < rb end
-    return a.Name < b.Name
+    if a.Name ~= b.Name then return a.Name < b.Name end
+    return a.Position.Z < b.Position.Z
   end)
   return list
 end
