@@ -122,7 +122,7 @@ local SEPARATE = {
 
 local alive, running = true, false
 local conns = {}
-local st = { target = nil, picking = false, loop = true, navy = true, repair = true,
+local st = { target = nil, picking = false, loop = true, navy = true, navyMode = "cadangan", camLock = true, repair = true,
   status = "Pilih target dulu.", log = {}, serverMsg = "", repairMsg = "" }
 
 local function current() return alive and G.BCAttackRun == RUN_ID end
@@ -439,10 +439,11 @@ local function navyShooters()
     if ship:GetAttribute("OwnerUserId") == lp.UserId and ship:GetAttribute("Destroyed") ~= true
       and (readiness == nil or readiness == "Active") then
       local motion = ship:GetAttribute("ShipMotion")
-      local submerged = typeof(motion) == "Vector3" and motion.Z > 1.5
+      local submerged = ship:GetAttribute("Submarine") == true and typeof(motion) == "Vector3" and motion.Z > 1.5
       for _, w in ipairs(K.NAVY_WEAPONS) do
         local ammo = tonumber(ship:GetAttribute("Ammo_" .. w)) or 0
-        if ammo > 0 and (w ~= "SLBM" or submerged) then
+        -- aturan game: Tomahawk tidak bisa dari kapal selam yang menyelam; SLBM/CPS boleh dari kapal mana pun (Zumwalt)
+        if ammo > 0 and not (w == "Tomahawk" and submerged) then
           list[#list + 1] = { ship = ship, weapon = w, ammo = ammo, pos = shipPos(ship) }
         end
       end
@@ -507,7 +508,12 @@ local function fireWave(index, wave, aim, used, carry, isLast)
   elseif rest > 0 and current() and running then
     sent = sent + sendBarrage(entries, i, #entries)
   end
-  local navy = (st.navy and short > 0 and current() and running) and navyFire(short, aim) or 0
+  local navy = (st.navyMode ~= "off" and short > 0 and current() and running) and navyFire(short, aim) or 0
+  if st.navyMode == "ikut" and current() and running then
+    local extra = 0
+    for _ in ipairs(navyShooters()) do extra = extra + 1 end
+    navy = navy + navyFire(extra, aim)
+  end
   note(("G%d: %s | tembak %d%s%s%s"):format(index, table.concat(summary, ", "), sent,
     fromCarry > 0 and (" (+%d sisa sebelumnya)"):format(fromCarry) or "",
     #nextCarry > 0 and (", %d ikut gelombang berikut"):format(#nextCarry) or "",
@@ -518,7 +524,7 @@ end
 -- satu putaran = semua baris dari atas ke bawah. Mode ulang: putar terus sampai BERHENTI ditekan.
 local function runPlan(waves, gap)
   local round = 0
-  if st.enemyUid and st.holdCam then pcall(st.holdCam) end
+  if st.enemyUid and st.camLock and st.holdCam then pcall(st.holdCam) end
   repeat
     round = round + 1
     local fired, used, carry = 0, {}, {}   -- used: launcher yang sudah dipakai di putaran ini
@@ -548,6 +554,20 @@ end
 local repairAsked = {}
 local function autoRepairOnce()
   local remotes = RS:FindFirstChild("BuildingRepairRemotes")
+  -- RepairAll = tombol "Repair All" game: semua bangunan sendiri yang hancur sekaligus (biaya seperti biasa)
+  local all = remotes and remotes:FindFirstChild("RepairAll")
+  if all then
+    local broken = 0
+    for _, b in ipairs(Placed:GetChildren()) do
+      if b:GetAttribute("PlacementOwnerUserId") == lp.UserId and b:GetAttribute("Destroyed") == true and b:GetAttribute("UnderRepair") ~= true then
+        broken = broken + 1
+      end
+    end
+    if broken > 0 and pcall(all.FireServer, all) then
+      st.repairMsg = os.date("%H:%M:%S ") .. ("Repair All: %d bangunan hancur"):format(broken)
+    end
+    return
+  end
   local repair = remotes and remotes:FindFirstChild("RepairBuilding")
   if not repair then return end
   local now, asked = os.clock(), 0
@@ -899,7 +919,8 @@ local loopBtn = button(112, 218, 96, 30, "ULANG: ON")
 local fireBtn = button(214, 218, 96, 30, "SERANG", C.go)
 local navyBtn = button(10, 254, 148, 28, "KAPAL CADANGAN")
 local repairBtn = button(162, 254, 148, 28, "AUTO REPAIR")
-local replyBtn = button(10, 286, 300, 28, "BALAS OTOMATIS")
+local replyBtn = button(10, 286, 148, 28, "BALAS OTOMATIS")
+local camBtn = button(162, 286, 148, 28, "KAMERA KUNCI")
 navyBtn.TextSize, repairBtn.TextSize, replyBtn.TextSize = 11, 11, 11
 local statusLbl = label(322, 58, 12)
 local logLbl = label(382, 156, 11, C.dim, Enum.Font.Code)
@@ -949,7 +970,13 @@ table.insert(conns, loadBtn.MouseButton1Click:Connect(clicked(function()
   st.listOpen = false
   loadEnemy(st.sel)
 end)))
-table.insert(conns, navyBtn.MouseButton1Click:Connect(clicked(function() st.navy = not st.navy end)))
+table.insert(conns, navyBtn.MouseButton1Click:Connect(clicked(function()
+  st.navyMode = ({ off = "cadangan", cadangan = "ikut", ikut = "off" })[st.navyMode or "cadangan"]
+end)))
+table.insert(conns, camBtn.MouseButton1Click:Connect(clicked(function()
+  st.camLock = not st.camLock
+  if not st.camLock and st.releaseCam then pcall(st.releaseCam) end
+end)))
 table.insert(conns, repairBtn.MouseButton1Click:Connect(clicked(function() st.repair = not st.repair end)))
 table.insert(conns, loopBtn.MouseButton1Click:Connect(clicked(function()
   st.loop = not st.loop   -- boleh diubah saat jalan: OFF = berhenti setelah putaran ini selesai
@@ -1144,8 +1171,10 @@ task.spawn(function()
       end
       pickBtn.Text = st.picking and "BATAL" or "KLIK PETA"
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
-      navyBtn.Text = "KAPAL CADANGAN: " .. (st.navy and "ON" or "OFF")
-      navyBtn.BackgroundColor3 = st.navy and C.go or C.btn
+      navyBtn.Text = "KAPAL: " .. ({ off = "OFF", cadangan = "CADANGAN", ikut = "IKUT SERANG" })[st.navyMode or "cadangan"]
+      camBtn.Text = "KAMERA KUNCI: " .. (st.camLock and "ON" or "OFF")
+      camBtn.BackgroundColor3 = st.camLock and C.go or C.btn
+      navyBtn.BackgroundColor3 = (st.navyMode or "cadangan") ~= "off" and C.go or C.btn
       repairBtn.Text = "AUTO REPAIR: " .. (st.repair and "ON" or "OFF")
       repairBtn.BackgroundColor3 = st.repair and C.go or C.btn
       loopBtn.Text = st.loop and "ULANG: ON" or "ULANG: OFF"
