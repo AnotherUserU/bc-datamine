@@ -48,6 +48,7 @@ local K = {
   DEFAULT_GAP = 3,         -- detik antar-gelombang
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
   KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya di daftar (langsung dimuat)
+  MARK_MAX = 3,            -- rudal maks per bangunan kalau tombol MAKS/BANGUNAN ON
   IDLE_WAIT = 1,           -- detik tunggu kalau semua launcher reload (cek lagi tiap detik, langsung tembak yang siap)
   ALL_COUNT = 9999,        -- jumlah untuk "semua <jenis>"
   NAVY_WEAPONS = { "Tomahawk", "SLBM" },   -- senjata kapal untuk sasaran darat (ShipKinds role "land")
@@ -364,7 +365,7 @@ local function makeAim()
       else
         lists, phase = { list }, ("sisa %d bangunan"):format(#list)
       end
-      local limit = math.floor(tonumber(st.markText) or 3)
+      local limit = st.markOn == false and 0 or K.MARK_MAX
       local turn, idx = 0, {}
       st.hits = st.hits or setmetatable({}, { __mode = "k" })
       local function free(t) return limit <= 0 or (st.hits[t.model] or 0) < limit end
@@ -864,15 +865,10 @@ local planBox = make("TextBox", {
   Text = (type(savedPlan) == "string" and savedPlan:match("%S")) and savedPlan or K.DEFAULT_PLAN,
 })
 label(158, 14, 11, C.dim).Text = "Jeda (dtk):"
-local markLbl = make("TextLabel", {
-  BackgroundTransparency = 1, Position = UDim2.fromOffset(150, 158), Size = UDim2.fromOffset(110, 14),
-  Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = C.dim, Text = "Maks/bangunan (0=bebas):",
-  TextXAlignment = Enum.TextXAlignment.Left, TextScaled = false,
-})
-local markBox = make("TextBox", {
-  Position = UDim2.fromOffset(270, 155), Size = UDim2.fromOffset(40, 20), BackgroundColor3 = C.field,
-  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false, Text = "3",
-})
+-- ON = tiap bangunan paling banyak diincar K.MARK_MAX rudal sejak LOAD, sesudah itu rudal pindah ke sasaran lain
+local markBtn = button(150, 152, 160, 24, "MAKS 3/BANGUNAN: ON")
+markBtn.TextSize = 11
+st.markOn = true
 local gapBox = make("TextBox", {
   Position = UDim2.fromOffset(80, 155), Size = UDim2.fromOffset(60, 20), BackgroundColor3 = C.field,
   BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
@@ -973,6 +969,7 @@ local onFire = clicked(function()
   task.spawn(runPlan, waves, math.max(0, tonumber(gapBox.Text) or K.DEFAULT_GAP))
 end)
 table.insert(conns, fireBtn.MouseButton1Click:Connect(onFire))
+table.insert(conns, markBtn.MouseButton1Click:Connect(clicked(function() st.markOn = not st.markOn end)))
 table.insert(conns, replyBtn.MouseButton1Click:Connect(clicked(function()
   st.autoReply = not st.autoReply
   st.replyUid, st.replyPending = nil, nil
@@ -1142,7 +1139,9 @@ task.spawn(function()
       repairBtn.BackgroundColor3 = st.repair and C.go or C.btn
       loopBtn.Text = st.loop and "ULANG: ON" or "ULANG: OFF"
       loopBtn.BackgroundColor3 = st.loop and C.go or C.btn
-      st.planText, st.gapText, st.markText = planBox.Text, gapBox.Text, markBox.Text
+      st.planText, st.gapText = planBox.Text, gapBox.Text
+      markBtn.Text = ("MAKS %d/BANGUNAN: %s"):format(K.MARK_MAX, st.markOn and "ON" or "OFF")
+      markBtn.BackgroundColor3 = st.markOn and C.go or C.btn
       replyBtn.Text = "BALAS OTOMATIS: " .. (st.autoReply and (st.replyUid and "MEMBALAS..." or "ON") or "OFF")
       replyBtn.BackgroundColor3 = st.autoReply and C.stop or C.btn
       fireBtn.Text = running and "BERHENTI" or "SERANG"
