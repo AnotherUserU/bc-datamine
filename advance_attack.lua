@@ -2,6 +2,8 @@
 -- Rencana diketik per baris, dijalankan dari atas ke bawah. Satu baris = satu gelombang, bagian dipisah "+":
 --   99 shahed 136
 --   40 cruise + 59 karrar
+--   sisa                 (hanya sisa baris sebelumnya yang lewat 99)
+--   semua hyper          (hypersonic darat + SLBM/CPS kapal; SLBM hanya dipakai di baris hyper)
 -- Peluncuran memakai remote game yang sama dengan tombol FIRE (MissileRemotes.LaunchMissileVolley),
 -- hanya launcher milik sendiri yang siap (tidak reload, ada stok). Maks 99 target per barrage; sisanya
 -- langsung dikirim sebagai barrage berikutnya, baru lanjut ke baris di bawahnya.
@@ -51,6 +53,8 @@ local K = {
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
   KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya di daftar (langsung dimuat)
   MARK_MAX = 3,            -- rudal maks per bangunan kalau tombol MAKS/BANGUNAN ON
+  READY_WAIT = 180,        -- detik maks gelombang menunggu launcher-nya selesai reload (urutan tidak dilompati)
+  LOAD_GRACE = 10,         -- detik tunggu launcher yang belum terisi tapi tanpa waktu reload
   IDLE_WAIT = 1,           -- detik tunggu kalau semua launcher reload (cek lagi tiap detik, langsung tembak yang siap)
   ALL_COUNT = 9999,        -- jumlah untuk "semua <jenis>"
   NAVY_WEAPONS = { "Tomahawk", "SLBM" },   -- senjata kapal untuk sasaran darat (ShipKinds role "land")
@@ -146,6 +150,11 @@ end
 local function parseLine(line)
   local parts = {}
   for chunk in line:gmatch("[^+]+") do
+    -- "sisa" / "sisanya" = hanya sisa baris sebelumnya (yang lewat 99), tanpa launcher baru
+    if chunk:lower():match("^%s*sisa%a*%s*$") then
+      parts[#parts + 1] = { count = 0, name = "sisa", sisa = true }
+      continue
+    end
     local n, name = chunk:match("^%s*(%d+)%s*[xX]?%s*(.-)%s*$")
     local all = false
     if not n then   -- "semua shahed" / "all srbm" = semua launcher yang siap (ikut naik kalau HQ di-upgrade)
@@ -155,7 +164,7 @@ local function parseLine(line)
     if not n or not name or name == "" then return nil, "format salah: \"" .. chunk .. "\"" end
     local templates = resolve(name)
     if not templates then return nil, "jenis tidak dikenal: \"" .. name .. "\"" end
-    parts[#parts + 1] = { count = tonumber(n), name = name, templates = templates, all = all }
+    parts[#parts + 1] = { count = tonumber(n), name = name, templates = templates, all = all, hyper = templates == GROUP.hyper }
   end
   return parts
 end
@@ -220,9 +229,65 @@ local function readyLaunchers(templates, used)
   return list
 end
 
+-- tembakan siap & total (siap + masih reload) dari launcher yang belum dipakai putaran ini, dan detik reload terlama.
+-- Launcher tanpa stok (AwaitingMissileStock) tidak dihitung: stok belum tentu datang, jadi tidak ditunggu.
+local function shotsReady(templates, used)
+  local want, now, ready, total, longest = {}, workspace:GetServerTimeNow(), 0, 0, 0
+  for _, t in ipairs(templates) do want[t] = true end
+  for l in pairs(myLaunchers()) do
+    if l.Parent == Placed and not used[l] and want[l:GetAttribute("RoadTemplateName")]
+      and l:GetAttribute("UnderConstruction") ~= true and l:GetAttribute("Destroyed") ~= true
+      and l:GetAttribute("AwaitingMissileStock") ~= true then
+      local n = shotsOf(l)
+      total = total + n
+      local left = (l:GetAttribute("ReloadingUntil") or 0) - now
+      if left > 0 then
+        longest = math.max(longest, left + 1)
+      elseif l:GetAttribute("MissileLoaded") == false then
+        longest = math.max(longest, K.LOAD_GRACE)
+      else
+        ready = ready + n
+      end
+    end
+  end
+  return ready, total, longest
+end
+
+-- musuh keluar server = berhenti (PVP mati ditangani di MissileResult)
+local function enemyGone()
+  if running and st.enemyUid and not Players:GetPlayerByUserId(st.enemyUid) then
+    st.stopReason, running = "musuh keluar dari server", false
+  end
+end
+
+-- Gelombang menunggu launcher-nya selesai reload (maks K.READY_WAIT dtk) supaya urutan rencana tidak dilompati.
+local function waitReady(index, wave, used)
+  local t0, limit = os.clock(), nil
+  while current() and running do
+    local ready, need, longest = 0, 0, 0
+    for _, part in ipairs(wave.parts) do
+      if not part.sisa then
+        local r, total, w = shotsReady(part.templates, used)
+        ready, need, longest = ready + math.min(r, part.count), need + math.min(total, part.count), math.max(longest, w)
+      end
+    end
+    if ready >= need then return end
+    limit = limit or math.min(longest, K.READY_WAIT)   -- ditetapkan sekali: reload terlama saat mulai menunggu
+    local left = limit - (os.clock() - t0)
+    if left <= 0 then
+      note(("G%d: tunggu reload %.0f dtk habis, tembak %d/%d yang siap"):format(index, limit, ready, need))
+      return
+    end
+    st.status = ("Gelombang %d tunggu reload: %d/%d siap (maks %.0f dtk)"):format(index, ready, need, left)
+    enemyGone()
+    task.wait(0.25)
+  end
+end
+
 -- entri untuk satu bagian: { {launcher, point[, point2]} ... }, jumlah misil yang didapat.
 -- aim() memberi titik sasaran berikutnya (tiap misil bisa beda bangunan).
 local function buildPart(part, aim, used, entries)
+  if part.sisa then return 0 end
   local got = 0
   for _, l in ipairs(readyLaunchers(part.templates, used)) do
     if got >= part.count then break end
@@ -445,7 +510,7 @@ local function shipPos(ship)
   return ok and Vector2.new(cf.Position.X, cf.Position.Z) or nil
 end
 
-local function navyShooters()
+local function navyShooters(only)
   local list, ships = {}, workspace:FindFirstChild("Ships")
   for _, ship in ipairs(ships and ships:GetChildren() or {}) do
     local readiness = ship:GetAttribute("Readiness")
@@ -456,7 +521,7 @@ local function navyShooters()
       for _, w in ipairs(K.NAVY_WEAPONS) do
         local ammo = tonumber(ship:GetAttribute("Ammo_" .. w)) or 0
         -- aturan game: Tomahawk tidak bisa dari kapal selam yang menyelam; SLBM/CPS boleh dari kapal mana pun (Zumwalt)
-        if ammo > 0 and not (w == "Tomahawk" and submerged) then
+        if ammo > 0 and not (w == "Tomahawk" and submerged) and (not only or only(w)) then
           list[#list + 1] = { ship = ship, weapon = w, ammo = ammo, pos = shipPos(ship) }
         end
       end
@@ -465,11 +530,11 @@ local function navyShooters()
   return list
 end
 
-local function navyFire(count, aim)
+local function navyFire(count, aim, only)
   local remotes = RS:FindFirstChild("NavalRemotes")
   local fire = remotes and remotes:FindFirstChild("Fire")
   if count <= 0 or not fire then return 0 end
-  local shooters, sent = navyShooters(), 0
+  local shooters, sent = navyShooters(only), 0
   for _ = 1, count do
     if not (current() and running) then break end
     local point = aim()
@@ -486,20 +551,28 @@ local function navyFire(count, aim)
   end
   return sent
 end
+-- SLBM (CPS di Zumwalt) khusus baris hyper; cadangan / ikut serang memakai senjata kapal lainnya
+local function onlySlbm(w) return w == "SLBM" end
+local function backupWeapon(w) return not (st.reserveSlbm and w == "SLBM") end
 
 -- Satu gelombang: sisa gelombang sebelumnya (carry) + launcher gelombang ini.
 -- Tembak per 99. Kalau totalnya lewat 99, sisanya TIDAK ditembak sendiri tapi ikut barrage gelombang
 -- berikutnya (contoh: 104 -> 99 sekarang, 5 ikut 12 hypers = 17). Gelombang terakhir menembak semuanya.
 local function fireWave(index, wave, aim, used, carry, isLast)
   local entries, summary = carry, {}
-  local fromCarry, short = #carry, 0
+  local fromCarry, short, slbmWant = #carry, 0, 0
   for _, part in ipairs(wave.parts) do
     local got = buildPart(part, aim, used, entries)
-    if part.all then
+    if part.sisa then
+      local n = 0
+      for _, e in ipairs(carry) do n = n + (e.point2 and 2 or 1) end
+      summary[#summary + 1] = ("sisa %d proyektil"):format(n)
+    elseif part.all then
       summary[#summary + 1] = ("%s %d (semua)"):format(part.name, got)
+      if part.hyper then slbmWant = K.ALL_COUNT end
     else
       summary[#summary + 1] = ("%s %d/%d"):format(part.name, got, part.count)
-      short = short + (part.count - got)
+      if part.hyper then slbmWant = slbmWant + (part.count - got) else short = short + (part.count - got) end
     end
   end
   -- batas game = 99 SASARAN per kiriman (launcher 2 tembakan = 2 sasaran)
@@ -521,29 +594,60 @@ local function fireWave(index, wave, aim, used, carry, isLast)
   elseif rest > 0 and current() and running then
     sent = sent + sendBarrage(entries, i, #entries)
   end
-  local navy = (st.navyMode ~= "off" and short > 0 and current() and running) and navyFire(short, aim) or 0
+  -- baris hyper: SLBM/CPS kapal ikut ("semua" = semua amunisi SLBM, angka = tutup kekurangan hypersonic darat)
+  local slbm = 0
+  if slbmWant > 0 and current() and running then
+    slbm = navyFire(math.min(slbmWant, K.ALL_COUNT), aim, onlySlbm)
+    if slbmWant < K.ALL_COUNT then short = short + (slbmWant - slbm) end
+  end
+  local navy = (st.navyMode ~= "off" and short > 0 and current() and running) and navyFire(short, aim, backupWeapon) or 0
   if st.navyMode == "ikut" and current() and running then
     local extra = 0
-    for _ in ipairs(navyShooters()) do extra = extra + 1 end
-    navy = navy + navyFire(extra, aim)
+    for _ in ipairs(navyShooters(backupWeapon)) do extra = extra + 1 end
+    navy = navy + navyFire(extra, aim, backupWeapon)
   end
   note(("G%d: %s | tembak %d%s%s%s"):format(index, table.concat(summary, ", "), sent,
     fromCarry > 0 and (" (+%d sisa sebelumnya)"):format(fromCarry) or "",
     #nextCarry > 0 and (", %d ikut gelombang berikut"):format(#nextCarry) or "",
-    short > 0 and (" | kurang %d, kapal %d"):format(short, navy) or ""))
-  return sent + navy, nextCarry
+    short > 0 and (" | kurang %d, kapal %d"):format(short, navy) or "")
+    .. (slbm > 0 and (" | SLBM kapal %d"):format(slbm) or ""))
+  return sent + navy + slbm, nextCarry
 end
 
 -- satu putaran = semua baris dari atas ke bawah. Mode ulang: putar terus sampai BERHENTI ditekan.
+-- cek awal: baris yang tidak punya launcher / stok sama sekali dicatat (biar ketahuan sebelum perang)
+local function precheck(waves)
+  local empty = {}
+  st.reserveSlbm = false
+  for i, wave in ipairs(waves) do
+    for _, part in ipairs(wave.parts) do
+      if part.hyper then st.reserveSlbm = true end
+      if not part.sisa then
+        local _, total = shotsReady(part.templates, {})
+        if part.hyper then
+          for _, sh in ipairs(navyShooters(onlySlbm)) do total = total + sh.ammo end
+        end
+        if total == 0 then empty[#empty + 1] = ("G%d %s"):format(i, part.name) end
+      end
+    end
+  end
+  note(#empty > 0 and ("Cek rencana: KOSONG " .. table.concat(empty, ", ")) or "Cek rencana: semua baris punya launcher")
+end
+
 local function runPlan(waves, gap)
   local round = 0
+  st.stopReason = nil
+  precheck(waves)
   if st.enemyUid and st.camLock and st.holdCam then pcall(st.holdCam) end
   repeat
     round = round + 1
     local fired, used, carry = 0, {}, {}   -- used: launcher yang sudah dipakai di putaran ini
     for i, wave in ipairs(waves) do
+      enemyGone()
       if not (current() and running) then break end
       st.status = ("Putaran %d, gelombang %d/%d: %s"):format(round, i, #waves, wave.text)
+      waitReady(i, wave, used)
+      if not (current() and running) then break end
       local aim, _, phase = makeAim()   -- daftar sasaran disegarkan tiap gelombang (bangunan hancur dilewati)
       if phase then note(("G%d sasaran: %s"):format(i, phase)) end
       local sent
@@ -557,7 +661,9 @@ local function runPlan(waves, gap)
     end
   until not (st.loop and current() and running)
   if st.releaseCam then pcall(st.releaseCam) end
-  st.status = running and "Selesai. Cek log di bawah." or "Dihentikan."
+  if st.stopReason then note("BERHENTI: " .. st.stopReason) end
+  st.status = st.stopReason and ("Berhenti otomatis: " .. st.stopReason)
+    or (running and "Selesai. Cek log di bawah." or "Dihentikan.")
   running = false
 end
 
@@ -637,6 +743,9 @@ table.insert(conns, MissileRemotes:WaitForChild("MissileResult").OnClientEvent:C
   if not ok and m:lower():find("volley limit", 1, true) then
     local secs = tonumber(m:match("wait%s+(%d+%.?%d*)%s*s")) or 5
     st.volleyAt, st.volleyUntil = os.clock(), math.max(st.volleyUntil or 0, os.clock() + secs + 0.2)
+  end
+  if not ok and running and m:lower():find("pvp disabled", 1, true) then
+    st.stopReason, running = "musuh mematikan PVP", false   -- "That country has PVP disabled."
   end
   if not ok and msg then st.serverMsg = tostring(msg) end
 end))
