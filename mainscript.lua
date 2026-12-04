@@ -779,6 +779,9 @@ local function nextDetour(a)
 end
 
 -- ===== kapal: rute laut memutari pulau =====
+-- dalam satu blok: Potassium compile -O0 (maks 200 variabel lokal per fungsi); yang dipakai luar lewat tabel Sea
+local Sea = {}
+do
 K.SEA_CELL = 40            -- stud per kotak kisi
 K.SEA_MARGIN = 1500        -- batas pencarian di sekitar start & tujuan
 K.SEA_MAX_NODES = 40000
@@ -986,6 +989,9 @@ local function boatStuck(a, pos)
   return "tandai darat di depan, hitung rute ulang"
 end
 
+Sea.boatStep, Sea.boatStuck, Sea.landReach = boatStep, boatStuck, landReach
+end
+
 K.FAIL_WORDS = { "block", "fail", "reject", "invalid", "cancel", "unreach" }
 local function isFail(st)
   st = st:lower()
@@ -1067,7 +1073,7 @@ local function assignUnits(units)
         local best, bd = nil, math.huge
         for i, e in ipairs(pool) do
           local d = (e.pos - z.Position).Magnitude
-          if (e.boat == true) == (z.rig == true) and d < bd and not isBanned(e.unit, z) and (e.boat or landReach(e, z)) then
+          if (e.boat == true) == (z.rig == true) and d < bd and not isBanned(e.unit, z) and (e.boat or Sea.landReach(e, z)) then
             best, bd = i, d
           end
         end
@@ -1103,11 +1109,11 @@ local function planOrders(byUnit)
         a.stuck, a.bestDist, a.detourDone = 0, nil, false
         a.fails = (a.fails or 0) + 1
         log("CAP", ("MACET %s sisa %d, gagal %d/%d, %s"):format(unitName(u), a.dist, a.fails, K.MAX_FAILS,
-          a.boat and boatStuck(a, e.pos) or nextDetour(a)))
+          a.boat and Sea.boatStuck(a, e.pos) or nextDetour(a)))
       elseif a.detourDone then
         a.detour, a.detourDone = 1, false
       end
-      local p = a.boat and boatStep(a, e.pos) or (not a.boat and nextStep(a, e.pos))
+      local p = a.boat and Sea.boatStep(a, e.pos) or (not a.boat and nextStep(a, e.pos))
       if p then
         orders[#orders + 1] = { unit = u, position = p }
         a.orderedAt, a.state = now, a.boat and ("ke titik belok %d/%d"):format(a.wp or 1, a.path and #a.path or 1) or "diperintah"
