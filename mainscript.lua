@@ -778,6 +778,178 @@ local function nextDetour(a)
   return ("belok %+d derajat"):format(K.DETOURS[a.detour])
 end
 
+-- ===== kapal: rute laut memutari pulau =====
+K.SEA_CELL = 40            -- stud per kotak kisi
+K.SEA_MARGIN = 1500        -- batas pencarian di sekitar start & tujuan
+K.SEA_MAX_NODES = 40000
+K.WAYPOINT_REACH = 60      -- stud: titik belok dianggap tercapai
+K.SEA_LOS_STEP = 20        -- stud antar-cek saat merapikan rute
+local seaRay = RaycastParams.new()
+seaRay.FilterType = Enum.RaycastFilterType.Include
+seaRay.IgnoreWater = false
+local seaCache = {}        -- "ix:iz" -> true laut / false darat (peta tidak berubah; ditandai darat kalau nyangkut)
+local function isSeaAt(x, z)
+  seaRay.FilterDescendantsInstances = { workspace.Terrain, workspace:FindFirstChild("PlacedRoads") }
+  local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -1200, 0), seaRay)
+  return hit ~= nil and hit.Instance == workspace.Terrain and hit.Material == Enum.Material.Water
+end
+local function cellSea(ix, iz)
+  local key = ix .. ":" .. iz
+  local v = seaCache[key]
+  if v == nil then
+    local c, q = K.SEA_CELL, K.SEA_CELL * 0.35
+    local x, z = (ix + 0.5) * c, (iz + 0.5) * c
+    v = isSeaAt(x, z) and isSeaAt(x - q, z - q) and isSeaAt(x + q, z - q) and isSeaAt(x - q, z + q) and isSeaAt(x + q, z + q)
+    seaCache[key] = v
+  end
+  return v
+end
+-- jarak aman: kotak + 4 tetangganya laut (>= 1 kotak dari pantai). Dekat start/tujuan (dermaga, oil rig) cukup kotaknya.
+local function clearSea(ix, iz)
+  return cellSea(ix, iz) and cellSea(ix + 1, iz) and cellSea(ix - 1, iz) and cellSea(ix, iz + 1) and cellSea(ix, iz - 1)
+end
+local seaEnds = {}
+local function passable(ix, iz)
+  for _, e in ipairs(seaEnds) do
+    if math.abs(ix - e[1]) <= 2 and math.abs(iz - e[2]) <= 2 then return cellSea(ix, iz) end
+  end
+  return clearSea(ix, iz)
+end
+local function lineSea(a, b)
+  local d = Vector2.new(b.X - a.X, b.Z - a.Z)
+  local n = math.max(1, math.ceil(d.Magnitude / K.SEA_LOS_STEP))
+  for i = 1, n - 1 do
+    local x, z = a.X + d.X * i / n, a.Z + d.Y * i / n
+    if not passable(math.floor(x / K.SEA_CELL), math.floor(z / K.SEA_CELL)) then return false end
+  end
+  return true
+end
+-- A* 8 arah di kisi laut. Kotak start & tujuan boleh bukan laut (dermaga / oil rig).
+local function seaPath(from, to)
+  local c = K.SEA_CELL
+  local sx, sz = math.floor(from.X / c), math.floor(from.Z / c)
+  local gx, gz = math.floor(to.X / c), math.floor(to.Z / c)
+  local m = math.ceil(K.SEA_MARGIN / c)
+  seaEnds = { { sx, sz }, { gx, gz } }
+  local x0, x1 = math.min(sx, gx) - m, math.max(sx, gx) + m
+  local z0, z1 = math.min(sz, gz) - m, math.max(sz, gz) + m
+  local function key(x, z) return x .. ":" .. z end
+  local function h(x, z) return math.sqrt((x - gx) ^ 2 + (z - gz) ^ 2) end
+  local heap, gs, parent, closed = {}, {}, {}, {}
+  local function push(f, x, z)
+    heap[#heap + 1] = { f, x, z }
+    local i = #heap
+    while i > 1 do
+      local p = i // 2
+      if heap[p][1] <= heap[i][1] then break end
+      heap[p], heap[i] = heap[i], heap[p]
+      i = p
+    end
+  end
+  local function pop()
+    local top = heap[1]
+    local last = table.remove(heap)
+    if #heap > 0 then
+      heap[1] = last
+      local i = 1
+      while true do
+        local l, r, s2 = i * 2, i * 2 + 1, i
+        if l <= #heap and heap[l][1] < heap[s2][1] then s2 = l end
+        if r <= #heap and heap[r][1] < heap[s2][1] then s2 = r end
+        if s2 == i then break end
+        heap[s2], heap[i] = heap[i], heap[s2]
+        i = s2
+      end
+    end
+    return top
+  end
+  gs[key(sx, sz)] = 0
+  push(h(sx, sz), sx, sz)
+  local n = 0
+  while #heap > 0 do
+    local cur = pop()
+    local x, z = cur[2], cur[3]
+    local k = key(x, z)
+    if not closed[k] then
+      closed[k] = true
+      if x == gx and z == gz then
+        local cells = {}
+        while k do
+          local px, pz = k:match("(-?%d+):(-?%d+)")
+          table.insert(cells, 1, Vector3.new((tonumber(px) + 0.5) * c, from.Y, (tonumber(pz) + 0.5) * c))
+          k = parent[k]
+        end
+        -- rapikan: dari tiap titik lompat ke titik terjauh yang garisnya masih laut
+        local pts, i = { from }, 1
+        cells[#cells] = to
+        while i < #cells do
+          local j = #cells
+          while j > i + 1 and not lineSea(pts[#pts], cells[j]) do j = j - 1 end
+          pts[#pts + 1] = cells[j]
+          i = j
+        end
+        table.remove(pts, 1)
+        return pts
+      end
+      n = n + 1
+      if n > K.SEA_MAX_NODES then return nil end
+      if n % 400 == 0 then task.wait() end
+      for dx = -1, 1 do
+        for dz = -1, 1 do
+          local nx, nz = x + dx, z + dz
+          if (dx ~= 0 or dz ~= 0) and nx >= x0 and nx <= x1 and nz >= z0 and nz <= z1 and not closed[key(nx, nz)]
+            and ((nx == gx and nz == gz) or passable(nx, nz))
+            -- diagonal tidak boleh memotong sudut daratan
+            and (dx == 0 or dz == 0 or (passable(x + dx, z) and passable(x, z + dz))) then
+            local g = gs[k] + ((dx ~= 0 and dz ~= 0) and 1.4142 or 1)
+            local nk = key(nx, nz)
+            if gs[nk] == nil or g < gs[nk] then
+              gs[nk], parent[nk] = g, k
+              push(g + h(nx, nz), nx, nz)
+            end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+-- langkah kapal: hitung rute (di thread sendiri) lalu ke titik belok satu per satu
+local function boatStep(a, pos)
+  local goal = edgePoint(a)
+  if not a.path then
+    if not a.pathBusy then
+      a.pathBusy = true
+      task.spawn(function()
+        local ok, pts = pcall(seaPath, pos, goal)
+        a.path, a.wp, a.pathBusy = ok and pts or { goal }, 1, false
+        log("CAP", ("RUTE %s: %s"):format(unitName(a.unit), ok and pts and (#pts .. " titik belok")
+          or ("tidak ketemu (" .. tostring(ok and "laut tertutup" or pts) .. "), lurus")))
+      end)
+    end
+    return nil
+  end
+  while a.wp < #a.path and Vector2.new(a.path[a.wp].X - pos.X, a.path[a.wp].Z - pos.Z).Magnitude < K.WAYPOINT_REACH do
+    a.wp = a.wp + 1
+  end
+  local p = a.path[a.wp]
+  return Vector3.new(p.X, pos.Y, p.Z)
+end
+-- kapal nyangkut: kotak di depannya (arah titik belok) ditandai darat, rute dihitung ulang
+local function boatStuck(a, pos)
+  local p = a.path and a.path[a.wp or 1] or edgePoint(a)
+  local dir = Vector2.new(p.X - pos.X, p.Z - pos.Z)
+  if dir.Magnitude > 1 then
+    dir = dir.Unit
+    for _, d in ipairs({ 30, 60 }) do
+      local x, z = pos.X + dir.X * d, pos.Z + dir.Y * d
+      seaCache[math.floor(x / K.SEA_CELL) .. ":" .. math.floor(z / K.SEA_CELL)] = false
+    end
+  end
+  a.path, a.wp = nil, 1
+  return "tandai darat di depan, hitung rute ulang"
+end
+
 K.FAIL_WORDS = { "block", "fail", "reject", "invalid", "cancel", "unreach" }
 local function isFail(st)
   st = st:lower()
@@ -865,6 +1037,7 @@ local function assignUnits(units)
         local e = table.remove(pool, best)
         count[z] = (count[z] or 0) + 1
         assign[e.unit] = { zone = z, orderedAt = 0, leg = K.LEG, state = "baru", result = "-", fails = 0, detour = 1,
+          boat = e.boat == true, unit = e.unit,
           angle = angleFrom(z, e.pos) + (count[z] - 1) * 0.5 }
         log("CAP", ("TUGAS %s -> %s (%d stud)"):format(unitName(e.unit), (zoneTitle(z)), math.floor(bd)))
         need = need - 1
@@ -891,12 +1064,18 @@ local function planOrders(byUnit)
       if a.stuck >= K.STUCK_ORDERS then
         a.stuck, a.bestDist, a.detourDone = 0, nil, false
         a.fails = (a.fails or 0) + 1
-        log("CAP", ("MACET %s sisa %d, gagal %d/%d, %s"):format(unitName(u), a.dist, a.fails, K.MAX_FAILS, nextDetour(a)))
+        log("CAP", ("MACET %s sisa %d, gagal %d/%d, %s"):format(unitName(u), a.dist, a.fails, K.MAX_FAILS,
+          a.boat and boatStuck(a, e.pos) or nextDetour(a)))
       elseif a.detourDone then
         a.detour, a.detourDone = 1, false
       end
-      orders[#orders + 1] = { unit = u, position = nextStep(a, e.pos) }
-      a.orderedAt, a.state = now, "diperintah"
+      local p = a.boat and boatStep(a, e.pos) or (not a.boat and nextStep(a, e.pos))
+      if p then
+        orders[#orders + 1] = { unit = u, position = p }
+        a.orderedAt, a.state = now, a.boat and ("ke titik belok %d/%d"):format(a.wp or 1, a.path and #a.path or 1) or "diperintah"
+      else
+        a.state = "hitung rute laut..."
+      end
     else
       a.state = ("diam, tunggu %ds"):format(math.ceil(K.REORDER_MIN - (now - a.orderedAt)))
     end
