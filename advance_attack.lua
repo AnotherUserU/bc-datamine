@@ -44,6 +44,10 @@ local Placed = workspace:WaitForChild("PlacedRoads")
 
 local K = {
   PLAN_FILE = "bc_attack_plan.txt",
+  LOG_FILE = "bc_attack_log.txt",   -- kiriman volley, jawaban server, hasil antrean
+  QUEUE_STALL = 5,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = sisa antrean dianggap gagal
+  QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
+  RESEND_MAX = 5,          -- kirim ulang yang belum keluar paling banyak 5 kali
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
   BARRAGE_LIMIT = 99,      -- SASARAN per FireServer (launcher 2 tembakan dihitung 2)
   VOLLEY_MAX = 100,        -- batas server: proyektil per jendela
@@ -136,6 +140,11 @@ local function note(msg)
   table.insert(st.log, 1, os.date("%H:%M:%S ") .. msg)
   while #st.log > 8 do table.remove(st.log) end
 end
+-- log file: jam lokal + serverTime (sama dengan cap waktu di log bccombat)
+local function flog(msg)
+  pcall(appendfile, K.LOG_FILE, ("%s %.2f %s\n"):format(os.date("%H:%M:%S"), workspace:GetServerTimeNow(), msg))
+end
+st.launched = setmetatable({}, { __mode = "k" })   -- launcher -> jumlah misil yang terlihat meluncur (MissileFlight)
 
 -- ===== rencana =====
 local function resolve(name)
@@ -470,11 +479,18 @@ local function volleyUsed()
   volleyLog = keep
   return used
 end
-local function sendBarrage(entries, from, to)
-  local chunk = {}
-  for j = from, to do chunk[#chunk + 1] = entries[j] end
+local function weightOf(list)
   local n = 0
-  for _, e in ipairs(chunk) do n = n + (e.point2 and 2 or 1) end
+  for _, e in ipairs(list) do n = n + (e.point2 and 2 or 1) end
+  return n
+end
+local function launcherReady(l)
+  return l.Parent == Placed and l:GetAttribute("Destroyed") ~= true and l:GetAttribute("UnderConstruction") ~= true
+    and not ((l:GetAttribute("ReloadingUntil") or 0) > workspace:GetServerTimeNow())
+    and l:GetAttribute("MissileLoaded") ~= false and l:GetAttribute("AwaitingMissileStock") ~= true
+end
+-- kirim satu kiriman sampai DITERIMA server (tunggu giliran volley, ulang kalau kena volley limit)
+local function sendAccepted(chunk, n)
   for try = 1, 40 do
     -- tunggu giliran: jatah 100 per jendela, sisa server dari pesan terakhir
     while current() and running do
@@ -486,19 +502,65 @@ local function sendBarrage(entries, from, to)
       st.status = ("Volley limit: tunggu giliran %.0f dtk (%d proyektil)"):format(wait, n)
       task.wait(math.min(wait, 0.5))
     end
-    if not (current() and running) then return 0 end
+    if not (current() and running) then return false end
     local t0 = os.clock()
+    flog(("KIRIM G%s %d proyektil (%d launcher)"):format(tostring(st.waveNo or "?"), n, #chunk))
     local ok, err = pcall(Volley.FireServer, Volley, chunk)
-    if not ok then note("GAGAL kirim: " .. tostring(err)) return 0 end
+    if not ok then note("GAGAL kirim: " .. tostring(err)) flog("GAGAL kirim: " .. tostring(err)) return false end
     -- jawaban server dicek tiap frame, paling lama 0,4 dtk
     while os.clock() - t0 < 0.4 and not (st.volleyAt and st.volleyAt >= t0) and current() and running do task.wait() end
     if not (st.volleyAt and st.volleyAt >= t0) then
       volleyLog[#volleyLog + 1] = { t = t0, n = n }
-      return n
+      return true
     end
     note(("volley limit, kirim ulang %d proyektil sesudah %.0f dtk"):format(n, math.max(0, (st.volleyUntil or 0) - os.clock())))
   end
-  return 0
+  return false
+end
+-- tunggu isi kiriman benar-benar meluncur. Jam "macet" berhenti selama server mengunci volley.
+-- Hasil: entri yang belum meluncur tapi launchernya masih siap (untuk dikirim ulang).
+local function waitQueue(chunk, base)
+  local t0, lastMove, lastDone = os.clock(), os.clock(), -1
+  local done = 0
+  while current() and running do
+    done = 0
+    for _, e in ipairs(chunk) do
+      if (st.launched[e.launcher] or 0) > base[e.launcher] then done = done + 1 end
+    end
+    if done >= #chunk then break end
+    local locked = (st.volleyUntil or 0) > os.clock()
+    if done ~= lastDone or locked then lastDone, lastMove = done, os.clock() end
+    if os.clock() - lastMove > K.QUEUE_STALL or os.clock() - t0 > K.QUEUE_MAX then break end
+    st.status = ("G%s antrean: %d/%d launcher sudah meluncur%s"):format(tostring(st.waveNo or "?"), done, #chunk,
+      locked and (" (server kunci volley %.0f dtk)"):format((st.volleyUntil or 0) - os.clock()) or "")
+    task.wait(0.1)
+  end
+  local left = {}
+  for _, e in ipairs(chunk) do
+    if (st.launched[e.launcher] or 0) <= base[e.launcher] and launcherReady(e.launcher) then left[#left + 1] = e end
+  end
+  flog(("KELUAR G%s %d/%d launcher dalam %.1f dtk, belum keluar & masih siap %d"):format(
+    tostring(st.waveNo or "?"), done, #chunk, os.clock() - t0, #left))
+  return left
+end
+-- satu kiriman: kirim -> tunggu antrean habis -> yang tidak keluar dikirim ulang dulu (urutan baris tetap)
+local function sendBarrage(entries, from, to)
+  local chunk = {}
+  for j = from, to do chunk[#chunk + 1] = entries[j] end
+  local sent = 0
+  for round = 1, K.RESEND_MAX + 1 do
+    if #chunk == 0 or not (current() and running) then break end
+    local n, base = weightOf(chunk), {}
+    for _, e in ipairs(chunk) do base[e.launcher] = st.launched[e.launcher] or 0 end
+    if not sendAccepted(chunk, n) then break end
+    local left = waitQueue(chunk, base)
+    sent = sent + n - weightOf(left)
+    if #left > 0 and round <= K.RESEND_MAX then
+      note(("G%s: %d launcher tidak meluncur, kirim ulang"):format(tostring(st.waveNo or "?"), #left))
+    end
+    chunk = left
+  end
+  return sent
 end
 -- ===== cadangan kapal: tutup kekurangan launcher darat (rusak / repair / reload) =====
 -- Sama dengan tombol fire kapal di game: NavalRemotes.Fire {ships={kapal}, weapon, target, rounds=1}
@@ -637,6 +699,8 @@ end
 local function runPlan(waves, gap)
   local round = 0
   st.stopReason = nil
+  flog(("=== SERANG %s, %d baris: %s"):format(tostring(st.enemyName or st.enemyUid or "titik peta"), #waves,
+    table.concat((function() local t = {} for _, w in ipairs(waves) do t[#t + 1] = w.text end return t end)(), " / ")))
   precheck(waves)
   if st.enemyUid and st.camLock and st.holdCam then pcall(st.holdCam) end
   repeat
@@ -648,6 +712,7 @@ local function runPlan(waves, gap)
       st.status = ("Putaran %d, gelombang %d/%d: %s"):format(round, i, #waves, wave.text)
       waitReady(i, wave, used)
       if not (current() and running) then break end
+      st.waveNo = i
       local aim, _, phase = makeAim()   -- daftar sasaran disegarkan tiap gelombang (bangunan hancur dilewati)
       if phase then note(("G%d sasaran: %s"):format(i, phase)) end
       local sent
@@ -738,6 +803,7 @@ table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
 end))
 table.insert(conns, MissileRemotes:WaitForChild("MissileResult").OnClientEvent:Connect(function(ok, msg)
   st.lastRes = { ok = ok and true or false, msg = msg, at = os.clock() }
+  if running then flog(("JAWAB %s %s"):format(ok and "ok" or "TOLAK", tostring(msg))) end
   -- "Volley limit reached: wait 19s before launching another 100 projectiles."
   local m = tostring(msg or "")
   if not ok and m:lower():find("volley limit", 1, true) then
@@ -1157,10 +1223,21 @@ local function onFlight(fl)
   if allies:find("," .. uid .. ",", 1, true) or not hitsMyPlot(fl.to) then return end
   st.replyUid, st.replyPending = uid, true      -- yang PERTAMA menyerang; berikutnya diabaikan sampai balasan selesai
 end
+-- peluncuran milik sendiri: dipakai antrean volley (tunggu semua isi kiriman benar-benar keluar)
+local function onOwnLaunch(fl)
+  if type(fl) ~= "table" or typeof(fl.launcher) ~= "Instance" then return end
+  local uid = tonumber(fl.ownerUserId) or fl.launcher:GetAttribute("PlacementOwnerUserId")
+  if uid ~= lp.UserId then return end
+  st.launched[fl.launcher] = (st.launched[fl.launcher] or 0) + 1
+end
 table.insert(conns, MissileRemotes:WaitForChild("MissileFlight").OnClientEvent:Connect(function(first, ...)
   if first == "VisualBatch" then
-    for _, item in ipairs((...) or {}) do pcall(onFlight, item[1]) end
+    for _, item in ipairs((...) or {}) do
+      for _, fl in ipairs(type(item) == "table" and item or {}) do pcall(onOwnLaunch, fl) end
+      pcall(onFlight, item[1])
+    end
   else
+    pcall(onOwnLaunch, first)
     pcall(onFlight, first)
   end
 end))
