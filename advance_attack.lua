@@ -647,14 +647,19 @@ pcall(function()
 end)
 local function enemyShips()
   local list, ships = {}, workspace:FindFirstChild("Ships")
+  local skip = { total = 0, sekutu = 0, pvp = 0, selam = 0 }
   local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
   for _, sh in ipairs(ships and ships:GetChildren() or {}) do
     local owner, state, motion = sh:GetAttribute("OwnerUserId"), sh:GetAttribute("ShipState"), sh:GetAttribute("ShipMotion")
     local mine = owner == lp.UserId and sh:GetAttribute("Faction") ~= "Hostile"
     local submerged = sh:GetAttribute("Submarine") == true and typeof(motion) == "Vector3" and motion.Z > 1.5
+    if not mine and sh:GetAttribute("Destroyed") ~= true then skip.total = skip.total + 1 end
+    if not mine and allies:find("," .. tostring(owner) .. ",", 1, true) then skip.sekutu = skip.sekutu + 1 end
+    if not mine and submerged then skip.selam = skip.selam + 1 end
     if not mine and not allies:find("," .. tostring(owner) .. ",", 1, true) and sh:GetAttribute("Destroyed") ~= true
       and typeof(state) == "Vector3" and not submerged then
       local p = owner and Players:GetPlayerByUserId(owner)
+      if p and p:GetAttribute("PvpEnabled") ~= true then skip.pvp = skip.pvp + 1 end
       if not p or p:GetAttribute("PvpEnabled") == true then
         local ok, cf = pcall(sh.GetPivot, sh)
         list[#list + 1] = { ship = sh, pos = Vector2.new(state.X, state.Y), y = ok and cf.Position.Y or 0,
@@ -662,16 +667,56 @@ local function enemyShips()
       end
     end
   end
-  return list
+  return list, skip
+end
+-- alasan anti kapal diam: dicatat sekali tiap alasannya berubah
+local function shipWhy(msg)
+  if msg == st.shipWhy then return end
+  st.shipWhy = msg
+  if msg then note("ANTI KAPAL " .. msg) flog("ANTI KAPAL " .. msg) end
+end
+-- launcher anti kapal milik sendiri: jumlah & kenapa tidak siap
+local function shipLauncherInfo()
+  local now, c = workspace:GetServerTimeNow(), { Coastal = 0, ASBM = 0, hancur = 0, stok = 0, reload = 0 }
+  for l in pairs(myLaunchers()) do
+    local t = l:GetAttribute("RoadTemplateName")
+    if l.Parent == Placed and (t == "CoastalLauncher" or t == "ASBMLauncher") then
+      c[t == "CoastalLauncher" and "Coastal" or "ASBM"] = c[t == "CoastalLauncher" and "Coastal" or "ASBM"] + 1
+      if l:GetAttribute("Destroyed") == true or l:GetAttribute("UnderConstruction") == true then c.hancur = c.hancur + 1
+      elseif l:GetAttribute("AwaitingMissileStock") == true then c.stok = c.stok + 1
+      elseif (l:GetAttribute("ReloadingUntil") or 0) > now or l:GetAttribute("MissileLoaded") == false then c.reload = c.reload + 1 end
+    end
+  end
+  return c
 end
 local shipHit = setmetatable({}, { __mode = "k" })   -- kapal -> os.clock terakhir ditembak
-local function antiShipTick()
-  if not (st.antiShip and current()) or lp:GetAttribute("PvpEnabled") ~= true then return end
-  if (st.volleyUntil or 0) > os.clock() then return end
-  local targets = enemyShips()
-  if #targets == 0 then return end
+local function antiShipTick(waitTurn)   -- waitTurn: dipanggil runPlan sesudah baris hyper, tunggu jatah volley
+  if not (st.antiShip and current()) then shipWhy(nil) return end
+  if lp:GetAttribute("PvpEnabled") ~= true then shipWhy("diam: PVP kamu mati") return end
+  local function turnFree(n)
+    local t0 = os.clock()
+    while current() do
+      if (st.volleyUntil or 0) <= os.clock() and volleyUsed() + n <= K.VOLLEY_MAX then return true end
+      if not waitTurn or os.clock() - t0 > 25 then return false end
+      task.wait(0.25)
+    end
+    return false
+  end
+  if not turnFree(1) then return end
+  local targets, skip = enemyShips()
+  if #targets == 0 then
+    shipWhy(("diam: tidak ada kapal musuh yang bisa ditembak (terlihat %d, sekutu %d, PVP mati %d, menyelam %d)")
+      :format(skip.total, skip.sekutu, skip.pvp, skip.selam))
+    return
+  end
   local launchers = readyLaunchers(K.SHIP_TEMPLATES, {})
-  if #launchers == 0 then return end
+  if #launchers == 0 then
+    local c = shipLauncherInfo()
+    shipWhy(c.Coastal + c.ASBM == 0 and "diam: kamu tidak punya Coastal / ASBM"
+      or ("diam: Coastal %d, ASBM %d, tapi tidak ada yang siap (stok kosong %d, reload %d, hancur %d)")
+        :format(c.Coastal, c.ASBM, c.stok, c.reload, c.hancur))
+    return
+  end
   local entries, used, hit = {}, {}, {}
   for _, t in ipairs(targets) do
     if os.clock() - (shipHit[t.ship] or -math.huge) >= K.SHIP_COOLDOWN then
@@ -696,11 +741,27 @@ local function antiShipTick()
       if n > 0 then hit[#hit + 1] = { t = t, n = n } end
     end
   end
-  if #entries == 0 or volleyUsed() + #entries > K.VOLLEY_MAX then return end
+  if #entries == 0 then
+    -- terdekat dari launcher siap mana pun (Coastal maks 1500 stud dari game)
+    local best = math.huge
+    for _, t in ipairs(targets) do
+      for _, l in ipairs(launchers) do
+        local ok, cf = pcall(l.GetPivot, l)
+        if ok then best = math.min(best, (Vector2.new(cf.Position.X, cf.Position.Z) - t.pos).Magnitude) end
+      end
+    end
+    local onlyCoastal = true
+    for _, l in ipairs(launchers) do if l:GetAttribute("RoadTemplateName") ~= "CoastalLauncher" then onlyCoastal = false end end
+    shipWhy(("diam: %d kapal musuh, terdekat %.0f stud%s"):format(#targets, best,
+      onlyCoastal and " (Coastal hanya 100-1500 stud, ASBM siap 0)" or " (di luar jarak / jeda 20 dtk per kapal)"))
+    return
+  end
+  if not turnFree(#entries) then return end
   st.shipFireAt = os.clock()
   local ok = pcall(Volley.FireServer, Volley, entries)
   if not ok then return end
   volleyLog[#volleyLog + 1] = { t = os.clock(), n = #entries }
+  st.shipWhy = nil
   for _, h in ipairs(hit) do
     shipHit[h.t.ship] = os.clock()
     local kind = h.t.ship:GetAttribute("ShipKind") or h.t.ship.Name
@@ -710,7 +771,11 @@ local function antiShipTick()
 end
 task.spawn(function()
   while current() do
-    pcall(antiShipTick)
+    if running and st.reserveSlbm then
+      shipWhy(st.antiShip and "menunggu: menembak sesudah baris hyper" or nil)
+    else
+      pcall(antiShipTick)
+    end
     task.wait(K.SHIP_TICK)
   end
 end)
@@ -870,6 +935,10 @@ local function runPlan(waves, gap)
       if phase then note(("G%d sasaran: %s"):format(i, phase)) end
       local sent
       sent, carry = fireWave(i, wave, aim, used, carry, i == #waves)
+      -- anti kapal tepat sesudah semua hypersonic keluar
+      local hyperLine = false
+      for _, part in ipairs(wave.parts) do if part.hyper then hyperLine = true end end
+      if hyperLine and st.antiShip and current() and running then pcall(antiShipTick, true) end
       fired = fired + sent
       if sent > 0 and (i < #waves or st.loop) then task.wait(gap) end
     end
