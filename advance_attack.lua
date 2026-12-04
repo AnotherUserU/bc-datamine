@@ -45,7 +45,7 @@ local Placed = workspace:WaitForChild("PlacedRoads")
 local K = {
   PLAN_FILE = "bc_attack_plan.txt",
   LOG_FILE = "bc_attack_log.txt",   -- kiriman volley, jawaban server, hasil antrean
-  QUEUE_STALL = 5,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = sisa antrean dianggap gagal
+  QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
   QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
   RESEND_MAX = 5,          -- kirim ulang yang belum keluar paling banyak 5 kali
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
@@ -141,10 +141,49 @@ local function note(msg)
   while #st.log > 8 do table.remove(st.log) end
 end
 -- log file: jam lokal + serverTime (sama dengan cap waktu di log bccombat)
+local logMade = nil   -- appendfile gagal kalau file belum ada: buat dulu dengan writefile
 local function flog(msg)
-  pcall(appendfile, K.LOG_FILE, ("%s %.2f %s\n"):format(os.date("%H:%M:%S"), workspace:GetServerTimeNow(), msg))
+  local line = ("%s %.2f %s\n"):format(os.date("%H:%M:%S"), workspace:GetServerTimeNow(), msg)
+  if logMade == nil then
+    local ok, has = pcall(isfile, K.LOG_FILE)
+    logMade = ok and has == true
+  end
+  if logMade and pcall(appendfile, K.LOG_FILE, line) then return end
+  logMade = pcall(writefile, K.LOG_FILE, line)
 end
 st.launched = setmetatable({}, { __mode = "k" })   -- launcher -> jumlah misil yang terlihat meluncur (MissileFlight)
+
+-- ===== asap / jejak misil MATI (hanya di layar sendiri, supaya tidak lag) =====
+-- Game membuat efek misil di workspace.MissileFlights: asap & contrail (ParticleEmitter), ribbon (Trail), Beam.
+-- Dimatikan begitu muncul dan dijaga tetap mati kalau game menyalakannya lagi. Server tidak tersentuh. Pilihan disimpan.
+K.SMOKE_FILE = "bc_attack_nosmoke.txt"
+K.FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire" }
+st.noSmoke = true
+pcall(function() if isfile(K.SMOKE_FILE) then st.noSmoke = readfile(K.SMOKE_FILE):find("1") ~= nil end end)
+local fxHooked = setmetatable({}, { __mode = "k" })
+local function isFx(d)
+  for _, c in ipairs(K.FX_CLASSES) do if d:IsA(c) then return true end end
+  return false
+end
+local function killFx(d)
+  if not (st.noSmoke and current() and isFx(d)) then return end
+  d.Enabled = false
+  if fxHooked[d] then return end
+  fxHooked[d] = true
+  d:GetPropertyChangedSignal("Enabled"):Connect(function()
+    if st.noSmoke and current() and d.Enabled then d.Enabled = false end
+  end)
+end
+local function killAllFx()
+  local folder = workspace:FindFirstChild("MissileFlights")
+  for _, d in ipairs(folder and folder:GetDescendants() or {}) do pcall(killFx, d) end
+end
+task.spawn(function()
+  local folder = workspace:WaitForChild("MissileFlights", 120)   -- dibuat script game saat mulai
+  if not folder or not current() then return end
+  table.insert(conns, folder.DescendantAdded:Connect(function(d) pcall(killFx, d) end))
+  killAllFx()
+end)
 
 -- ===== rencana =====
 local function resolve(name)
@@ -519,28 +558,35 @@ local function sendAccepted(chunk, n)
 end
 -- tunggu isi kiriman benar-benar meluncur. Jam "macet" berhenti selama server mengunci volley.
 -- Hasil: entri yang belum meluncur tapi launchernya masih siap (untuk dikirim ulang).
+local function launchedSince(e, base)
+  local l = e.launcher
+  return (st.launched[l] or 0) > base.flights[l] or (l:GetAttribute("ReloadingUntil") or 0) ~= base.reload[l]
+    or l:GetAttribute("MissileLoaded") == false
+end
 local function waitQueue(chunk, base)
   local t0, lastMove, lastDone = os.clock(), os.clock(), -1
-  local done = 0
+  local done, sawLock = 0, false
   while current() and running do
     done = 0
     for _, e in ipairs(chunk) do
-      if (st.launched[e.launcher] or 0) > base[e.launcher] then done = done + 1 end
+      if launchedSince(e, base) then done = done + 1 end
     end
     if done >= #chunk then break end
     local locked = (st.volleyUntil or 0) > os.clock()
+    sawLock = sawLock or locked
     if done ~= lastDone or locked then lastDone, lastMove = done, os.clock() end
     if os.clock() - lastMove > K.QUEUE_STALL or os.clock() - t0 > K.QUEUE_MAX then break end
     st.status = ("G%s antrean: %d/%d launcher sudah meluncur%s"):format(tostring(st.waveNo or "?"), done, #chunk,
       locked and (" (server kunci volley %.0f dtk)"):format((st.volleyUntil or 0) - os.clock()) or "")
     task.wait(0.1)
   end
+  -- kirim ulang hanya kalau server sempat mengunci (antrean batal); tanpa kunci = deteksi meleset, bukan batal
   local left = {}
   for _, e in ipairs(chunk) do
-    if (st.launched[e.launcher] or 0) <= base[e.launcher] and launcherReady(e.launcher) then left[#left + 1] = e end
+    if sawLock and not launchedSince(e, base) and launcherReady(e.launcher) then left[#left + 1] = e end
   end
-  flog(("KELUAR G%s %d/%d launcher dalam %.1f dtk, belum keluar & masih siap %d"):format(
-    tostring(st.waveNo or "?"), done, #chunk, os.clock() - t0, #left))
+  flog(("KELUAR G%s %d/%d launcher dalam %.1f dtk%s, kirim ulang %d"):format(
+    tostring(st.waveNo or "?"), done, #chunk, os.clock() - t0, sawLock and " (sempat dikunci)" or "", #left))
   return left
 end
 -- satu kiriman: kirim -> tunggu antrean habis -> yang tidak keluar dikirim ulang dulu (urutan baris tetap)
@@ -550,8 +596,11 @@ local function sendBarrage(entries, from, to)
   local sent = 0
   for round = 1, K.RESEND_MAX + 1 do
     if #chunk == 0 or not (current() and running) then break end
-    local n, base = weightOf(chunk), {}
-    for _, e in ipairs(chunk) do base[e.launcher] = st.launched[e.launcher] or 0 end
+    local n, base = weightOf(chunk), { flights = {}, reload = {} }
+    for _, e in ipairs(chunk) do
+      base.flights[e.launcher] = st.launched[e.launcher] or 0
+      base.reload[e.launcher] = e.launcher:GetAttribute("ReloadingUntil") or 0
+    end
     if not sendAccepted(chunk, n) then break end
     local left = waitQueue(chunk, base)
     sent = sent + n - weightOf(left)
@@ -1041,7 +1090,7 @@ local C = {
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCAttack", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(320, 546), UDim2.new(1, -332, 0, 60)
+frame.Size, frame.Position = UDim2.fromOffset(320, 578), UDim2.new(1, -332, 0, 60)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -1115,9 +1164,10 @@ local navyBtn = button(10, 254, 148, 28, "KAPAL CADANGAN")
 local repairBtn = button(162, 254, 148, 28, "AUTO REPAIR")
 local replyBtn = button(10, 286, 148, 28, "BALAS OTOMATIS")
 local camBtn = button(162, 286, 148, 28, "KAMERA KUNCI")
+local smokeBtn = button(10, 318, 300, 28, "ASAP MISIL")
 navyBtn.TextSize, repairBtn.TextSize, replyBtn.TextSize = 11, 11, 11
-local statusLbl = label(322, 58, 12)
-local logLbl = label(382, 156, 11, C.dim, Enum.Font.Code)
+local statusLbl = label(354, 58, 12)
+local logLbl = label(414, 156, 11, C.dim, Enum.Font.Code)
 
 local tab = make("TextButton", {
   Position = UDim2.new(1, -92, 0, 80), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
@@ -1166,6 +1216,9 @@ table.insert(conns, loadBtn.MouseButton1Click:Connect(clicked(function()
 end)))
 table.insert(conns, navyBtn.MouseButton1Click:Connect(clicked(function()
   st.navyMode = ({ off = "cadangan", cadangan = "ikut", ikut = "off" })[st.navyMode or "cadangan"]
+end)))
+table.insert(conns, smokeBtn.MouseButton1Click:Connect(clicked(function()
+  st.noSmoke, st.smokeDirty = not st.noSmoke, true   -- dikerjakan di loop panel
 end)))
 table.insert(conns, camBtn.MouseButton1Click:Connect(clicked(function()
   st.camLock = not st.camLock
@@ -1378,6 +1431,13 @@ task.spawn(function()
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
       navyBtn.Text = "KAPAL: " .. ({ off = "OFF", cadangan = "CADANGAN", ikut = "IKUT SERANG" })[st.navyMode or "cadangan"]
       camBtn.Text = "KAMERA KUNCI: " .. (st.camLock and "ON" or "OFF")
+      smokeBtn.Text = "ASAP MISIL: " .. (st.noSmoke and "MATI (anti lag)" or "NYALA")
+      smokeBtn.BackgroundColor3 = st.noSmoke and C.go or C.btn
+      if st.smokeDirty then
+        st.smokeDirty = false
+        pcall(writefile, K.SMOKE_FILE, st.noSmoke and "1" or "0")
+        if st.noSmoke then killAllFx() end
+      end
       camBtn.BackgroundColor3 = st.camLock and C.go or C.btn
       navyBtn.BackgroundColor3 = (st.navyMode or "cadangan") ~= "off" and C.go or C.btn
       repairBtn.Text = "AUTO REPAIR: " .. (st.repair and "ON" or "OFF")
