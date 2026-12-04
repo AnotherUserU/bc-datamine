@@ -694,7 +694,8 @@ local function zones()
   local list = {}
   for _, z in pairs(proxies) do
     local _, rig = zoneTitle(z)
-    if not rig then list[#list + 1] = z end
+    z.rig = rig == true           -- oil rig: hanya kapal kecil
+    list[#list + 1] = z
   end
   table.sort(list, function(a, b)
     local ra, rb = rank(a), rank(b)
@@ -706,6 +707,16 @@ local function zones()
 end
 local function unitName(u) return tostring(attr(u, "UnitName") or u.Name) end
 
+-- kapal kecil untuk oil rig (nama jenis / template dari ShipKinds)
+K.SMALL_BOATS = { ["Missile boat"] = true, ["Twin missile boat"] = true, ["Tiger class"] = true, Gunboat = true,
+  ["Missile Boat"] = true, ["Twin Missile Boat"] = true, ["Tiger Class Fast Attack Craft"] = true,
+  MissileBoat = true, MissileBoatTwin = true, TigerClass = true }
+local function isSmallBoat(sh)
+  for _, k in ipairs({ sh.Name, attr(sh, "ShipKind"), attr(sh, "Kind"), attr(sh, "ShipKindId"), attr(sh, "Template") }) do
+    if K.SMALL_BOATS[tostring(k)] then return true end
+  end
+  return false
+end
 local function myUnits()
   local list = {}
   for _, folder in ipairs({ "MilitaryTrucks", "Squads" }) do
@@ -715,6 +726,13 @@ local function myUnits()
         local ok, cf = pcall(u.GetPivot, u)
         if ok then list[#list + 1] = { unit = u, pos = cf.Position } end
       end
+    end
+  end
+  local ships = workspace:FindFirstChild("Ships")
+  for _, sh in ipairs(ships and ships:GetChildren() or {}) do
+    if sh:IsA("Model") and attr(sh, "OwnerUserId") == lp.UserId and attr(sh, "Destroyed") ~= true and isSmallBoat(sh) then
+      local ok, cf = pcall(sh.GetPivot, sh)
+      if ok then list[#list + 1] = { unit = sh, pos = cf.Position, boat = true } end
     end
   end
   return list
@@ -824,23 +842,24 @@ local function assignUnits(units)
   for _, a in pairs(assign) do count[a.zone] = (count[a.zone] or 0) + 1 end
   local pool = {}
   for _, e in ipairs(units) do if not assign[e.unit] then pool[#pool + 1] = e end end
-  -- 0 = tanpa jatah: semua unit bebas dibagi rata ke zona yang belum milikmu; semua milikmu = unit diam
-  local open = {}
-  for _, z in ipairs(zones()) do if zoneOn[z] ~= false and not zoneMine(z) then open[#open + 1] = z end end
-  local share = cap.perZone
-  if share == 0 then
-    local busy = 0
-    for _ in pairs(assign) do busy = busy + 1 end
-    share = #open > 0 and math.ceil((#pool + busy) / #open) or 0
+  -- 0 = tanpa jatah: semua unit bebas dibagi rata ke zona yang belum milikmu; semua milikmu = unit diam.
+  -- Darat dan oil rig dihitung terpisah (kapal kecil hanya ke oil rig, unit darat hanya ke darat).
+  local shareOf = {}
+  for _, rig in ipairs({ false, true }) do
+    local open, free, busy = 0, 0, 0
+    for _, z in ipairs(zones()) do if z.rig == rig and zoneOn[z] ~= false and not zoneMine(z) then open = open + 1 end end
+    for _, e in ipairs(pool) do if (e.boat == true) == rig then free = free + 1 end end
+    for _, a in pairs(assign) do if (a.zone.rig == true) == rig then busy = busy + 1 end end
+    shareOf[rig] = cap.perZone > 0 and cap.perZone or (open > 0 and math.ceil((free + busy) / open) or 0)
   end
   for _, z in ipairs(zones()) do
     if zoneOn[z] ~= false and not zoneMine(z) then
-      local need = share - (count[z] or 0)
+      local need = shareOf[z.rig == true] - (count[z] or 0)
       while need > 0 do
         local best, bd = nil, math.huge
         for i, e in ipairs(pool) do
           local d = (e.pos - z.Position).Magnitude
-          if d < bd and not isBanned(e.unit, z) then best, bd = i, d end
+          if (e.boat == true) == (z.rig == true) and d < bd and not isBanned(e.unit, z) then best, bd = i, d end
         end
         if not best then break end
         local e = table.remove(pool, best)
@@ -1618,7 +1637,7 @@ do
   ui.capReward = textLine(pg, C.red)
   ui.capReward.Text = "Private server: zona TIDAK memberi hadiah"
   ui.capZones, ui.capZoneAt = {}, {}
-  for i = 1, 10 do
+  for i = 1, 16 do   -- 11 zona darat + 3 oil rig
     ui.capZones[i] = button(pg, function()
       local z = ui.capZoneAt[i]
       if z then zoneOn[z] = zoneOn[z] == false end
@@ -1773,7 +1792,7 @@ local function renderCapture()
     r.Visible = z ~= nil
     if z then
       local on = zoneOn[z] ~= false
-      r.Text = ("[%s] %s - %s%s"):format(on and "x" or " ", (zoneTitle(z)), zoneStatus(z),
+      r.Text = ("[%s] %s%s - %s%s"):format(on and "x" or " ", (zoneTitle(z)), z.rig and " (kapal kecil)" or "", zoneStatus(z),
         per[z] and ("  (%d unit)"):format(per[z]) or "")
       r.TextColor3 = not on and C.muted or (zoneMine(z) and C.blue or C.text)
     end
