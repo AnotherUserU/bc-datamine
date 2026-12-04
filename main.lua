@@ -16,7 +16,7 @@ local UIS = game:GetService("UserInputService")
 
 local K = {
   -- versi script yang dimuat (commit), supaya tidak kena cache 5 menit GitHub. "main" = selalu yang terbaru.
-  REF = "50fc79e17e7118dd8d2edaa1c8c07ad3b32979b8",
+  REF = "e4419a8f04d88a2741507e64cb92f2ff7b074ae9",
   BASE = "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/",
   PICK_FILE = "bc_main_pick.txt",
   TIMEOUT = 25,            -- detik sampai script dianggap gagal muncul
