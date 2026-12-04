@@ -1066,9 +1066,27 @@ local function assignUnits(units)
     for _, a in pairs(assign) do if (a.zone.rig == true) == rig then busy = busy + 1 end end
     shareOf[rig] = cap.perZone > 0 and cap.perZone or (open > 0 and math.ceil((free + busy) / open) or 0)
   end
+  -- kapal kecil BARENGAN: semua ke satu oil rig (yang sedang dituju; kalau belum ada, terdekat dari rata-rata
+  -- posisi kapal). Rig itu jadi milikmu -> kapal dilepas -> rig berikutnya.
+  local focus, boats = nil, 0
+  for _, a in pairs(assign) do
+    if a.zone.rig == true and zoneOn[a.zone] ~= false and not zoneMine(a.zone) then focus = a.zone break end
+  end
+  local sx, sz = 0, 0
+  for _, e in ipairs(units) do if e.boat then sx, sz, boats = sx + e.pos.X, sz + e.pos.Z, boats + 1 end end
+  if not focus and boats > 0 then
+    local c, bd = Vector3.new(sx / boats, 0, sz / boats), math.huge
+    for _, z in ipairs(zones()) do
+      if z.rig == true and zoneOn[z] ~= false and not zoneMine(z) then
+        local d = (Vector3.new(z.Position.X, 0, z.Position.Z) - c).Magnitude
+        if d < bd then focus, bd = z, d end
+      end
+    end
+  end
   for _, z in ipairs(zones()) do
     if zoneOn[z] ~= false and not zoneMine(z) then
       local need = shareOf[z.rig == true] - (count[z] or 0)
+      if z.rig == true then need = z == focus and boats - (count[z] or 0) or 0 end
       while need > 0 do
         local best, bd = nil, math.huge
         for i, e in ipairs(pool) do
