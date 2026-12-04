@@ -824,8 +824,28 @@ local function lineSea(a, b)
   end
   return true
 end
--- A* 8 arah di kisi laut. Kotak start & tujuan boleh bukan laut (dermaga / oil rig).
-local function seaPath(from, to)
+-- darat: kotak yang tengahnya bukan air (jembatan & bangunan dihitung darat; zona capture, unit, kapal diabaikan)
+local landRay = RaycastParams.new()
+landRay.FilterType = Enum.RaycastFilterType.Exclude
+landRay.IgnoreWater = false
+local landCache = {}
+local function cellLand(ix, iz)
+  local key = ix .. ":" .. iz
+  local v = landCache[key]
+  if v == nil then
+    local skip = { workspace:FindFirstChild("Ships"), workspace:FindFirstChild("Squads"), workspace:FindFirstChild("MilitaryTrucks"),
+      workspace:FindFirstChild("MissileFlights"), lp.Character }
+    for _, z in ipairs(CS:GetTagged("CaptureZone")) do skip[#skip + 1] = z end
+    landRay.FilterDescendantsInstances = skip
+    local x, z = (ix + 0.5) * K.SEA_CELL, (iz + 0.5) * K.SEA_CELL
+    local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -1200, 0), landRay)
+    v = hit ~= nil and not (hit.Instance == workspace.Terrain and hit.Material == Enum.Material.Water)
+    landCache[key] = v
+  end
+  return v
+end
+-- A* 8 arah di kisi laut (overLand = kisi darat, hasilnya true/nil saja). Kotak start & tujuan boleh beda jenis.
+local function seaPath(from, to, overLand)
   local c = K.SEA_CELL
   local sx, sz = math.floor(from.X / c), math.floor(from.Z / c)
   local gx, gz = math.floor(to.X / c), math.floor(to.Z / c)
@@ -873,6 +893,7 @@ local function seaPath(from, to)
     if not closed[k] then
       closed[k] = true
       if x == gx and z == gz then
+        if overLand then return true end
         local cells = {}
         while k do
           local px, pz = k:match("(-?%d+):(-?%d+)")
@@ -898,9 +919,10 @@ local function seaPath(from, to)
         for dz = -1, 1 do
           local nx, nz = x + dx, z + dz
           if (dx ~= 0 or dz ~= 0) and nx >= x0 and nx <= x1 and nz >= z0 and nz <= z1 and not closed[key(nx, nz)]
-            and ((nx == gx and nz == gz) or passable(nx, nz))
-            -- diagonal tidak boleh memotong sudut daratan
-            and (dx == 0 or dz == 0 or (passable(x + dx, z) and passable(x, z + dz))) then
+            and ((nx == gx and nz == gz) or (overLand and cellLand(nx, nz) or (not overLand and passable(nx, nz))))
+            -- diagonal tidak boleh memotong sudut
+            and (dx == 0 or dz == 0 or (overLand and cellLand(x + dx, z) and cellLand(x, z + dz))
+              or (not overLand and passable(x + dx, z) and passable(x, z + dz))) then
             local g = gs[k] + ((dx ~= 0 and dz ~= 0) and 1.4142 or 1)
             local nk = key(nx, nz)
             if gs[nk] == nil or g < gs[nk] then
@@ -913,6 +935,20 @@ local function seaPath(from, to)
     end
   end
   return nil
+end
+-- unit darat: zona di daratan lain (terpisah air) tidak diberikan; tanpa ini unit berhenti di pantai.
+-- Disimpan per zona + kotak 200 stud posisi unit. Error = dianggap bisa (jangan menahan capture).
+local reachCache = {}
+local function landReach(e, z)
+  local key = tostring(z) .. "@" .. math.floor(e.pos.X / 200) .. ":" .. math.floor(e.pos.Z / 200)
+  local v = reachCache[key]
+  if v == nil then
+    local ok, res = pcall(seaPath, e.pos, z.Position, true)
+    v = (not ok) or res == true
+    reachCache[key] = v
+    if not v then log("CAP", ("LEWATI %s untuk %s: tidak bisa dicapai lewat darat (beda pulau)"):format((zoneTitle(z)), unitName(e.unit))) end
+  end
+  return v
 end
 -- langkah kapal: hitung rute (di thread sendiri) lalu ke titik belok satu per satu
 local function boatStep(a, pos)
@@ -1031,7 +1067,9 @@ local function assignUnits(units)
         local best, bd = nil, math.huge
         for i, e in ipairs(pool) do
           local d = (e.pos - z.Position).Magnitude
-          if (e.boat == true) == (z.rig == true) and d < bd and not isBanned(e.unit, z) then best, bd = i, d end
+          if (e.boat == true) == (z.rig == true) and d < bd and not isBanned(e.unit, z) and (e.boat or landReach(e, z)) then
+            best, bd = i, d
+          end
         end
         if not best then break end
         local e = table.remove(pool, best)
