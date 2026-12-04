@@ -156,22 +156,34 @@ st.launched = setmetatable({}, { __mode = "k" })   -- launcher -> jumlah misil y
 -- ===== asap / jejak misil MATI (hanya di layar sendiri, supaya tidak lag) =====
 -- Game membuat efek misil di workspace.MissileFlights: asap & contrail (ParticleEmitter), ribbon (Trail), Beam.
 -- Dimatikan begitu muncul dan dijaga tetap mati kalau game menyalakannya lagi. Server tidak tersentuh. Pilihan disimpan.
+-- Mode: "nyala" (asli game) | "asap" (asap/jejak mati) | "hilang" (misil terbang tidak digambar + efek mati)
 K.SMOKE_FILE = "bc_attack_nosmoke.txt"
-K.FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire" }
-st.noSmoke = true
-pcall(function() if isfile(K.SMOKE_FILE) then st.noSmoke = readfile(K.SMOKE_FILE):find("1") ~= nil end end)
+K.FX_CLASSES = { "ParticleEmitter", "Trail", "Beam", "Smoke", "Fire", "Light", "BillboardGui", "SurfaceGui" }
+K.FX_NEXT = { nyala = "asap", asap = "hilang", hilang = "nyala" }
+st.fxMode = "asap"
+pcall(function()
+  if not isfile(K.SMOKE_FILE) then return end
+  local v = readfile(K.SMOKE_FILE)
+  st.fxMode = v:find("hilang") and "hilang" or (v:find("nyala") or v:find("0")) and "nyala" or "asap"
+end)
 local fxHooked = setmetatable({}, { __mode = "k" })
 local function isFx(d)
   for _, c in ipairs(K.FX_CLASSES) do if d:IsA(c) then return true end end
   return false
 end
+local function fxOff() return st.fxMode ~= "nyala" and current() end
 local function killFx(d)
-  if not (st.noSmoke and current() and isFx(d)) then return end
+  if not fxOff() then return end
+  if st.fxMode == "hilang" and (d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture")) then
+    d.LocalTransparencyModifier = 1      -- tidak digambar di layar sendiri; posisi tetap diurus game
+    return
+  end
+  if not isFx(d) then return end
   d.Enabled = false
   if fxHooked[d] then return end
   fxHooked[d] = true
   d:GetPropertyChangedSignal("Enabled"):Connect(function()
-    if st.noSmoke and current() and d.Enabled then d.Enabled = false end
+    if fxOff() and d.Enabled then d.Enabled = false end
   end)
 end
 local function killAllFx()
@@ -380,7 +392,6 @@ local okCatalog, Catalog = pcall(function() return require(RS:WaitForChild("Buil
 
 -- prioritas & harga: AD (1) -> radar (2) -> launcher (3) -> sisanya (4) dari yang TERMAHAL (harga BuildCatalog).
 -- Di dalam tiap prioritas juga yang termahal dulu (THAAD sebelum MANPADS). Jalan = nil (bukan sasaran).
-local costCache = {}
 local function catalogItem(template)
   local item = okCatalog and Catalog and Catalog.GetItemByTemplateName
     and select(2, pcall(Catalog.GetItemByTemplateName, template))
@@ -399,17 +410,24 @@ for _, l in ipairs({ GROUP.shahed, GROUP.shahed236, { "M270Launcher", "ATACMS Cl
   for _, t in ipairs(l) do TARGET_LAUNCHER[t] = nil end
 end
 -- rank: 1 AD, 2 radar, 3 launcher, 4 gudang militer (bukan Large Military Factory), 5 sisanya
+local rankCache = {}   -- template -> { rank, cost } / false (jalan); katalog cukup dibaca sekali per jenis
 local function rankOf(template)
-  local item = catalogItem(template)
-  local category = item and item.category
-  if category == "Roads" or (not category and tostring(template):lower():find("road")) then return nil end
-  if costCache[template] == nil then costCache[template] = tonumber(item and item.cost) or 0 end
-  local cost = costCache[template]
-  if TARGET_AD[template] then return 1, cost end
-  if template == "Early Warning Radar" then return 2, cost end
-  if TARGET_LAUNCHER[template] then return 3, cost end
-  if tostring(template):find("Warehouse") then return 4, cost end
-  return 5, cost
+  local c = rankCache[template]
+  if c == nil then
+    local item = catalogItem(template)
+    local category = item and item.category
+    if category == "Roads" or (not category and tostring(template):lower():find("road")) then
+      c = false
+    else
+      local cost = tonumber(item and item.cost) or 0
+      local rank = TARGET_AD[template] and 1 or template == "Early Warning Radar" and 2 or TARGET_LAUNCHER[template] and 3
+        or tostring(template):find("Warehouse") and 4 or 5
+      c = { rank, cost }
+    end
+    rankCache[template] = c
+  end
+  if not c then return nil end
+  return c[1], c[2]
 end
 local function byPriority(a, b)
   if a.rank ~= b.rank then return a.rank < b.rank end
@@ -439,22 +457,25 @@ end
 -- (posisinya tidak berubah), jadi kamera tidak perlu tetap di kota musuh.
 -- sapu penuh kota musuh paling cepat tiap 30 dtk; di antaranya cukup cek Destroyed pada daftar yang sudah ada
 local liveCache = { uid = nil, at = -math.huge, list = {} }
+local merged = { uid = nil, src = nil, at = nil, list = {} }   -- gabungan terurut (dibuat ulang hanya kalau sumbernya berubah)
 local function currentTargets(uid)
   if liveCache.uid ~= uid or os.clock() - liveCache.at > 30 then
     liveCache.uid, liveCache.at, liveCache.list = uid, os.clock(), (enemyTargets(uid))
   end
-  local live, seen, list = {}, {}, {}
-  for _, t in ipairs(liveCache.list) do
-    if not (t.model.Parent ~= nil and t.model:GetAttribute("Destroyed") == true) then live[#live + 1] = t end
+  if merged.uid ~= uid or merged.src ~= st.targets or merged.at ~= liveCache.at then
+    local seen, list = {}, {}
+    for _, t in ipairs(liveCache.list) do seen[t.model] = true end
+    for _, t in ipairs(st.targets or {}) do if not seen[t.model] then list[#list + 1] = t end end
+    for _, t in ipairs(liveCache.list) do list[#list + 1] = t end
+    table.sort(list, byPriority)
+    merged.uid, merged.src, merged.at, merged.list = uid, st.targets, liveCache.at, list
   end
-  for _, t in ipairs(live) do seen[t.model] = true end
-  for _, t in ipairs(st.targets or {}) do
-    local gone = t.model.Parent ~= nil and t.model:GetAttribute("Destroyed") == true
-    if not gone and not seen[t.model] then list[#list + 1] = t end
+  -- tiap gelombang: buang yang sudah hancur, urutan tetap (tanpa sort ulang)
+  local out = {}
+  for _, t in ipairs(merged.list) do
+    if not (t.model.Parent ~= nil and t.model:GetAttribute("Destroyed") == true) then out[#out + 1] = t end
   end
-  for _, t in ipairs(live) do list[#list + 1] = t end
-  table.sort(list, byPriority)
-  return list
+  return out
 end
 
 -- aim() untuk satu gelombang: tersebar kalau target = musuh, satu titik kalau target = klik peta
@@ -1310,7 +1331,7 @@ table.insert(conns, shipBtn.MouseButton1Click:Connect(clicked(function()
   st.antiShip, st.shipDirty = not st.antiShip, true   -- disimpan di loop panel
 end)))
 table.insert(conns, smokeBtn.MouseButton1Click:Connect(clicked(function()
-  st.noSmoke, st.smokeDirty = not st.noSmoke, true   -- dikerjakan di loop panel
+  st.fxMode, st.smokeDirty = K.FX_NEXT[st.fxMode] or "asap", true   -- dikerjakan di loop panel
 end)))
 table.insert(conns, camBtn.MouseButton1Click:Connect(clicked(function()
   st.camLock = not st.camLock
@@ -1523,7 +1544,7 @@ task.spawn(function()
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
       navyBtn.Text = "KAPAL: " .. ({ off = "OFF", cadangan = "CADANGAN", ikut = "IKUT SERANG" })[st.navyMode or "cadangan"]
       camBtn.Text = "KAMERA KUNCI: " .. (st.camLock and "ON" or "OFF")
-      smokeBtn.Text = "ASAP: " .. (st.noSmoke and "MATI" or "NYALA")
+      smokeBtn.Text = ({ nyala = "EFEK: NYALA", asap = "ASAP: MATI", hilang = "MISIL: HILANG" })[st.fxMode]
       shipBtn.Text = "ANTI KAPAL: " .. (st.antiShip and "ON" or "OFF")
       shipBtn.BackgroundColor3 = st.antiShip and C.go or C.btn
       local r = tonumber(shipBox.Text)
@@ -1532,11 +1553,11 @@ task.spawn(function()
         st.shipDirty = false
         pcall(writefile, K.SHIP_FILE, (st.antiShip and "1 " or "0 ") .. st.shipRange)
       end
-      smokeBtn.BackgroundColor3 = st.noSmoke and C.go or C.btn
+      smokeBtn.BackgroundColor3 = st.fxMode ~= "nyala" and C.go or C.btn
       if st.smokeDirty then
         st.smokeDirty = false
-        pcall(writefile, K.SMOKE_FILE, st.noSmoke and "1" or "0")
-        if st.noSmoke then killAllFx() end
+        pcall(writefile, K.SMOKE_FILE, st.fxMode)
+        if st.fxMode ~= "nyala" then killAllFx() end
       end
       camBtn.BackgroundColor3 = st.camLock and C.go or C.btn
       navyBtn.BackgroundColor3 = (st.navyMode or "cadangan") ~= "off" and C.go or C.btn
