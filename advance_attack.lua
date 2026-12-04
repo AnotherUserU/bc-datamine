@@ -611,6 +611,89 @@ local function sendBarrage(entries, from, to)
   end
   return sent
 end
+-- ===== ANTI KAPAL: kapal musuh masuk jarak -> Coastal (Yakhont) / ASBM langsung ditembak =====
+K.SHIP_FILE = "bc_attack_antikapal.txt"
+K.SHIP_TEMPLATES = { "CoastalLauncher", "ASBMLauncher" }
+K.SHIP_RANGE = { CoastalLauncher = { 100, 1500 } }   -- batas game; ASBM tanpa batas
+K.SHIP_PER_TARGET = 6      -- misil per kapal sekali tembak (1 Coastal = 6 tabung)
+K.SHIP_COOLDOWN = 20       -- dtk sebelum kapal yang sama ditembak lagi
+K.SHIP_TICK = 1
+st.antiShip, st.shipRange = false, 1500
+pcall(function()
+  if not isfile(K.SHIP_FILE) then return end
+  local on, r = readfile(K.SHIP_FILE):match("^(%d)%s+(%d+)")
+  st.antiShip, st.shipRange = on == "1", tonumber(r) or 1500
+end)
+local function enemyShips()
+  local list, ships = {}, workspace:FindFirstChild("Ships")
+  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
+  for _, sh in ipairs(ships and ships:GetChildren() or {}) do
+    local owner, state, motion = sh:GetAttribute("OwnerUserId"), sh:GetAttribute("ShipState"), sh:GetAttribute("ShipMotion")
+    local mine = owner == lp.UserId and sh:GetAttribute("Faction") ~= "Hostile"
+    local submerged = sh:GetAttribute("Submarine") == true and typeof(motion) == "Vector3" and motion.Z > 1.5
+    if not mine and not allies:find("," .. tostring(owner) .. ",", 1, true) and sh:GetAttribute("Destroyed") ~= true
+      and typeof(state) == "Vector3" and not submerged then
+      local p = owner and Players:GetPlayerByUserId(owner)
+      if not p or p:GetAttribute("PvpEnabled") == true then
+        local ok, cf = pcall(sh.GetPivot, sh)
+        list[#list + 1] = { ship = sh, pos = Vector2.new(state.X, state.Y), y = ok and cf.Position.Y or 0,
+          who = p and (tostring(p:GetAttribute("CountryName") or "") ~= "" and p:GetAttribute("CountryName") or p.DisplayName) or "musuh" }
+      end
+    end
+  end
+  return list
+end
+local shipHit = setmetatable({}, { __mode = "k" })   -- kapal -> os.clock terakhir ditembak
+local function antiShipTick()
+  if not (st.antiShip and current()) or lp:GetAttribute("PvpEnabled") ~= true then return end
+  if (st.volleyUntil or 0) > os.clock() then return end
+  local targets = enemyShips()
+  if #targets == 0 then return end
+  local launchers = readyLaunchers(K.SHIP_TEMPLATES, {})
+  if #launchers == 0 then return end
+  local entries, used, hit = {}, {}, {}
+  for _, t in ipairs(targets) do
+    if os.clock() - (shipHit[t.ship] or -math.huge) >= K.SHIP_COOLDOWN then
+      local n, point = 0, Vector3.new(t.pos.X, t.y, t.pos.Y)
+      for _, l in ipairs(launchers) do
+        if n >= K.SHIP_PER_TARGET then break end
+        local ok, cf = pcall(l.GetPivot, l)
+        local r = K.SHIP_RANGE[l:GetAttribute("RoadTemplateName")]
+        local d = ok and (Vector2.new(cf.Position.X, cf.Position.Z) - t.pos).Magnitude
+        if not used[l] and d and d >= (r and r[1] or 0) and d <= math.min(st.shipRange, r and r[2] or math.huge) then
+          used[l] = true
+          local shots = math.min(shotsOf(l), K.SHIP_PER_TARGET - n)
+          if SEPARATE[l:GetAttribute("RoadTemplateName")] then
+            for _ = 1, shots do entries[#entries + 1] = { launcher = l, point = point } end
+          else
+            shots = 1
+            entries[#entries + 1] = { launcher = l, point = point }
+          end
+          n = n + shots
+        end
+      end
+      if n > 0 then hit[#hit + 1] = { t = t, n = n } end
+    end
+  end
+  if #entries == 0 or volleyUsed() + #entries > K.VOLLEY_MAX then return end
+  st.shipFireAt = os.clock()
+  local ok = pcall(Volley.FireServer, Volley, entries)
+  if not ok then return end
+  volleyLog[#volleyLog + 1] = { t = os.clock(), n = #entries }
+  for _, h in ipairs(hit) do
+    shipHit[h.t.ship] = os.clock()
+    local kind = h.t.ship:GetAttribute("ShipKind") or h.t.ship.Name
+    note(("ANTI KAPAL: %d misil -> %s (%s)"):format(h.n, tostring(kind), h.t.who))
+    flog(("ANTI KAPAL %d misil -> %s milik %s"):format(h.n, tostring(kind), h.t.who))
+  end
+end
+task.spawn(function()
+  while current() do
+    pcall(antiShipTick)
+    task.wait(K.SHIP_TICK)
+  end
+end)
+
 -- ===== cadangan kapal: tutup kekurangan launcher darat (rusak / repair / reload) =====
 -- Sama dengan tombol fire kapal di game: NavalRemotes.Fire {ships={kapal}, weapon, target, rounds=1}
 -- per sasaran. Hanya kapal sendiri yang aktif, tidak hancur, masih punya amunisi, dan sasaran dalam jangkauan.
@@ -859,7 +942,7 @@ table.insert(conns, MissileRemotes:WaitForChild("MissileResult").OnClientEvent:C
     local secs = tonumber(m:match("wait%s+(%d+%.?%d*)%s*s")) or 5
     st.volleyAt, st.volleyUntil = os.clock(), math.max(st.volleyUntil or 0, os.clock() + secs + 0.2)
   end
-  if not ok and running and m:lower():find("pvp disabled", 1, true) then
+  if not ok and running and m:lower():find("pvp disabled", 1, true) and os.clock() - (st.shipFireAt or -99) > 1 then
     st.stopReason, running = "musuh mematikan PVP", false   -- "That country has PVP disabled."
   end
   if not ok and msg then st.serverMsg = tostring(msg) end
@@ -1164,7 +1247,13 @@ local navyBtn = button(10, 254, 148, 28, "KAPAL CADANGAN")
 local repairBtn = button(162, 254, 148, 28, "AUTO REPAIR")
 local replyBtn = button(10, 286, 148, 28, "BALAS OTOMATIS")
 local camBtn = button(162, 286, 148, 28, "KAMERA KUNCI")
-local smokeBtn = button(10, 318, 300, 28, "ASAP MISIL")
+local smokeBtn = button(10, 318, 112, 28, "ASAP")
+local shipBtn = button(126, 318, 128, 28, "ANTI KAPAL")
+local shipBox = make("TextBox", {
+  Position = UDim2.fromOffset(258, 318), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = C.field,
+  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
+  Text = tostring(st.shipRange), PlaceholderText = "stud",
+})
 navyBtn.TextSize, repairBtn.TextSize, replyBtn.TextSize = 11, 11, 11
 local statusLbl = label(354, 58, 12)
 local logLbl = label(414, 156, 11, C.dim, Enum.Font.Code)
@@ -1216,6 +1305,9 @@ table.insert(conns, loadBtn.MouseButton1Click:Connect(clicked(function()
 end)))
 table.insert(conns, navyBtn.MouseButton1Click:Connect(clicked(function()
   st.navyMode = ({ off = "cadangan", cadangan = "ikut", ikut = "off" })[st.navyMode or "cadangan"]
+end)))
+table.insert(conns, shipBtn.MouseButton1Click:Connect(clicked(function()
+  st.antiShip, st.shipDirty = not st.antiShip, true   -- disimpan di loop panel
 end)))
 table.insert(conns, smokeBtn.MouseButton1Click:Connect(clicked(function()
   st.noSmoke, st.smokeDirty = not st.noSmoke, true   -- dikerjakan di loop panel
@@ -1431,7 +1523,15 @@ task.spawn(function()
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
       navyBtn.Text = "KAPAL: " .. ({ off = "OFF", cadangan = "CADANGAN", ikut = "IKUT SERANG" })[st.navyMode or "cadangan"]
       camBtn.Text = "KAMERA KUNCI: " .. (st.camLock and "ON" or "OFF")
-      smokeBtn.Text = "ASAP MISIL: " .. (st.noSmoke and "MATI (anti lag)" or "NYALA")
+      smokeBtn.Text = "ASAP: " .. (st.noSmoke and "MATI" or "NYALA")
+      shipBtn.Text = "ANTI KAPAL: " .. (st.antiShip and "ON" or "OFF")
+      shipBtn.BackgroundColor3 = st.antiShip and C.go or C.btn
+      local r = tonumber(shipBox.Text)
+      if r and r >= 100 and r ~= st.shipRange then st.shipRange, st.shipDirty = math.floor(r), true end
+      if st.shipDirty then
+        st.shipDirty = false
+        pcall(writefile, K.SHIP_FILE, (st.antiShip and "1 " or "0 ") .. st.shipRange)
+      end
       smokeBtn.BackgroundColor3 = st.noSmoke and C.go or C.btn
       if st.smokeDirty then
         st.smokeDirty = false
