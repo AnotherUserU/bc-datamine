@@ -44,6 +44,8 @@ local K = {
   PLAN_FILE = "bc_attack_plan.txt",
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
   BARRAGE_LIMIT = 99,      -- SASARAN per FireServer (launcher 2 tembakan dihitung 2)
+  VOLLEY_MAX = 100,        -- batas server: proyektil per jendela
+  VOLLEY_WINDOW = 20,      -- detik (pesan "wait Ns" paling besar 20)
   CHUNK_GAP = 0.3,         -- detik antar-potongan kalau satu gelombang > 100
   DEFAULT_GAP = 3,         -- detik antar-gelombang
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
@@ -393,35 +395,46 @@ local function makeAim()
 end
 
 -- kirim entries[from..to] sebagai satu barrage
--- pesan tolak yang berarti "tunggu dulu": kiriman diulang setelah menunggu
-local WAIT_WORDS = { "limit", "wait", "cooldown", "too many", "busy", "slow down", "again in", "seconds" }
-local function isWaitMsg(m)
-  m = tostring(m or ""):lower()
-  for _, w in ipairs(WAIT_WORDS) do if m:find(w, 1, true) then return true end end
-  return false
+-- Batas volley: 100 proyektil per jendela ~20 dtk (pesan server "Volley limit reached: wait Ns ...").
+local volleyLog = {}            -- { t, n } kiriman yang diterima
+local function volleyUsed()
+  local now, used, keep = os.clock(), 0, {}
+  for _, v in ipairs(volleyLog) do
+    if now - v.t < K.VOLLEY_WINDOW then keep[#keep + 1] = v used = used + v.n end
+  end
+  volleyLog = keep
+  return used
 end
 local function sendBarrage(entries, from, to)
   local chunk = {}
   for j = from, to do chunk[#chunk + 1] = entries[j] end
-  for try = 1, 30 do
+  local n = 0
+  for _, e in ipairs(chunk) do n = n + (e.point2 and 2 or 1) end
+  for try = 1, 40 do
+    -- tunggu giliran: jatah 100 per jendela, sisa server dari pesan terakhir
+    while current() and running do
+      local wait = math.max(0, (st.volleyUntil or 0) - os.clock())
+      if volleyUsed() + n > K.VOLLEY_MAX and volleyLog[1] then
+        wait = math.max(wait, K.VOLLEY_WINDOW - (os.clock() - volleyLog[1].t))
+      end
+      if wait <= 0 then break end
+      st.status = ("Volley limit: tunggu giliran %.0f dtk (%d proyektil)"):format(wait, n)
+      task.wait(math.min(wait, 0.5))
+    end
+    if not (current() and running) then return 0 end
     local t0 = os.clock()
     local ok, err = pcall(Volley.FireServer, Volley, chunk)
     if not ok then note("GAGAL kirim: " .. tostring(err)) return 0 end
-    -- cek jawaban server tiap frame, paling lama 0,3 dtk; tidak ada jawaban = diterima
-    while os.clock() - t0 < 0.3 and not (st.lastRes and st.lastRes.at >= t0) and current() and running do task.wait() end
-    local r = st.lastRes
-    if not (r and r.at >= t0 and not r.ok and isWaitMsg(r.msg)) then break end
-    local secs = tonumber(tostring(r.msg):match("(%d+%.?%d*)%s*s")) or 1.5
-    secs = math.clamp(secs, 0.1, 30)
-    st.status = ("Volley limit: tunggu %.1f dtk lalu kirim ulang (%d)"):format(secs, try)
-    task.wait(secs + 0.05)
-    if not (current() and running) then return 0 end
+    -- jawaban server dicek tiap frame, paling lama 0,4 dtk
+    while os.clock() - t0 < 0.4 and not (st.volleyAt and st.volleyAt >= t0) and current() and running do task.wait() end
+    if not (st.volleyAt and st.volleyAt >= t0) then
+      volleyLog[#volleyLog + 1] = { t = t0, n = n }
+      return n
+    end
+    note(("volley limit, kirim ulang %d proyektil sesudah %.0f dtk"):format(n, math.max(0, (st.volleyUntil or 0) - os.clock())))
   end
-  local n = 0
-  for _, e in ipairs(chunk) do n = n + (e.point2 and 2 or 1) end
-  return n
+  return 0
 end
-
 -- ===== cadangan kapal: tutup kekurangan launcher darat (rusak / repair / reload) =====
 -- Sama dengan tombol fire kapal di game: NavalRemotes.Fire {ships={kapal}, weapon, target, rounds=1}
 -- per sasaran. Hanya kapal sendiri yang aktif, tidak hancur, masih punya amunisi, dan sasaran dalam jangkauan.
@@ -619,6 +632,12 @@ table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
 end))
 table.insert(conns, MissileRemotes:WaitForChild("MissileResult").OnClientEvent:Connect(function(ok, msg)
   st.lastRes = { ok = ok and true or false, msg = msg, at = os.clock() }
+  -- "Volley limit reached: wait 19s before launching another 100 projectiles."
+  local m = tostring(msg or "")
+  if not ok and m:lower():find("volley limit", 1, true) then
+    local secs = tonumber(m:match("wait%s+(%d+%.?%d*)%s*s")) or 5
+    st.volleyAt, st.volleyUntil = os.clock(), math.max(st.volleyUntil or 0, os.clock() + secs + 0.2)
+  end
   if not ok and msg then st.serverMsg = tostring(msg) end
 end))
 
