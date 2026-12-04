@@ -17,10 +17,8 @@ local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local Http = game:GetService("HttpService")
 local lp = Players.LocalPlayer
-local Placed = workspace:WaitForChild("PlacedRoads")
-local Remotes = RS:WaitForChild("BuildPlacementRemotes")
-local PlaceBatch = Remotes:WaitForChild("PlaceBatch")
-local PlotUtil = require(RS:WaitForChild("PlotUtil"))
+-- diisi init() sesudah panel muncul (kalau gagal, alasannya tampil di panel, bukan diam)
+local Placed, Remotes, PlaceBatch, PlotUtil
 
 local K = {
   PLAN_FILE = "bc_pasang.json",
@@ -56,8 +54,7 @@ end
 local SHORT = { ASBMLauncher = "ASBM", CoastalLauncher = "Coastal", HeavyMRBMLauncher = "Heavy MRBM", ClusterBMLauncher = "Cluster" }
 
 -- ===== plot & koordinat (sama dengan builder): u,v = 0..600 dari pojok plot =====
-local plot = PlotUtil.GetOwnedPlot(lp.UserId)
-local half = plot and plot.Size * 0.5
+local plot, half
 local function toWorld(u, v)
   local p = plot.CFrame:PointToWorldSpace(Vector3.new(u - half.X, 0, v - half.Z))
   return Vector3.new(p.X, plot.Position.Y + plot.Size.Y * 0.5, p.Z)
@@ -120,7 +117,6 @@ end
 -- ===== lahan kosong =====
 local overlap = OverlapParams.new()
 overlap.FilterType = Enum.RaycastFilterType.Include
-overlap.FilterDescendantsInstances = { Placed }
 local reserved = {}   -- titik yang sudah dipakai / ditolak di run ini
 local function spotFree(t, u, v, r)
   for _, p in ipairs(reserved) do
@@ -191,12 +187,6 @@ end
 -- ===== pasang satu & tunggu jawaban server =====
 local reply = nil
 local conns = {}
-pcall(function()
-  local placed = Remotes:FindFirstChild("RoadPlaced")
-  conns[#conns + 1] = placed.OnClientEvent:Connect(function(template, count, _, _, ok, reason)
-    reply = { t = template, n = tonumber(count) or 0, ok = ok, reason = type(reason) == "string" and reason or "" }
-  end)
-end)
 local function ownCount(t)
   local n = 0
   for _, b in ipairs(Placed:GetChildren()) do
@@ -290,10 +280,28 @@ local function runJobs(limit)
   note(st.status)
 end
 
--- ===== rencana =====
-pcall(function() st.plan = Http:JSONDecode(readfile(K.PLAN_FILE)) end)
-if not plot then st.status = "Plot milikmu tidak ketemu. Klaim plot dulu."
-else
+-- ===== mulai: cari remote, plot, rencana (dipanggil sesudah panel muncul) =====
+local function need(parent, name)
+  local c = parent:WaitForChild(name, 15)
+  if not c then error(name .. " tidak ketemu di " .. parent:GetFullName()) end
+  return c
+end
+local function init()
+  Placed = need(workspace, "PlacedRoads")
+  Remotes = need(RS, "BuildPlacementRemotes")
+  PlaceBatch = need(Remotes, "PlaceBatch")
+  overlap.FilterDescendantsInstances = { Placed }
+  local placed = Remotes:FindFirstChild("RoadPlaced")
+  if placed then
+    conns[#conns + 1] = placed.OnClientEvent:Connect(function(template, count, _, _, ok, reason)
+      reply = { t = template, n = tonumber(count) or 0, ok = ok, reason = type(reason) == "string" and reason or "" }
+    end)
+  end
+  PlotUtil = require(need(RS, "PlotUtil"))
+  plot = PlotUtil.GetOwnedPlot(lp.UserId)
+  if not plot then error("plot milikmu tidak ketemu, klaim plot dulu") end
+  half = plot.Size * 0.5
+  pcall(function() st.plan = Http:JSONDecode(readfile(K.PLAN_FILE)) end)
   local nOld = st.plan and st.plan.spots and #st.plan.spots or 0
   st.status = ("Siap. %d titik lama dari %s. Tekan COBA 1."):format(nOld, st.plan and K.PLAN_FILE or "(tidak ada, semua titik baru)")
 end
@@ -347,12 +355,20 @@ G.BC_PASANG = { stop = stop }
 
 -- pekerja: perintah tombol dikerjakan di sini (tombol hanya menyetel st.cmd)
 task.spawn(function()
+  st.status = "Memuat remote & plot..."
+  local ok, err = pcall(init)
+  if not ok then
+    st.status = "GAGAL mulai: " .. tostring(err)
+    flog(st.status)
+    plot = nil
+  end
   while current() do
     local cmd = st.cmd
     if cmd == "tutup" then stop() break end
     if (cmd == "coba" or cmd == "jalan") and not st.busy and plot then
       st.cmd = nil
-      pcall(runJobs, cmd == "coba" and 1 or math.huge)
+      local ok, err = pcall(runJobs, cmd == "coba" and 1 or math.huge)
+      if not ok then st.busy = false st.status = "ERROR: " .. tostring(err) note(st.status) end
     elseif cmd == "stop" and not st.busy then
       st.cmd = nil
     end
