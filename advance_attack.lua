@@ -1341,13 +1341,20 @@ for i = 1, K.LIST_ROWS do
   rows[i] = r
 end
 st.list = {}
-local pickBtn = button(10, 42, 96, 30, "KLIK PETA", nil, P1)
-local aimBtn = button(112, 42, 198, 30, "SASARAN", nil, P1)
-aimBtn.TextTruncate = Enum.TextTruncate.AtEnd
-local fireBtn = button(10, 80, 300, 42, "SERANG", C.go, P1)
+local aimLbl = label(42, 14, 11, C.dim, nil, P1)
+K.AIM_OPTS = {
+  { "auto", "AUTO", "AD + misil 50/50 sampai 20% hancur, lalu gudang" },
+  { "aa", "AA", "semua AA & radar dulu" },
+  { "misil", "MISIL", "semua launcher misil & drone dulu" },
+  { "mahal", "TERMAHAL", "bangunan termahal dulu" },
+}
+local aimBtns = {}
+for i, o in ipairs(K.AIM_OPTS) do aimBtns[o[1]] = button(10 + (i - 1) * 76, 58, 72, 28, o[2], nil, P1) end
+local pickBtn = button(10, 94, 96, 42, "KLIK PETA", nil, P1)
+local fireBtn = button(112, 94, 198, 42, "SERANG", C.go, P1)
 fireBtn.TextSize = 16
-label(130, 14, 11, C.dim, nil, P1).Text = "Log:"
-local logLbl = label(146, 200, 11, C.dim, Enum.Font.Code, P1)
+label(144, 14, 11, C.dim, nil, P1).Text = "Log:"
+local logLbl = label(160, 186, 11, C.dim, Enum.Font.Code, P1)
 
 -- ----- RENCANA -----
 label(4, 14, 11, C.dim, nil, P2).Text = "Rencana: 1 baris = 1 gelombang, dari atas ke bawah"
@@ -1446,9 +1453,11 @@ end)))
 for name, b in pairs(tabBtns) do
   table.insert(conns, b.MouseButton1Click:Connect(clicked(function() st.tab, st.listOpen = name, false end)))
 end
-table.insert(conns, aimBtn.MouseButton1Click:Connect(clicked(function()
-  st.aimMode, st.aimDirty = K.AIM_NEXT[st.aimMode or "auto"] or "auto", true   -- disimpan di loop panel
-end)))
+for mode, b in pairs(aimBtns) do
+  table.insert(conns, b.MouseButton1Click:Connect(clicked(function()
+    st.aimMode, st.aimDirty = mode, true   -- disimpan di loop panel
+  end)))
+end
 table.insert(conns, smokeBtn.MouseButton1Click:Connect(clicked(function()
   st.fxMode, st.smokeDirty = K.FX_NEXT[st.fxMode] or "asap", true   -- dikerjakan di loop panel
 end)))
@@ -1667,8 +1676,10 @@ task.spawn(function()
       camBtn.Text = "KAMERA KUNCI: " .. (st.camLock and "ON" or "OFF")
       smokeBtn.Text = ({ nyala = "EFEK: NYALA", asap = "ASAP: MATI", hilang = "MISIL: HILANG" })[st.fxMode]
       shipBtn.Text = "ANTI KAPAL: " .. (st.antiShip and "ON" or "OFF")
-      aimBtn.Text = "SASARAN: " .. ({ auto = "AUTO (AD+misil, lalu gudang)", aa = "AA DULU", misil = "MISIL DULU",
-        mahal = "TERMAHAL DULU" })[st.aimMode or "auto"]
+      for _, o in ipairs(K.AIM_OPTS) do
+        aimBtns[o[1]].BackgroundColor3 = o[1] == (st.aimMode or "auto") and C.go or C.btn
+        if o[1] == (st.aimMode or "auto") then aimLbl.Text = "Sasaran: " .. o[3] end
+      end
       if st.aimDirty then
         st.aimDirty = false
         pcall(writefile, K.AIM_FILE, st.aimMode or "auto")
