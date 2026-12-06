@@ -45,7 +45,6 @@ local Placed = workspace:WaitForChild("PlacedRoads")
 local K = {
   PLAN_FILE = "bc_attack_plan.txt",
   AIM_FILE = "bc_attack_sasaran.txt",
-  PHASE1_CUT = 0.20,       -- AUTO: AD+launcher dibagi 50/50 sampai 20% dari jumlah awal hancur, lalu gudang
   AIM_NEXT = { auto = "aa", aa = "misil", misil = "mahal", mahal = "auto" },
   LOG_FILE = "bc_attack_log.txt",   -- kiriman volley, jawaban server, hasil antrean
   QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
@@ -481,59 +480,65 @@ local function currentTargets(uid)
   return out
 end
 
--- aim() untuk satu gelombang: tersebar kalau target = musuh, satu titik kalau target = klik peta
--- Tahap 1: selama AD+launcher yang masih berdiri > separuh jumlah awal (hasil LOAD), rudal dibagi 50% AD (+radar)
--- dan 50% launcher, berselang-seling. Tahap 2: gudang militer. Tahap 3: semua sisa (AD/launcher dulu, lalu termahal).
+-- aim() untuk satu gelombang: tersebar kalau target = musuh, satu titik kalau target = klik peta.
+-- AUTO: tiap 5 misil = misil, AA, termahal, gudang, termahal (20/20/40/20). AA / MISIL / TERMAHAL: kelompok itu dulu.
+-- Anti dobel: bangunan yang sudah ditandai dilewati; semua tertandai -> putaran tanda berikutnya (maks K.MARK_MAX
+-- kalau MAKS 3/BANGUNAN ON). Tanda (st.hits) & putaran (st.pass) direset saat LOAD.
+local function byCost(l)
+  table.sort(l, function(a, b) if a.cost ~= b.cost then return a.cost > b.cost end return a.name < b.name end)
+  return l
+end
 local function makeAim()
   local single = st.target
   if st.enemyUid then
     local list = currentTargets(st.enemyUid)
     if #list > 0 then
-      local ad, la, wh = {}, {}, {}
+      local ad, la, wh, other = {}, {}, {}, {}
       for _, t in ipairs(list) do
-        if t.rank <= 2 then ad[#ad + 1] = t elseif t.rank == 3 then la[#la + 1] = t elseif t.rank == 4 then wh[#wh + 1] = t end
+        if t.rank <= 2 then ad[#ad + 1] = t elseif t.rank == 3 then la[#la + 1] = t
+        elseif t.rank == 4 then wh[#wh + 1] = t else other[#other + 1] = t end
       end
-      local base = st.baseMil or (#ad + #la)
-      local lists, phase
+      byCost(other)
       local mode = st.aimMode or "auto"
+      local slots, phase
       if mode == "mahal" then
-        local byCost = table.clone(list)
-        table.sort(byCost, function(a, b) if a.cost ~= b.cost then return a.cost > b.cost end return a.name < b.name end)
-        lists, phase = { byCost }, ("TERMAHAL dulu (%d bangunan)"):format(#byCost)
+        slots, phase = { byCost(table.clone(list)) }, ("TERMAHAL dulu (%d bangunan)"):format(#list)
       elseif mode == "aa" then
-        lists, phase = { #ad > 0 and ad or list }, ("AA dulu (%d AD + radar)"):format(#ad)
+        slots, phase = { ad }, ("AA dulu (%d AD + radar)"):format(#ad)
       elseif mode == "misil" then
-        lists, phase = { #la > 0 and la or list }, ("MISIL dulu (%d launcher)"):format(#la)
-      elseif base > 0 and #ad + #la > base * (1 - K.PHASE1_CUT) then
-        lists, phase = {}, ("50/50 AD %d + launcher %d (awal %d)"):format(#ad, #la, base)
-        if #ad > 0 then lists[#lists + 1] = ad end
-        if #la > 0 then lists[#lists + 1] = la end
-      elseif #wh > 0 then
-        lists, phase = { wh }, ("gudang %d"):format(#wh)
+        slots, phase = { la }, ("MISIL dulu (%d launcher)"):format(#la)
       else
-        lists, phase = { list }, ("sisa %d bangunan"):format(#list)
+        slots, phase = { la, ad, other, wh, other },
+          ("AUTO misil %d, AA %d, gudang %d, lainnya %d"):format(#la, #ad, #wh, #other)
       end
-      local limit = st.markOn == false and 0 or K.MARK_MAX
-      local turn, idx = 0, {}
+      local maxPass = st.markOn == false and math.huge or K.MARK_MAX
       st.hits = st.hits or setmetatable({}, { __mode = "k" })
-      local function free(t) return limit <= 0 or (st.hits[t.model] or 0) < limit end
-      local function take(t) st.hits[t.model] = (st.hits[t.model] or 0) + 1 return t.pos end
-      -- cari di daftar l mulai dari posisi idx berikutnya, lewati yang kuotanya habis
+      st.pass = st.pass or 1
+      local turn, idx = 0, {}
+      -- cari di daftar l mulai dari posisi idx berikutnya; hanya bangunan yang tandanya < putaran sekarang
       local function pick(l, k)
         for _ = 1, #l do
           idx[k] = (idx[k] or 0) % #l + 1
           local t = l[idx[k]]
-          if free(t) then return take(t) end
+          if (st.hits[t.model] or 0) < st.pass then
+            st.hits[t.model] = (st.hits[t.model] or 0) + 1
+            return t.pos
+          end
         end
       end
-      if limit > 0 then phase = phase .. (" | maks %d/bangunan"):format(limit) end
+      phase = phase .. (" | tanda ke-%d%s"):format(st.pass, maxPass < math.huge and ("/" .. maxPass) or "")
       return function()
-        for _ = 1, #lists do
-          turn = turn % #lists + 1
-          local p = pick(lists[turn], turn)
+        while st.pass <= maxPass do
+          for _ = 1, #slots do
+            turn = turn % #slots + 1
+            local p = pick(slots[turn], turn)
+            if p then return p end
+          end
+          local p = pick(list, "semua")     -- kelompok pilihan sudah tertandai semua: bangunan lain yang belum
           if p then return p end
+          st.pass = st.pass + 1             -- semua bangunan sudah ditandai: putaran tanda berikutnya
         end
-        return pick(list, "semua")      -- tahap ini habis kuotanya: sasaran lain mana pun; nil = semua habis
+        return nil                          -- semua sudah kena batas maks per bangunan
       end, #list, phase
     end
   end
@@ -1252,7 +1257,7 @@ local function loadEnemy(uid)
   end
   st.sel, st.enemyUid, st.enemyName, st.targets, st.picking, st.baseMil = e.uid, e.uid, e.name, {}, false, nil
   st.enemyCenter = e.center
-  st.hits = setmetatable({}, { __mode = "k" })
+  st.hits, st.pass = setmetatable({}, { __mode = "k" }), 1
   st.scanning = true
   task.spawn(function()
     local ok, err = pcall(scanCity, e)
@@ -1343,7 +1348,7 @@ end
 st.list = {}
 local aimLbl = label(42, 14, 11, C.dim, nil, P1)
 K.AIM_OPTS = {
-  { "auto", "AUTO", "AD + misil 50/50 sampai 20% hancur, lalu gudang" },
+  { "auto", "AUTO", "misil 20%, AA 20%, gudang 20%, termahal 40%" },
   { "aa", "AA", "semua AA & radar dulu" },
   { "misil", "MISIL", "semua launcher misil & drone dulu" },
   { "mahal", "TERMAHAL", "bangunan termahal dulu" },
