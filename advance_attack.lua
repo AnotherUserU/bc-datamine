@@ -1281,7 +1281,7 @@ local C = {
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCAttack", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(320, 610), UDim2.new(1, -332, 0, 60)
+frame.Size, frame.Position = UDim2.fromOffset(320, 474), UDim2.new(1, -332, 0, 60)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -1293,50 +1293,43 @@ local function make(class, props, parent)
   if class == "TextButton" or class == "TextBox" then Instance.new("UICorner", o).CornerRadius = UDim.new(0, 6) end
   return o
 end
-local function label(y, h, size, color, font)
+local function label(y, h, size, color, font, parent)
   return make("TextLabel", {
     BackgroundTransparency = 1, Position = UDim2.fromOffset(10, y), Size = UDim2.new(1, -20, 0, h),
     Font = font or Enum.Font.GothamMedium, TextSize = size or 12, TextColor3 = color or C.text, Text = "",
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
-  })
+  }, parent)
 end
-local function button(x, y, w, h, text, color)
+local function button(x, y, w, h, text, color, parent)
   return make("TextButton", {
     Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = color or C.btn,
-    BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1), Text = text,
-  })
+    BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.new(1, 1, 1), Text = text,
+  }, parent)
 end
 
-label(8, 18, 14, C.text, Enum.Font.GothamBold).Text = "Advance Attack (geser di sini)"
+local titleLbl = label(8, 18, 14, C.text, Enum.Font.GothamBold)
+titleLbl.Text, titleLbl.Size = "Advance Attack", UDim2.fromOffset(200, 18)
 local hideBtn = button(286, 6, 26, 22, "-")
-label(32, 14, 11, C.dim).Text = "Rencana (atas ke bawah, 1 baris = 1 gelombang):"
-local savedPlan
-pcall(function() savedPlan = readfile(K.PLAN_FILE) end)
-local planBox = make("TextBox", {
-  Position = UDim2.fromOffset(10, 48), Size = UDim2.new(1, -20, 0, 104), BackgroundColor3 = C.field,
-  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
-  MultiLine = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-  Text = (type(savedPlan) == "string" and savedPlan:match("%S")) and savedPlan or K.DEFAULT_PLAN,
-})
-label(158, 14, 11, C.dim).Text = "Jeda (dtk):"
--- ON = tiap bangunan paling banyak diincar K.MARK_MAX rudal sejak LOAD, sesudah itu rudal pindah ke sasaran lain
-local markBtn = button(150, 152, 160, 24, "MAKS 3/BANGUNAN: ON")
-markBtn.TextSize = 11
-st.markOn = true
-local gapBox = make("TextBox", {
-  Position = UDim2.fromOffset(80, 155), Size = UDim2.fromOffset(60, 20), BackgroundColor3 = C.field,
-  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
-  Text = tostring(K.DEFAULT_GAP),
-})
-local enemyBtn = button(10, 182, 222, 30, "PILIH MUSUH")
-local loadBtn = button(238, 182, 72, 30, "LOAD", C.go)
+-- ===== tab =====
+local pages, tabBtns = {}, {}
+for i, t in ipairs({ { "serang", "SERANG" }, { "rencana", "RENCANA" }, { "otomatis", "OTOMATIS" } }) do
+  pages[t[1]] = make("Frame", { Position = UDim2.fromOffset(0, 70), Size = UDim2.new(1, 0, 0, 350),
+    BackgroundTransparency = 1, Visible = i == 1 })
+  tabBtns[t[1]] = button(10 + (i - 1) * 101, 36, 98, 28, t[2], i == 1 and C.go or C.btn)
+end
+st.tab = "serang"
+local P1, P2, P3 = pages.serang, pages.rencana, pages.otomatis
+
+-- ----- SERANG: pilih musuh -> LOAD -> SERANG -----
+local enemyBtn = button(10, 4, 222, 32, "PILIH MUSUH", nil, P1)
+local loadBtn = button(238, 4, 72, 32, "LOAD", C.go, P1)
 enemyBtn.TextTruncate = Enum.TextTruncate.AtEnd
 -- daftar nama dibuat sekarang (thread panel); isinya diisi loop panel. Klik hanya mengubah st.sel.
 K.LIST_ROWS = 30
 local listFrame = make("ScrollingFrame", {
-  Position = UDim2.fromOffset(10, 214), Size = UDim2.fromOffset(300, 200), BackgroundColor3 = C.field,
+  Position = UDim2.fromOffset(10, 40), Size = UDim2.fromOffset(300, 220), BackgroundColor3 = C.field,
   BorderSizePixel = 0, ScrollBarThickness = 6, CanvasSize = UDim2.new(), Visible = false, ZIndex = 20,
-})
+}, P1)
 local rows = {}
 for i = 1, K.LIST_ROWS do
   local r = make("TextButton", {
@@ -1348,24 +1341,56 @@ for i = 1, K.LIST_ROWS do
   rows[i] = r
 end
 st.list = {}
-local pickBtn = button(10, 218, 96, 30, "KLIK PETA")
-local loopBtn = button(112, 218, 96, 30, "ULANG: ON")
-local fireBtn = button(214, 218, 96, 30, "SERANG", C.go)
-local navyBtn = button(10, 254, 148, 28, "KAPAL CADANGAN")
-local repairBtn = button(162, 254, 148, 28, "AUTO REPAIR")
-local replyBtn = button(10, 286, 148, 28, "BALAS OTOMATIS")
-local camBtn = button(162, 286, 148, 28, "KAMERA KUNCI")
-local smokeBtn = button(10, 318, 112, 28, "ASAP")
-local aimBtn = button(10, 350, 300, 28, "SASARAN")
-local shipBtn = button(126, 318, 128, 28, "ANTI KAPAL")
-local shipBox = make("TextBox", {
-  Position = UDim2.fromOffset(258, 318), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = C.field,
+local pickBtn = button(10, 42, 96, 30, "KLIK PETA", nil, P1)
+local aimBtn = button(112, 42, 198, 30, "SASARAN", nil, P1)
+aimBtn.TextTruncate = Enum.TextTruncate.AtEnd
+local fireBtn = button(10, 80, 300, 42, "SERANG", C.go, P1)
+fireBtn.TextSize = 16
+label(130, 14, 11, C.dim, nil, P1).Text = "Log:"
+local logLbl = label(146, 200, 11, C.dim, Enum.Font.Code, P1)
+
+-- ----- RENCANA -----
+label(4, 14, 11, C.dim, nil, P2).Text = "Rencana: 1 baris = 1 gelombang, dari atas ke bawah"
+local savedPlan
+pcall(function() savedPlan = readfile(K.PLAN_FILE) end)
+local planBox = make("TextBox", {
+  Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -20, 0, 176), BackgroundColor3 = C.field,
   BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
-  Text = tostring(st.shipRange), PlaceholderText = "stud",
-})
-navyBtn.TextSize, repairBtn.TextSize, replyBtn.TextSize = 11, 11, 11
-local statusLbl = label(386, 58, 12)
-local logLbl = label(446, 156, 11, C.dim, Enum.Font.Code)
+  MultiLine = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+  Text = (type(savedPlan) == "string" and savedPlan:match("%S")) and savedPlan or K.DEFAULT_PLAN,
+}, P2)
+local gapLbl = label(210, 14, 12, C.text, nil, P2)
+gapLbl.Text, gapLbl.Size = "Jeda (dtk):", UDim2.fromOffset(68, 14)
+local gapBox = make("TextBox", {
+  Position = UDim2.fromOffset(82, 204), Size = UDim2.fromOffset(56, 26), BackgroundColor3 = C.field,
+  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
+  Text = tostring(K.DEFAULT_GAP),
+}, P2)
+local loopBtn = button(150, 202, 160, 30, "ULANG: ON", nil, P2)
+-- ON = tiap bangunan paling banyak diincar K.MARK_MAX rudal sejak LOAD, sesudah itu rudal pindah ke sasaran lain
+local markBtn = button(10, 238, 300, 30, "MAKS 3/BANGUNAN: ON", nil, P2)
+st.markOn = true
+label(276, 70, 11, C.dim, nil, P2).Text = "Kata: shahed136, shahed236, karrar, srbm, mrbm, heavymrbm, glcm, cluster, hyper "
+  .. "(+SLBM kapal). Contoh: 99 shahed136 / semua mrbm + semua srbm / sisa (lanjutan baris sebelumnya)"
+
+-- ----- OTOMATIS -----
+label(4, 14, 11, C.dim, nil, P3).Text = "PERTAHANAN"
+local replyBtn = button(10, 20, 300, 30, "BALAS OTOMATIS", nil, P3)
+local shipBtn = button(10, 54, 210, 30, "ANTI KAPAL", nil, P3)
+local shipBox = make("TextBox", {
+  Position = UDim2.fromOffset(226, 54), Size = UDim2.fromOffset(84, 30), BackgroundColor3 = C.field,
+  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
+  Text = tostring(st.shipRange), PlaceholderText = "jarak stud",
+}, P3)
+local repairBtn = button(10, 88, 300, 30, "AUTO REPAIR", nil, P3)
+label(128, 14, 11, C.dim, nil, P3).Text = "SAAT SERANG"
+local navyBtn = button(10, 144, 300, 30, "KAPAL CADANGAN", nil, P3)
+local camBtn = button(10, 178, 300, 30, "KAMERA KUNCI", nil, P3)
+label(218, 14, 11, C.dim, nil, P3).Text = "TAMPILAN (hanya di layarmu)"
+local smokeBtn = button(10, 234, 300, 30, "ASAP", nil, P3)
+
+-- status selalu terlihat (di bawah semua tab)
+local statusLbl = label(424, 46, 12)
 
 local tab = make("TextButton", {
   Position = UDim2.new(1, -92, 0, 80), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
@@ -1418,6 +1443,9 @@ end)))
 table.insert(conns, shipBtn.MouseButton1Click:Connect(clicked(function()
   st.antiShip, st.shipDirty = not st.antiShip, true   -- disimpan di loop panel
 end)))
+for name, b in pairs(tabBtns) do
+  table.insert(conns, b.MouseButton1Click:Connect(clicked(function() st.tab, st.listOpen = name, false end)))
+end
 table.insert(conns, aimBtn.MouseButton1Click:Connect(clicked(function()
   st.aimMode, st.aimDirty = K.AIM_NEXT[st.aimMode or "auto"] or "auto", true   -- disimpan di loop panel
 end)))
@@ -1631,6 +1659,8 @@ task.spawn(function()
         listFrame.CanvasSize = UDim2.fromOffset(0, 8 + math.min(#list, K.LIST_ROWS) * 40)
         if #list == 0 then st.status = "Belum ada pemain lain yang punya plot." end
       end
+      for name, pg in pairs(pages) do pg.Visible = name == st.tab end
+      for name, b in pairs(tabBtns) do b.BackgroundColor3 = name == st.tab and C.go or C.btn end
       pickBtn.Text = st.picking and "BATAL" or "KLIK PETA"
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
       navyBtn.Text = "KAPAL: " .. ({ off = "OFF", cadangan = "CADANGAN", ikut = "IKUT SERANG" })[st.navyMode or "cadangan"]
