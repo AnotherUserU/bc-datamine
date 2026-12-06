@@ -44,6 +44,9 @@ local Placed = workspace:WaitForChild("PlacedRoads")
 
 local K = {
   PLAN_FILE = "bc_attack_plan.txt",
+  AIM_FILE = "bc_attack_sasaran.txt",
+  PHASE1_CUT = 0.20,       -- AUTO: AD+launcher dibagi 50/50 sampai 20% dari jumlah awal hancur, lalu gudang
+  AIM_NEXT = { auto = "aa", aa = "misil", misil = "mahal", mahal = "auto" },
   LOG_FILE = "bc_attack_log.txt",   -- kiriman volley, jawaban server, hasil antrean
   QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
   QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
@@ -492,7 +495,16 @@ local function makeAim()
       end
       local base = st.baseMil or (#ad + #la)
       local lists, phase
-      if base > 0 and #ad + #la > base * 0.5 then
+      local mode = st.aimMode or "auto"
+      if mode == "mahal" then
+        local byCost = table.clone(list)
+        table.sort(byCost, function(a, b) if a.cost ~= b.cost then return a.cost > b.cost end return a.name < b.name end)
+        lists, phase = { byCost }, ("TERMAHAL dulu (%d bangunan)"):format(#byCost)
+      elseif mode == "aa" then
+        lists, phase = { #ad > 0 and ad or list }, ("AA dulu (%d AD + radar)"):format(#ad)
+      elseif mode == "misil" then
+        lists, phase = { #la > 0 and la or list }, ("MISIL dulu (%d launcher)"):format(#la)
+      elseif base > 0 and #ad + #la > base * (1 - K.PHASE1_CUT) then
         lists, phase = {}, ("50/50 AD %d + launcher %d (awal %d)"):format(#ad, #la, base)
         if #ad > 0 then lists[#lists + 1] = ad end
         if #la > 0 then lists[#lists + 1] = la end
@@ -640,6 +652,12 @@ K.SHIP_PER_TARGET = 6      -- misil per kapal sekali tembak (1 Coastal = 6 tabun
 K.SHIP_COOLDOWN = 20       -- dtk sebelum kapal yang sama ditembak lagi
 K.SHIP_TICK = 1
 st.antiShip, st.shipRange = false, 1500
+pcall(function()
+  if isfile(K.AIM_FILE) then
+    local v = readfile(K.AIM_FILE):match("%a+")
+    if K.AIM_NEXT[v] then st.aimMode = v end
+  end
+end)
 pcall(function()
   if not isfile(K.SHIP_FILE) then return end
   local on, r = readfile(K.SHIP_FILE):match("^(%d)%s+(%d+)")
@@ -1263,7 +1281,7 @@ local C = {
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCAttack", false, 60
 local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(320, 578), UDim2.new(1, -332, 0, 60)
+frame.Size, frame.Position = UDim2.fromOffset(320, 610), UDim2.new(1, -332, 0, 60)
 frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
@@ -1338,6 +1356,7 @@ local repairBtn = button(162, 254, 148, 28, "AUTO REPAIR")
 local replyBtn = button(10, 286, 148, 28, "BALAS OTOMATIS")
 local camBtn = button(162, 286, 148, 28, "KAMERA KUNCI")
 local smokeBtn = button(10, 318, 112, 28, "ASAP")
+local aimBtn = button(10, 350, 300, 28, "SASARAN")
 local shipBtn = button(126, 318, 128, 28, "ANTI KAPAL")
 local shipBox = make("TextBox", {
   Position = UDim2.fromOffset(258, 318), Size = UDim2.fromOffset(52, 28), BackgroundColor3 = C.field,
@@ -1345,8 +1364,8 @@ local shipBox = make("TextBox", {
   Text = tostring(st.shipRange), PlaceholderText = "stud",
 })
 navyBtn.TextSize, repairBtn.TextSize, replyBtn.TextSize = 11, 11, 11
-local statusLbl = label(354, 58, 12)
-local logLbl = label(414, 156, 11, C.dim, Enum.Font.Code)
+local statusLbl = label(386, 58, 12)
+local logLbl = label(446, 156, 11, C.dim, Enum.Font.Code)
 
 local tab = make("TextButton", {
   Position = UDim2.new(1, -92, 0, 80), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
@@ -1398,6 +1417,9 @@ table.insert(conns, navyBtn.MouseButton1Click:Connect(clicked(function()
 end)))
 table.insert(conns, shipBtn.MouseButton1Click:Connect(clicked(function()
   st.antiShip, st.shipDirty = not st.antiShip, true   -- disimpan di loop panel
+end)))
+table.insert(conns, aimBtn.MouseButton1Click:Connect(clicked(function()
+  st.aimMode, st.aimDirty = K.AIM_NEXT[st.aimMode or "auto"] or "auto", true   -- disimpan di loop panel
 end)))
 table.insert(conns, smokeBtn.MouseButton1Click:Connect(clicked(function()
   st.fxMode, st.smokeDirty = K.FX_NEXT[st.fxMode] or "asap", true   -- dikerjakan di loop panel
@@ -1615,6 +1637,12 @@ task.spawn(function()
       camBtn.Text = "KAMERA KUNCI: " .. (st.camLock and "ON" or "OFF")
       smokeBtn.Text = ({ nyala = "EFEK: NYALA", asap = "ASAP: MATI", hilang = "MISIL: HILANG" })[st.fxMode]
       shipBtn.Text = "ANTI KAPAL: " .. (st.antiShip and "ON" or "OFF")
+      aimBtn.Text = "SASARAN: " .. ({ auto = "AUTO (AD+misil, lalu gudang)", aa = "AA DULU", misil = "MISIL DULU",
+        mahal = "TERMAHAL DULU" })[st.aimMode or "auto"]
+      if st.aimDirty then
+        st.aimDirty = false
+        pcall(writefile, K.AIM_FILE, st.aimMode or "auto")
+      end
       shipBtn.BackgroundColor3 = st.antiShip and C.go or C.btn
       local r = tonumber(shipBox.Text)
       if r and r >= 100 and r ~= st.shipRange then st.shipRange, st.shipDirty = math.floor(r), true end
