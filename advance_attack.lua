@@ -50,6 +50,7 @@ local K = {
   QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
   QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
   RESEND_MAX = 5,          -- kirim ulang yang belum keluar paling banyak 5 kali
+  PARALLEL = 3,            -- kiriman drone/cruise dipecah jadi 3 kiriman serentak (3 antrean peluncuran di server)
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
   BARRAGE_LIMIT = 99,      -- SASARAN per FireServer (launcher 2 tembakan dihitung 2)
   VOLLEY_MAX = 100,        -- batas server: proyektil per jendela
@@ -601,9 +602,10 @@ local function launchedSince(e, base)
   return (st.launched[l] or 0) > base.flights[l] or (l:GetAttribute("ReloadingUntil") or 0) ~= base.reload[l]
     or l:GetAttribute("MissileLoaded") == false
 end
-local function waitQueue(chunk, base)
+local function waitQueue(chunk, base, since)
   local t0, lastMove, lastDone = os.clock(), os.clock(), -1
-  local done, sawLock = 0, false
+  -- kunci yang terjadi sejak kiriman pertama baris ini (juga saat bagian PARALEL berikutnya masih dikirim)
+  local done, sawLock = 0, (st.volleyAt or -math.huge) >= (since or math.huge)
   while current() and running do
     done = 0
     for _, e in ipairs(chunk) do
@@ -627,7 +629,29 @@ local function waitQueue(chunk, base)
     tostring(st.waveNo or "?"), done, #chunk, os.clock() - t0, sawLock and " (sempat dikunci)" or "", #left))
   return left
 end
--- satu kiriman: kirim -> tunggu antrean habis -> yang tidak keluar dikirim ulang dulu (urutan baris tetap)
+-- launcher yang di server keluar satu per satu (drone & cruise, ~2/dtk per antrean): hanya ini yang dipecah PARALEL.
+-- Balistik sudah keluar hampir seketika; kalau ikut dipecah malah lebih sering kena kunci volley.
+local SLOW = {}
+for _, g in ipairs({ GROUP.shahed, GROUP.shahed236, GROUP.karrar, GROUP.cruise }) do
+  for _, t in ipairs(g) do SLOW[t] = true end
+end
+local function hasSlow(chunk)
+  for _, e in ipairs(chunk) do if SLOW[e.launcher:GetAttribute("RoadTemplateName")] then return true end end
+  return false
+end
+-- bagi entri ke k bagian dengan bobot proyektil kurang lebih sama (launcher 2 tembakan = 2)
+local function splitChunk(chunk, k)
+  local parts, load = {}, {}
+  for i = 1, math.max(1, math.min(k, #chunk)) do parts[i], load[i] = {}, 0 end
+  for _, e in ipairs(chunk) do
+    local best = 1
+    for i = 2, #parts do if load[i] < load[best] then best = i end end
+    parts[best][#parts[best] + 1] = e
+    load[best] = load[best] + (e.point2 and 2 or 1)
+  end
+  return parts
+end
+-- satu kiriman: kirim (PARALEL) -> tunggu antrean habis -> yang tidak keluar dikirim ulang dulu (urutan baris tetap)
 local function sendBarrage(entries, from, to)
   local chunk = {}
   for j = from, to do chunk[#chunk + 1] = entries[j] end
@@ -639,8 +663,17 @@ local function sendBarrage(entries, from, to)
       base.flights[e.launcher] = st.launched[e.launcher] or 0
       base.reload[e.launcher] = e.launcher:GetAttribute("ReloadingUntil") or 0
     end
-    if not sendAccepted(chunk, n) then break end
-    local left = waitQueue(chunk, base)
+    local refused, accepted, sentAt = {}, false, os.clock()
+    for _, part in ipairs(splitChunk(chunk, hasSlow(chunk) and K.PARALLEL or 1)) do
+      if sendAccepted(part, weightOf(part)) then
+        accepted = true
+      else
+        for _, e in ipairs(part) do refused[#refused + 1] = e end
+      end
+    end
+    if not accepted then break end
+    local left = waitQueue(chunk, base, sentAt)
+    for _, e in ipairs(refused) do left[#left + 1] = e end   -- tidak diterima server = belum meluncur
     sent = sent + n - weightOf(left)
     if #left > 0 and round <= K.RESEND_MAX then
       note(("G%s: %d launcher tidak meluncur, kirim ulang"):format(tostring(st.waveNo or "?"), #left))
