@@ -49,7 +49,6 @@ local K = {
   LOG_FILE = "bc_attack_log.txt",   -- kiriman volley, jawaban server, hasil antrean
   QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
   QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
-  RESEND_MAX = 5,          -- kirim ulang yang belum keluar paling banyak 5 kali
   PARALLEL = 3,            -- kiriman drone/cruise dipecah jadi 3 kiriman serentak (3 antrean peluncuran di server)
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
   BARRAGE_LIMIT = 99,      -- SASARAN per FireServer (launcher 2 tembakan dihitung 2)
@@ -652,34 +651,55 @@ local function splitChunk(chunk, k)
   return parts
 end
 -- satu kiriman: kirim (PARALEL) -> tunggu antrean habis -> yang tidak keluar dikirim ulang dulu (urutan baris tetap)
-local function sendBarrage(entries, from, to)
+local function sendBarrage(entries, from, to, final)
   local chunk = {}
   for j = from, to do chunk[#chunk + 1] = entries[j] end
-  local sent = 0
-  for round = 1, K.RESEND_MAX + 1 do
-    if #chunk == 0 or not (current() and running) then break end
-    local n, base = weightOf(chunk), { flights = {}, reload = {} }
-    for _, e in ipairs(chunk) do
-      base.flights[e.launcher] = st.launched[e.launcher] or 0
-      base.reload[e.launcher] = e.launcher:GetAttribute("ReloadingUntil") or 0
-    end
-    local refused, accepted, sentAt = {}, false, os.clock()
-    for _, part in ipairs(splitChunk(chunk, hasSlow(chunk) and K.PARALLEL or 1)) do
-      if sendAccepted(part, weightOf(part)) then
-        accepted = true
-      else
-        for _, e in ipairs(part) do refused[#refused + 1] = e end
-      end
-    end
-    if not accepted then break end
-    local left = waitQueue(chunk, base, sentAt)
-    for _, e in ipairs(refused) do left[#left + 1] = e end   -- tidak diterima server = belum meluncur
-    sent = sent + n - weightOf(left)
-    if #left > 0 and round <= K.RESEND_MAX then
-      note(("G%s: %d launcher tidak meluncur, kirim ulang"):format(tostring(st.waveNo or "?"), #left))
-    end
-    chunk = left
+  if #chunk == 0 or not (current() and running) then return 0 end
+  local n, base = weightOf(chunk), { flights = {}, reload = {} }
+  for _, e in ipairs(chunk) do
+    base.flights[e.launcher] = st.launched[e.launcher] or 0
+    base.reload[e.launcher] = e.launcher:GetAttribute("ReloadingUntil") or 0
   end
+  local refused, sentAt = {}, os.clock()
+  for _, part in ipairs(splitChunk(chunk, hasSlow(chunk) and K.PARALLEL or 1)) do
+    if not sendAccepted(part, weightOf(part)) then
+      for _, e in ipairs(part) do refused[#refused + 1] = e end
+    end
+  end
+  local left = (#refused < #chunk) and waitQueue(chunk, base, sentAt) or {}
+  for _, e in ipairs(refused) do left[#left + 1] = e end   -- tidak diterima server = belum meluncur
+  if #left > 0 then
+    if final then
+      note(("%d launcher tetap tidak meluncur, dilewati"):format(#left))
+    else
+      -- jangan menahan baris berikut: ditembak sesudah baris hyper (atau di akhir putaran)
+      st.tail = st.tail or {}
+      for _, e in ipairs(left) do st.tail[#st.tail + 1] = e end
+      note(("G%s: %d launcher tidak meluncur, ditembak sesudah hypersonic"):format(tostring(st.waveNo or "?"), #left))
+    end
+  end
+  return n - weightOf(left)
+end
+-- tembak sekali semua yang tadi gagal keluar (dibagi per 99); gagal lagi = dilewati
+local function fireTail()
+  local list = {}
+  for _, e in ipairs(st.tail or {}) do
+    if e.launcher.Parent and launcherReady(e.launcher) then list[#list + 1] = e end
+  end
+  st.tail = {}
+  if #list == 0 then return 0 end
+  st.waveNo = "ulang"
+  flog(("ULANG %d launcher yang tadi gagal keluar"):format(#list))
+  local sent, i = 0, 1
+  while i <= #list and current() and running do
+    local j, sum = i, 0
+    while j <= #list and sum + (list[j].point2 and 2 or 1) <= K.BARRAGE_LIMIT do
+      sum, j = sum + (list[j].point2 and 2 or 1), j + 1
+    end
+    sent = sent + sendBarrage(list, i, j - 1, true)
+    i = j
+  end
+  note(("ULANG: %d proyektil yang tadi gagal keluar"):format(sent))
   return sent
 end
 -- ===== ANTI KAPAL: kapal musuh masuk jarak -> Coastal (Yakhont) / ASBM langsung ditembak =====
@@ -980,6 +1000,7 @@ local function runPlan(waves, gap)
   repeat
     round = round + 1
     local fired, used, carry = 0, {}, {}   -- used: launcher yang sudah dipakai di putaran ini
+    st.tail = {}                           -- yang gagal keluar putaran ini (ditembak sesudah baris hyper)
     for i, wave in ipairs(waves) do
       enemyGone()
       if not (current() and running) then break end
@@ -991,13 +1012,15 @@ local function runPlan(waves, gap)
       if phase then note(("G%d sasaran: %s"):format(i, phase)) end
       local sent
       sent, carry = fireWave(i, wave, aim, used, carry, i == #waves)
-      -- anti kapal tepat sesudah semua hypersonic keluar
+      -- sesudah semua hypersonic keluar: yang tadi gagal keluar, lalu anti kapal
       local hyperLine = false
       for _, part in ipairs(wave.parts) do if part.hyper then hyperLine = true end end
+      if hyperLine and current() and running then sent = sent + fireTail() end
       if hyperLine and st.antiShip and current() and running then pcall(antiShipTick, true) end
       fired = fired + sent
       if sent > 0 and (i < #waves or st.loop) then task.wait(gap) end
     end
+    if current() and running then fired = fired + fireTail() end   -- tanpa baris hyper / gagal sesudahnya
     if st.loop and fired == 0 and current() and running then
       st.status = ("Putaran %d: semua launcher reload, tunggu %d dtk..."):format(round, K.IDLE_WAIT)
       task.wait(K.IDLE_WAIT)
