@@ -1,7 +1,7 @@
 -- Build and Conquer: HAPUS launcher missile NON-Prancis milik sendiri (ASBM, Heavy MRBM, Coastal, Cluster BM).
 -- INTERNAL (Potassium). Tidak menyentuh launcher Prancis, AA, drone, atau gedung lain.
 -- Panel: jumlah per jenis, tombol HAPUS (klik 2x dalam 4 detik). Thread: tombol hanya mengubah bendera.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_HAPUSMISIL then pcall(G.BC_HAPUSMISIL.stop) end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

@@ -15,7 +15,7 @@
 --     yang makin panjang. Gedung yang butuh steel menunggu sampai stok steel cukup.
 -- Remote sama dengan game: BuildPlacementRemotes.PlaceBatch (gedung) dan PlaceRoad (tarikan jalan).
 -- Log: bc_bpbuild_log.txt. Alt (bisa diganti di judul panel) = buka/tutup panel. Jalankan ulang = versi lama berhenti.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

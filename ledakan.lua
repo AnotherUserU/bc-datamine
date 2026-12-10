@@ -2,7 +2,7 @@
 -- Tiap gudang militer / penyimpanan hancur (milik siapa pun yang termuat): catat gedung di sekitarnya yang rusak atau
 -- hancur 0,5 detik sebelum s/d 4 detik sesudahnya, jarak tepi-ke-tepi, isi gudang, dan rudal yang jatuh di dekat situ.
 -- Gedung yang rusak TANPA rudal jatuh di dekatnya = kandidat korban chain reaction. Hasil: bc_ledakan.txt
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_LEDAKAN then pcall(G.BC_LEDAKAN.stop) end
 local RS = game:GetService("ReplicatedStorage")

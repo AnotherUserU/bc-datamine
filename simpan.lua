@@ -1,5 +1,5 @@
 -- Build and Conquer: simpan seluruh plot ke JSON (READ ONLY). Hasil: bc_plot_<waktu>.json di folder workspace executor.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local Http, lp = game:GetService("HttpService"), game:GetService("Players").LocalPlayer
 local plot for _, p in ipairs(workspace.Plots:GetChildren()) do if p:IsA("BasePart") and p:GetAttribute("OwnerUserId") == lp.UserId then plot = p end end
 local function N(t) game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Simpan plot", Text = t, Duration = 15 }) end

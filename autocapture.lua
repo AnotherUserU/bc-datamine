@@ -11,7 +11,7 @@
 -- Jalankan ulang = versi lama berhenti sendiri (tidak perlu rejoin). Penanda versi aktif disimpan sebagai
 -- ATRIBUT di folder GUI (instance dipakai bersama semua eksekusi, getgenv/_G belum tentu): tiap loop/handler
 -- mengecek atribut itu; berganti = berhenti. Panel lama juga dihapus.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

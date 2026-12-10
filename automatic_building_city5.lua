@@ -10,7 +10,7 @@
 -- stud (aman dari snap grid server), semua dalam 4 stud dari jalan.
 -- Memakai remote yang sama dengan tombol Place di game (BuildPlacementRemotes.PlaceBatch).
 -- Log: bc_build_log.txt. Jalankan ulang = versi lama berhenti.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_BUILDER then pcall(G.BC_BUILDER.stop) G.BC_BUILDER = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

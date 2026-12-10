@@ -8,7 +8,7 @@
 --   bc_footprint.txt : nama | template | harga | A x B stud | A/2 x B/2 jalan | raw X x Z | sumber
 --   bc_stats.txt     : nama | template | harga | steel | level | listrik | pekerja | air | jalan | ... | efek
 -- Bangunan yang sudah tercatat dilewati (bisa dicicil). Jalankan ulang = versi lama berhenti.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

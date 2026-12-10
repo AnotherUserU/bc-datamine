@@ -3,7 +3,7 @@
 -- 2. Tombol TES BANGUN: pasang 1 jalan + 1 rumah di tengah chunk awal lewat remote game yang sama dengan
 --    tombol Place (BuildPlacementRemotes.PlaceBatch), lalu catat jawaban server. Biaya: jalan $10 + rumah $50.
 -- Kirim isi bc_build_probe.txt (folder workspace executor) supaya auto build bisa dibuat dengan format yang benar.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_BUILDPROBE then pcall(G.BC_BUILDPROBE.stop) G.BC_BUILDPROBE = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

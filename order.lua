@@ -16,7 +16,7 @@ function LOAD.notify(text)
   pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Auto Order", Text = text, Duration = 15 }) end)
 end
 LOAD.step("dimuat, GameId " .. tostring(game.GameId))
-if game.GameId ~= 10757247806 then LOAD.notify("Bukan di Build and Conquer (client lain?).") return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then LOAD.notify("Bukan di Build and Conquer (client lain?).") return end
 local function main()
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do

@@ -9,7 +9,7 @@
 -- langsung dikirim sebagai barrage berikutnya, baru lanjut ke baris di bawahnya.
 -- ULANG ON (default): habis baris terakhir balik ke baris pertama, terus sampai BERHENTI ditekan.
 -- Tombol "-" menyembunyikan panel sampai hilang total; munculkan lagi dengan Alt (atau tombol pilihan user).
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

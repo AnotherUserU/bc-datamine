@@ -9,7 +9,7 @@
 -- Tombol: Insert = sembunyikan panel, "=" = MARK, "-" = scan ulang, Numpad1.. = on/off kategori.
 -- Jalankan ulang = versi lama berhenti sendiri (tidak perlu rejoin): stop() lama dipanggil, panel + label lama
 -- dihapus, dan loop/handler mengecek token RUN; token berganti = berhenti.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

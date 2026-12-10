@@ -5,7 +5,7 @@
 -- satu file per sesi, jadi log lama tidak tertimpa. Aman untuk auto-execute: hanya jalan di Build and Conquer
 -- dan menunggu game selesai dimuat. Jalankan lagi = logger lama dimatikan dulu.
 local GAME_ID, OUT_DIR, FLUSH_EVERY, MAX_DEPTH = 10757247806, "bccombat", 5, 4
-if game.GameId ~= GAME_ID then return end
+if game.GameId ~= GAME_ID and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

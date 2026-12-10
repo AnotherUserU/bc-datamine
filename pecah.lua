@@ -5,7 +5,7 @@
 -- COBA 1 = satu langkah lalu berhenti. Kalau gedung pindah ke titik yang salah, langsung berhenti. PVP harus mati.
 -- Setelah selesai semua: bc_blueprint.json diganti versi pecah (yang lama dicadangkan), supaya builder tidak mengembalikan.
 -- Thread: tombol hanya mengubah bendera; panel diperbarui thread panel; pemindahan di thread kerja. Log: bc_pecah_log.txt
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_PECAH then pcall(G.BC_PECAH.stop) G.BC_PECAH = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

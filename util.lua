@@ -2,7 +2,7 @@
 -- Tiap script mendaftar di G.BC_RELOAD. Kalau terputus (mis. 277 / kick idle): coba masuk lagi terus-menerus, bergantian
 -- server yang sama / server lain. Setelah masuk, script yang tadi terdaftar dijalankan lagi lewat queueonteleport.
 -- Tidak rejoin kalau akun dibuka di perangkat lain (supaya tidak rebutan) atau pesan errornya bukan putus koneksi.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_UTIL then pcall(G.BC_UTIL.stop) G.BC_UTIL = nil end
 local RUN_ID = ("%04x"):format(math.random(0, 0xffff))

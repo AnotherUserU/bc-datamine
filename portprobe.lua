@@ -1,7 +1,7 @@
 -- Build and Conquer: ukur berapa stud port / drydock / desalination yang BENAR-BENAR ada di darat. READ ONLY.
 -- Membaca bangunan yang sudah berdiri milik SEMUA pemain. Tidak memasang / menghapus apa pun.
 -- Output: bc_port_probe.txt (folder workspace executor)
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local Players, RS = game:GetService("Players"), game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer
 local Placed, Plots = workspace:WaitForChild("PlacedRoads"), workspace:WaitForChild("Plots")

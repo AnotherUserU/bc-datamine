@@ -8,7 +8,7 @@
 --   3. NORMAL LAGI 1 menit: kamera kembali, menghitung lagi
 -- Cakupan = dari rudal yang dicegat pada fase itu, berapa % yang info peluncurannya kita terima.
 -- Hasil di panel + file bc_loadtest.txt. Jalankan ulang = versi lama berhenti.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_LOADTEST then pcall(G.BC_LOADTEST.stop) G.BC_LOADTEST = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

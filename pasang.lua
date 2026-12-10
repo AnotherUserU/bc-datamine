@@ -4,7 +4,7 @@
 -- (area misil yang sama, jauh dari gudang). Lahan kosong dicek di game dengan ukuran model asli (GetPartBoundsInBox).
 -- Pemasangan memakai remote yang sama dengan game/builder: BuildPlacementRemotes.PlaceBatch {t, p, r}.
 -- COBA 1 = pasang satu saja lalu berhenti (lihat dulu). JALAN = sisanya. Jawaban server dicatat ke bc_pasang_log.txt.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_PASANG then pcall(G.BC_PASANG.stop) G.BC_PASANG = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")

@@ -4,7 +4,7 @@
 -- (peluang 0,01% per kandidat, 5 kandidat per shuffle -> rata-rata ~2000 shuffle / ~50.000 PP).
 -- PP bertambah tiap 30 dtk (maks 500), jadi script menunggu PP cukup lalu shuffle lagi. Anti-AFK ikut aktif.
 -- Jalankan ulang = versi lama berhenti sendiri (atribut BCShuffleRun di folder GUI).
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

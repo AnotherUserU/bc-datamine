@@ -5,7 +5,7 @@
 -- membaca variabel biasa. Error render ditampilkan di panel (tidak disembunyikan).
 -- Jalankan ulang = versi lama (termasuk script ESP/capture/shuffle terpisah) berhenti sendiri.
 -- Tombol: Alt (bisa diganti di judul panel) = sembunyikan panel, "=" = MARK rudal, "-" = muat + scan ulang ESP.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 -- auto rejoin: daftarkan script ini + muat util.lua sekali (lihat util.lua)
 do
   local G = (getgenv and getgenv()) or _G

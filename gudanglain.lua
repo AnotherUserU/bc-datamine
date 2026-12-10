@@ -1,5 +1,5 @@
 -- Build and Conquer: cek apakah isi gudang pemain lain terlihat. INTERNAL, READ ONLY. Hasil: bc_gudanglain.txt
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local P = game:GetService("Players")
 local by = {}
 for _, m in ipairs(workspace:WaitForChild("PlacedRoads"):GetChildren()) do
