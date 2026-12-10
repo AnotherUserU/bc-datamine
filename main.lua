@@ -2,7 +2,7 @@
 -- Tiap script bisa dimuat / dihentikan sendiri, atau dicentang lalu MUAT YANG DIPILIH. Pilihan disimpan.
 -- Thread tombol di Potassium kehilangan izin menyentuh panel, dan script yang dimuat dari thread itu ikut gagal. Jadi
 -- tombol hanya menulis permintaan; pemuatan dilakukan thread utama, tiap script di thread-nya sendiri.
-if game.GameId ~= 10757247806 then return end
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_MAIN then pcall(G.BC_MAIN.stop) G.BC_MAIN = nil end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
@@ -16,7 +16,7 @@ local UIS = game:GetService("UserInputService")
 
 local K = {
   -- versi script yang dimuat (commit), supaya tidak kena cache 5 menit GitHub. "main" = selalu yang terbaru.
-  REF = "ce95fe9c584ca0056a9c47521232cc8394c3b958",
+  REF = "43cc6a833341ea8427ff0a90b1961253cfc4afab",
   BASE = "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/",
   PICK_FILE = "bc_main_pick.txt",
   TIMEOUT = 25,            -- detik sampai script dianggap gagal muncul
