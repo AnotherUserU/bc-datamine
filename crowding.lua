@@ -1,21 +1,43 @@
--- Build and Conquer: penanda crowding (rumah/apartemen yang menempel) memakai rumus Wellbeing milik game.
--- READ ONLY: hanya menggambar penanda lokal di workspace, tidak mengirim apa pun ke server.
--- Jalankan sekali = nyala, jalankan lagi = mati.
+-- Build and Conquer: crowding marker (homes/apartments that touch) using the game's own Wellbeing formula.
+-- READ ONLY: only draws local markers in workspace, sends nothing to the server.
+-- Run once = on, run again = off.
+-- Language: English by default. For Indonesian, run this first:  getgenv().BCCrowdLang = "id"
 --
--- Rumus game: kotak rumah = batas X/Z dunia semua part model (selalu lurus dengan sumbu dunia),
--- diperbesar 0,3 stud. Tiap rumah lain milikmu yang tersentuh = -3, maksimal -12.
--- Karena kotaknya selalu lurus, bangunan yang diputar dapat kotak lebih besar dari bangunannya
--- (persegi miring 45 derajat = 1,41x), jadi bisa kena penalti walau di layar ada celah.
+-- Game formula: home box = world X/Z bounds of every part in the model (always aligned to the world axes),
+-- grown by 0.3 studs. Each other home of yours it touches = -3, at most -12.
+-- Because the box is always axis-aligned, a rotated building gets a box larger than the building
+-- (a square at 45 degrees = 1.41x), so it can be penalised even with a visible gap.
 --
--- Tampilan:
---   isi berwarna  = tapak asli bangunan (ikut rotasi)
---   garis tepi    = kotak yang dipakai game untuk menghitung
---   MERAH         = benar-benar menempel (tapak asli bersentuhan)
---   UNGU          = kena hanya karena miring (tapak asli tidak bersentuhan, kotak game bersentuhan)
---   label         = penalti dari rumus game + rinciannya
+-- Display:
+--   filled shape = real footprint of the building (follows rotation)
+--   outline      = the box the game uses for the calculation
+--   RED          = really touching (real footprints touch)
+--   PURPLE       = penalised only because it is rotated (footprints apart, game boxes touch)
+--   label        = penalty from the game formula + breakdown
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
 local G = getgenv()
+local TEXTS = {
+  en = {
+    off = "bc_crowding: off",
+    on = "bc_crowding: on. Red = really touching, purple = only because rotated. Run again to turn off.",
+    disabled = "bc_crowding: Wellbeing.Enabled = false on this server, the game does not use the crowding penalty. Markers are still drawn.",
+    real = "%d really touching",
+    tilt = "%d only because rotated %.0f°",
+    penalty = "-%d happiness",
+    summary = "bc_crowding: %d homes, %d penalised (%d only because rotated), effect on city happiness %.2f (phase %.0f%%)",
+  },
+  id = {
+    off = "bc_crowding: mati",
+    on = "bc_crowding: nyala. Merah = nempel beneran, ungu = hanya karena miring. Jalankan lagi untuk mematikan.",
+    disabled = "bc_crowding: Wellbeing.Enabled = false di server ini, penalti crowding tidak dipakai game. Penanda tetap digambar.",
+    real = "%d nempel beneran",
+    tilt = "%d karena miring %.0f°",
+    penalty = "-%d happiness",
+    summary = "bc_crowding: %d rumah, %d kena penalti (%d di antaranya hanya karena miring), efek ke happiness kota %.2f (phase %.0f%%)",
+  },
+}
+local T = TEXTS[G.BCCrowdLang] or TEXTS.en
 local FOLDER_NAME = "BCCrowdingMarks"
 local function clearMarks()
   local old = workspace:FindFirstChild(FOLDER_NAME)
@@ -24,7 +46,7 @@ end
 if G.BCCrowdRun then
   G.BCCrowdRun = nil
   clearMarks()
-  print("bc_crowding: mati")
+  print(T.off)
   return
 end
 clearMarks()
@@ -48,11 +70,11 @@ local COLOR_REAL = Color3.fromRGB(235, 50, 40)
 local COLOR_TILT = Color3.fromRGB(170, 80, 255)
 
 if not Wellbeing.Enabled then
-  warn("bc_crowding: Wellbeing.Enabled = false di server ini, penalti crowding tidak dipakai game. Penanda tetap digambar.")
+  warn(T.disabled)
 end
 
--- ===== geometri =====
--- tapak asli: part DetailBounds (ada di semua rumah), kalau tidak ada pakai GetBoundingBox model
+-- ===== geometry =====
+-- real footprint: the DetailBounds part (every home has one), otherwise the model's GetBoundingBox
 local function footprintOf(model)
   local bounds = model:FindFirstChild("DetailBounds")
   local cf, size
@@ -71,7 +93,7 @@ local function footprintOf(model)
   }
 end
 
--- dua persegi panjang miring bersentuhan? (separating axis); a diperbesar gap seperti rumus game
+-- do two rotated rectangles touch? (separating axis); a is grown by gap like the game formula
 local function footprintsTouch(a, b, gap)
   local axes = { { a.ux, a.uz }, { a.vx, a.vz }, { b.ux, b.uz }, { b.vx, b.vz } }
   local dx, dz = b.x - a.x, b.z - a.z
@@ -84,12 +106,12 @@ local function footprintsTouch(a, b, gap)
   return true
 end
 
--- sama dengan uji tumpang-tindih di Wellbeing (batas ikut dihitung)
+-- same overlap test as Wellbeing (touching edges count)
 local function boxesTouch(a, b)
   return a.minX <= b.maxX and b.minX <= a.maxX and a.minZ <= b.maxZ and b.minZ <= a.maxZ
 end
 
--- ===== data rumah =====
+-- ===== home data =====
 local function collectHomes()
   local homes = {}
   for model, template in pairs(OwnedPlacements.Models()) do
@@ -107,7 +129,7 @@ local function collectHomes()
   return homes
 end
 
--- tetangga yang tersentuh kotak game, dipisah: menempel beneran vs hanya karena miring
+-- neighbours touched by the game box, split into really touching vs only because rotated
 local function neighbours(home, homes)
   local grown = Wellbeing.Grow(home.bounds, Wellbeing.CrowdGap)
   local real, tilt = 0, 0
@@ -119,7 +141,7 @@ local function neighbours(home, homes)
   return real, tilt
 end
 
--- ===== gambar =====
+-- ===== drawing =====
 local function flatPart(folder, cf, sizeX, sizeZ, color, transparency)
   local part = Instance.new("Part")
   part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch, part.CastShadow = true, false, false, false, false
@@ -143,9 +165,9 @@ end
 
 local function labelText(home, penalty, real, tilt)
   local parts = {}
-  if real > 0 then parts[#parts + 1] = ("%d nempel beneran"):format(real) end
-  if tilt > 0 then parts[#parts + 1] = ("%d karena miring %.0f°"):format(tilt, home.foot.tilt) end
-  return ("-%d happiness\n%s"):format(penalty, table.concat(parts, ", "))
+  if real > 0 then parts[#parts + 1] = T.real:format(real) end
+  if tilt > 0 then parts[#parts + 1] = T.tilt:format(tilt, home.foot.tilt) end
+  return T.penalty:format(penalty) .. "\n" .. table.concat(parts, ", ")
 end
 
 local function mark(folder, home, penalty, real, tilt)
@@ -172,7 +194,7 @@ local function mark(folder, home, penalty, real, tilt)
   gui.Parent = fill
 end
 
--- ===== hitung + gambar ulang =====
+-- ===== calculate + redraw =====
 local function refresh()
   local homes = collectHomes()
   local index = Wellbeing.BuildIndex(homes)
@@ -181,7 +203,7 @@ local function refresh()
   local crowded, tiltOnly, popAll, weighted = 0, 0, 0, 0
   for _, home in ipairs(homes) do
     local _, parts = Wellbeing.ScoreHome(home.bounds, home.item, index, home.model)
-    local penalty = -(parts.crowding or 0) -- angka resmi dari rumus game
+    local penalty = -(parts.crowding or 0) -- official number from the game formula
     local pop = math.max(home.item.effects and home.item.effects.population or 0, 0)
     popAll = popAll + pop
     weighted = weighted - penalty * pop
@@ -196,8 +218,7 @@ local function refresh()
   folder.Parent = workspace
   local phase = Wellbeing.PhaseScale(lp:GetAttribute(Wellbeing.PhaseStartAttribute))
   local cityEffect = popAll > 0 and weighted / popAll * phase or 0
-  return ("bc_crowding: %d rumah, %d kena penalti (%d di antaranya hanya karena miring), efek ke happiness kota %.2f (phase %.0f%%)")
-    :format(#homes, crowded, tiltOnly, cityEffect, phase * 100)
+  return T.summary:format(#homes, crowded, tiltOnly, cityEffect, phase * 100)
 end
 
 local dirty = true
@@ -219,4 +240,4 @@ task.spawn(function()
   end
   conn:Disconnect()
 end)
-print("bc_crowding: nyala. Merah = nempel beneran, ungu = hanya karena miring. Jalankan lagi untuk mematikan.")
+print(T.on)
