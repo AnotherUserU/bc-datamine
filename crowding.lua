@@ -67,7 +67,8 @@ local function mark(folder, home, penalty)
   part.Color = color
   part.Transparency = 0.55
   part.Size = Vector3.new(math.max(b.maxX - b.minX, 0.2), 0.2, math.max(b.maxZ - b.minZ, 0.2))
-  part.CFrame = CFrame.new((b.minX + b.maxX) / 2, home.model:GetPivot().Position.Y + MARK_HEIGHT, (b.minZ + b.maxZ) / 2)
+  local boxCf, boxSize = home.model:GetBoundingBox()
+  part.CFrame = CFrame.new((b.minX + b.maxX) / 2, boxCf.Position.Y - boxSize.Y / 2 + MARK_HEIGHT, (b.minZ + b.maxZ) / 2)
   local gui = Instance.new("BillboardGui")
   gui.Size = UDim2.fromOffset(120, 26)
   gui.StudsOffset = Vector3.new(0, 4, 0)
@@ -86,12 +87,32 @@ local function mark(folder, home, penalty)
   part.Parent = folder
 end
 
+-- diagnosa: kenapa kotak rumah sebesar itu (part paling lebar menentukan batas kotak)
+local DEBUG_FILE, DEBUG_MAX_HOMES, DEBUG_TOP_PARTS = "bc_crowding_debug.txt", 40, 3
+local function debugLines(home, penalty)
+  local b = home.bounds
+  local parts = {}
+  for _, d in ipairs(home.model:GetDescendants()) do
+    if d:IsA("BasePart") then parts[#parts + 1] = d end
+  end
+  table.sort(parts, function(x, y) return math.max(x.Size.X, x.Size.Z) > math.max(y.Size.X, y.Size.Z) end)
+  local _, extents = home.model:GetBoundingBox()
+  local out = { ("%s [%s] crowding -%d | kotak rumus %.1f x %.1f | GetBoundingBox %.1f x %.1f | %d part")
+    :format(home.model.Name, tostring(home.item.displayName), penalty, b.maxX - b.minX, b.maxZ - b.minZ, extents.X, extents.Z, #parts) }
+  for i = 1, math.min(DEBUG_TOP_PARTS, #parts) do
+    local p = parts[i]
+    out[#out + 1] = ("    %s [%s] size %.1f x %.1f x %.1f transparency %.2f pos %.0f,%.0f")
+      :format((p:GetFullName():gsub("^Workspace%.PlacedRoads%.", "")), p.ClassName, p.Size.X, p.Size.Y, p.Size.Z, p.Transparency, p.Position.X, p.Position.Z)
+  end
+  return table.concat(out, "\n")
+end
+
 local function refresh()
   local homes = collectHomes()
   local index = Wellbeing.BuildIndex(homes)
   local folder = Instance.new("Folder")
   folder.Name = FOLDER_NAME
-  local crowded, popAll, weighted = 0, 0, 0
+  local crowded, popAll, weighted, debug = 0, 0, 0, {}
   for _, home in ipairs(homes) do
     local _, parts = Wellbeing.ScoreHome(home.bounds, home.item, index, home.model)
     local penalty = -(parts.crowding or 0)
@@ -101,10 +122,12 @@ local function refresh()
     if penalty > 0 then
       crowded = crowded + 1
       mark(folder, home, penalty)
+      if #debug < DEBUG_MAX_HOMES then debug[#debug + 1] = debugLines(home, penalty) end
     end
   end
   clearMarks()
   folder.Parent = workspace
+  pcall(writefile, DEBUG_FILE, table.concat(debug, "\n") .. "\n")
   local phase = Wellbeing.PhaseScale(lp:GetAttribute(Wellbeing.PhaseStartAttribute))
   local cityEffect = popAll > 0 and weighted / popAll * phase or 0
   return ("bc_crowding: %d rumah, %d kena penalti, efek ke happiness kota %.2f (phase %.0f%%)")
