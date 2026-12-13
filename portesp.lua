@@ -5,8 +5,11 @@
 --
 -- Line colours (game rule for "open water": below sea level AND not river/lake water):
 --   BLUE   = open sea        YELLOW = river/lake water (ships cannot use it)        RED = land
--- A port the server marks "blocked" gets a red label. The usual cause is red or yellow on the line
--- before it reaches blue: the pier faces land, a river or a closed lagoon instead of the open sea.
+-- Thin centre line = straight out from the port. Two side lines = edges of the ship lane (as wide and
+-- long as the channel the port dredges). Other buildings inside that lane (and bridges) get a white box.
+-- A port the server marks "blocked" gets a red label. Possible causes the ESP can show: red or yellow on
+-- any of the three lines before open sea, or another building (pier, port, bridge) in the lane.
+-- The server makes the final call; it may check things the client cannot see.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
 local G = getgenv()
@@ -24,6 +27,10 @@ local TEXTS = {
     lakeAt = "river/lake water at %d studs",
     noSea = "no open sea within %d studs",
     summary = "bc_portesp: %d ports, %d blocked",
+    leftEdge = "lane left edge: %s",
+    rightEdge = "lane right edge: %s",
+    laneClear = "lane %dx%d studs: clear water",
+    inLane = "in lane: %s",
   },
   id = {
     off = "bc_portesp: mati",
@@ -38,6 +45,10 @@ local TEXTS = {
     lakeAt = "air sungai/danau di %d stud",
     noSea = "tidak ada laut terbuka dalam %d stud",
     summary = "bc_portesp: %d port, %d blocked",
+    leftEdge = "tepi kiri jalur: %s",
+    rightEdge = "tepi kanan jalur: %s",
+    laneClear = "jalur %dx%d stud: air bersih",
+    inLane = "di jalur: %s",
   },
 }
 local T = TEXTS[G.BCPortLang] or TEXTS.en
@@ -60,6 +71,7 @@ G.BCPortRun = RUN_ID
 local RS = game:GetService("ReplicatedStorage")
 local lp = game:GetService("Players").LocalPlayer
 local TradeCatalog = require(RS:WaitForChild("TradeCatalog"))
+local BuildCatalog = require(RS:WaitForChild("BuildCatalog"))
 local OwnedPlacements = require(RS:WaitForChild("OwnedPlacements"))
 local PlotUtil = require(RS:WaitForChild("PlotUtil"))
 local IslandPads = require(RS:WaitForChild("IslandPads"))
@@ -70,6 +82,11 @@ local REFRESH_SECONDS = 5
 local STEP = 4            -- island cell size
 local MAX_DISTANCE = 400  -- how far out the line is checked
 local LINE_WIDTH = 1.2
+local EDGE_WIDTH = 0.6
+local DEFAULT_LANE_HALF = 12  -- ports without dredge data
+local DEFAULT_LANE_EXTRA = 40 -- lane length past the pier head for ports without dredge data
+local LANE_QUERY_HEIGHT = 80
+local MAX_OBSTACLE_NAMES = 3
 local LINE_HEIGHT = 1.5
 local COLORS = {
   sea = Color3.fromRGB(60, 160, 255),
@@ -92,7 +109,7 @@ local function outsidePlot(plot, worldPos)
   return math.abs(localPos.X) > plot.Size.X / 2 or math.abs(localPos.Z) > plot.Size.Z / 2
 end
 
-local function bar(folder, from, to, y, color)
+local function bar(folder, from, to, y, color, width)
   local mid = (from + to) / 2
   local length = (to - from).Magnitude
   if length < 0.1 then return end
@@ -101,42 +118,105 @@ local function bar(folder, from, to, y, color)
   part.Material = Enum.Material.Neon
   part.Color = color
   part.Transparency = 0.2
-  part.Size = Vector3.new(LINE_WIDTH, 0.3, length)
+  part.Size = Vector3.new(width, 0.3, length)
   part.CFrame = CFrame.lookAt(Vector3.new(mid.X, y, mid.Z), Vector3.new(to.X, y, to.Z))
   part.Parent = folder
 end
 
--- walk out from the port; draw merged segments; return a short diagnosis
-local function traceLine(folder, ground, plot, model)
-  local pivot = model:GetPivot()
-  local look = Vector3.new(pivot.LookVector.X, 0, pivot.LookVector.Z).Unit
-  local origin = Vector3.new(pivot.Position.X, 0, pivot.Position.Z)
-  local y = pivot.Position.Y + LINE_HEIGHT
+-- walk out from origin along look; draw merged coloured segments; return problem text (or nil) and first sea distance
+local function trace(folder, ground, plot, origin, look, y, maxDistance, width)
   local segStart, segKind = origin, nil
   local seenWater, firstSea, problem = false, nil, nil
   local distance = 0
-  while distance <= MAX_DISTANCE do
+  while distance <= maxDistance do
     local pos = origin + look * distance
     if outsidePlot(plot, pos) then break end
     local kind = classify(ground, plot, pos)
     if kind ~= segKind then
-      if segKind then bar(folder, segStart, pos, y, COLORS[segKind]) end
+      if segKind then bar(folder, segStart, pos, y, COLORS[segKind], width) end
       segStart, segKind = pos, kind
     end
     if kind ~= "land" then seenWater = true end
     if kind == "sea" and not firstSea then firstSea = distance end
-    if not problem and seenWater and not firstSea then
-      if kind == "lake" then problem = T.lakeAt:format(distance) end
+    if not problem and seenWater and not firstSea and kind == "lake" then
+      problem = T.lakeAt:format(distance)
     end
     if not problem and firstSea and kind ~= "sea" then
       problem = (kind == "land" and T.landAt or T.lakeAt):format(distance)
     end
     distance = distance + STEP
   end
-  if segKind then bar(folder, segStart, origin + look * math.min(distance, MAX_DISTANCE), y, COLORS[segKind]) end
+  if segKind then bar(folder, segStart, origin + look * math.min(distance, maxDistance), y, COLORS[segKind], width) end
+  return problem, firstSea
+end
+
+local function portFrame(model)
+  local pivot = model:GetPivot()
+  local look = Vector3.new(pivot.LookVector.X, 0, pivot.LookVector.Z).Unit
+  return Vector3.new(pivot.Position.X, 0, pivot.Position.Z), look, pivot.Position.Y + LINE_HEIGHT
+end
+
+local function centreLine(folder, ground, plot, model)
+  local origin, look, y = portFrame(model)
+  local problem, firstSea = trace(folder, ground, plot, origin, look, y, MAX_DISTANCE, LINE_WIDTH)
   if problem then return problem end
   if firstSea then return T.openAt:format(firstSea) end
   return T.noSea:format(MAX_DISTANCE)
+end
+
+-- the PlacedRoads model a part belongs to
+local function placedModelOf(part)
+  local node = part
+  while node and node.Parent ~= PlacedRoads do node = node.Parent end
+  return node
+end
+
+-- other buildings inside the lane box (piers, other ports, bridges over water)
+local function laneObstacles(folder, ground, plot, model, origin, look, y, halfWidth, length)
+  local params = OverlapParams.new()
+  params.FilterType = Enum.RaycastFilterType.Include
+  params.FilterDescendantsInstances = { PlacedRoads }
+  local centre = origin + look * (length / 2)
+  local boxCf = CFrame.lookAt(Vector3.new(centre.X, y, centre.Z), Vector3.new(centre.X + look.X, y, centre.Z + look.Z))
+  local found, names = {}, {}
+  for _, part in ipairs(workspace:GetPartBoundsInBox(boxCf, Vector3.new(halfWidth * 2, LANE_QUERY_HEIGHT, length), params)) do
+    local other = placedModelOf(part)
+    if other and other ~= model and not found[other] then
+      found[other] = true
+      local pos = other:GetPivot().Position
+      local template = other:GetAttribute("RoadTemplateName") or (other.Name:gsub("^Placed", ""))
+      local item = BuildCatalog.GetItemByTemplateName(template)
+      local isRoad = item ~= nil and item.kind == "Road"
+      -- any building in the lane counts; roads only where they cross water (bridges)
+      if not isRoad or classify(ground, plot, Vector3.new(pos.X, 0, pos.Z)) ~= "land" then
+        local box = Instance.new("SelectionBox")
+        box.Adornee = other
+        box.Color3 = Color3.new(1, 1, 1)
+        box.LineThickness = 0.15
+        box.Parent = folder
+        if #names < MAX_OBSTACLE_NAMES then names[#names + 1] = (other.Name:gsub("^Placed", "")) end
+      end
+    end
+  end
+  return names
+end
+
+local function laneCheck(folder, ground, plot, model, template)
+  local origin, look, y = portFrame(model)
+  local item = BuildCatalog.GetItemByTemplateName(template)
+  local dredge = item and type(item.islandCoast) == "table" and item.islandCoast.dredge or nil
+  local halfWidth = dredge and dredge.side or DEFAULT_LANE_HALF
+  local length = dredge and dredge.reach or (TradeCatalog.Ports[template].dockOff + DEFAULT_LANE_EXTRA)
+  local side = Vector3.new(-look.Z, 0, look.X)
+  local lines = {}
+  local leftProblem = trace(folder, ground, plot, origin - side * halfWidth, look, y, length, EDGE_WIDTH)
+  local rightProblem = trace(folder, ground, plot, origin + side * halfWidth, look, y, length, EDGE_WIDTH)
+  if leftProblem then lines[#lines + 1] = T.leftEdge:format(leftProblem) end
+  if rightProblem then lines[#lines + 1] = T.rightEdge:format(rightProblem) end
+  local names = laneObstacles(folder, ground, plot, model, origin, look, y, halfWidth, length)
+  if #names > 0 then lines[#lines + 1] = T.inLane:format(table.concat(names, ", ")) end
+  if #lines == 0 then lines[1] = T.laneClear:format(halfWidth * 2, length) end
+  return lines
 end
 
 local function label(folder, model, lines, color)
@@ -147,7 +227,7 @@ local function label(folder, model, lines, color)
   anchor.Size = Vector3.new(0.2, 0.2, 0.2)
   anchor.CFrame = CFrame.new(boxCf.Position + Vector3.new(0, boxSize.Y / 2 + 3, 0))
   local gui = Instance.new("BillboardGui")
-  gui.Size = UDim2.fromOffset(260, 46)
+  gui.Size = UDim2.fromOffset(280, 18 * #lines + 10)
   gui.AlwaysOnTop = true
   gui.MaxDistance = 1500
   local text = Instance.new("TextLabel")
@@ -184,8 +264,9 @@ local function refresh()
       ports = ports + 1
       local s = statusById[tostring(model:GetAttribute("PlacementId"))]
       if s == "blocked" then blocked = blocked + 1 end
-      local diagnosis = traceLine(folder, ground, plot, model)
-      label(folder, model, { (s and T.status[s]) or T.unknown, diagnosis }, s == "blocked" and COLOR_BAD or COLOR_OK)
+      local lines = { (s and T.status[s]) or T.unknown, centreLine(folder, ground, plot, model) }
+      for _, line in ipairs(laneCheck(folder, ground, plot, model, template)) do lines[#lines + 1] = line end
+      label(folder, model, lines, s == "blocked" and COLOR_BAD or COLOR_OK)
     end
   end
   clearMarks()
