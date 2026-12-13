@@ -2,7 +2,8 @@
 -- A polluter (Industrial building, Coal/Nuclear power plant, Desalination) upsets every home of yours whose box
 -- touches its zone: NEAR zone = its box grown 100 studs (-35 happiness), FAR zone = grown 200 studs (-12).
 -- Steelworks: 30 / 60 studs. Zones are axis-aligned boxes, like the crowding rule.
--- Shows: zone outlines (red near, orange far) for polluters that hit homes, a label per polluter
+-- Shows: zone outlines (red near, orange far) for polluters that hit homes, a grey label on safe polluters,
+-- a label per polluter
 -- (homes hit, nearest home in studs, how many studs further it must move to be clear), and a dot on each
 -- home hit (red = -35, orange = -12). Writes the ranked list to bc_polusi.txt (move the top ones first).
 -- READ ONLY. Run once = on, run again = off. Indonesian text: getgenv().BCPolLang = "id" first.
@@ -11,11 +12,13 @@ if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return en
 local G = getgenv()
 local TEXTS = {
   en = { off = "bc_pollution: off", on = "bc_pollution: on. Red = near zone (-35), orange = far zone (-12). Run again to turn off.",
-    label = "%s\n%d homes -35, %d homes -12\nnearest home %d studs, move %d more", clear = "%s: no homes in range",
+    label = "%s\n%d homes -35, %d homes -12\nnearest home %d studs, move %d more", clear = "%s\nsafe: nearest home %d studs",
+    counts = "homes %d | polluters %d | polluters hitting homes %d",
     summary = "bc_pollution: %d polluters, %d hit homes; %d homes -35, %d homes -12 (list in bc_polusi.txt)",
     header = "rank | building | position x,z | homes -35 | homes -12 | residents hit | nearest home studs | move studs to clear" },
   id = { off = "bc_pollution: mati", on = "bc_pollution: nyala. Merah = zona dekat (-35), oranye = zona jauh (-12). Jalankan lagi untuk mematikan.",
-    label = "%s\n%d rumah -35, %d rumah -12\nrumah terdekat %d stud, geser %d lagi", clear = "%s: tidak ada rumah dalam jangkauan",
+    label = "%s\n%d rumah -35, %d rumah -12\nrumah terdekat %d stud, geser %d lagi", clear = "%s\naman: rumah terdekat %d stud",
+    counts = "rumah %d | bangunan polusi %d | yang kena rumah %d",
     summary = "bc_pollution: %d bangunan polusi, %d kena rumah; %d rumah -35, %d rumah -12 (daftar di bc_polusi.txt)",
     header = "urutan | bangunan | posisi x,z | rumah -35 | rumah -12 | penghuni kena | rumah terdekat (stud) | geser (stud) supaya aman" },
 }
@@ -51,6 +54,7 @@ local DOT_SIZE = 3
 local OUT_FILE = "bc_polusi.txt"
 local COLOR_NEAR = Color3.fromRGB(235, 50, 40)
 local COLOR_FAR = Color3.fromRGB(255, 160, 40)
+local COLOR_SAFE = Color3.fromRGB(170, 175, 185)
 
 local function flatPart(folder, cf, sizeX, sizeZ, color, transparency)
   local part = Instance.new("Part")
@@ -96,7 +100,7 @@ local function label(folder, model, text, color)
   local gui = Instance.new("BillboardGui")
   gui.Size = UDim2.fromOffset(230, 52)
   gui.AlwaysOnTop = true
-  gui.MaxDistance = 1500
+  gui.MaxDistance = 2500
   local t = Instance.new("TextLabel")
   t.Size = UDim2.fromScale(1, 1)
   t.BackgroundColor3 = Color3.new(0, 0, 0)
@@ -159,6 +163,10 @@ local function refresh()
       local move = math.max(0, math.ceil(p.farRange - nearest + 1))
       label(folder, p.model, T.label:format(name, near, far, math.floor(nearest), move), near > 0 and COLOR_NEAR or COLOR_FAR)
       rows[#rows + 1] = { name = name, x = pos.X, z = pos.Z, near = near, far = far, residents = residents, nearest = nearest, move = move }
+    else
+      -- show safe polluters too, in grey, so an empty screen never means "not working"
+      label(folder, p.model, T.clear:format(name, nearest == math.huge and -1 or math.floor(nearest)), COLOR_SAFE)
+      rows[#rows + 1] = { name = name, x = pos.X, z = pos.Z, near = 0, far = 0, residents = 0, nearest = nearest, move = 0 }
     end
   end
   local homesNear, homesFar = 0, 0
@@ -175,7 +183,7 @@ local function refresh()
     if a.residents ~= b.residents then return a.residents > b.residents end
     return a.near > b.near
   end)
-  local out = { T.header }
+  local out = { T.counts:format(#homes, #polluters, hitting), T.header }
   for i, r in ipairs(rows) do
     out[#out + 1] = ("%d | %s | %.0f,%.0f | %d | %d | %d | %.0f | %d"):format(i, r.name, r.x, r.z, r.near, r.far, r.residents, r.nearest, r.move)
   end

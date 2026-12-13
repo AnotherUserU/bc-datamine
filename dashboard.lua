@@ -1,6 +1,8 @@
 -- Build and Conquer: production dashboard. What your city makes and uses per minute, read the same way the
 -- game's own City Stats panel does (attributes on your buildings), plus money and units measured over the
--- last 60 seconds. READ ONLY: sends nothing to the server.
+-- last 60 seconds. "Income rate" = the game's own net per payout (Finance panel) x payouts per minute;
+-- "Measured" = real change of your cash (includes trade income and everything you spend).
+-- READ ONLY: sends nothing to the server.
 -- Run once = on, run again = off. Indonesian text: run  getgenv().BCDashLang = "id"  first.
 -- Drag the panel by its title. RightControl hides/shows it.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
@@ -10,7 +12,8 @@ local TEXTS = {
   en = {
     title = "City dashboard (per minute)",
     off = "bc_dashboard: off", on = "bc_dashboard: on (RightControl = hide/show, run again = off)",
-    money = "MONEY", cash = "Cash", measured = "Measured", perCycle = "Per payday", upkeep = "Upkeep",
+    money = "MONEY", cash = "Cash", measured = "Measured", rate = "Income rate", netPay = "net per payday",
+    breakdown = "gross $%s %s bonus, -$%s crime/war, -$%s cap, -$%s upkeep, -$%s fleet",
     nextPay = "Next payday", passive = "Passive taper", lost = "Lost (apartments/offices)",
     resources = "RESOURCES  stock / cap   +made  -used  =net", units = "UNITS MADE (last 60 s)",
     none = "  nothing yet", waiting = "collecting data...", sec = "%ds",
@@ -18,7 +21,8 @@ local TEXTS = {
   id = {
     title = "Dashboard kota (per menit)",
     off = "bc_dashboard: mati", on = "bc_dashboard: nyala (RightControl = sembunyi/tampil, jalankan lagi = mati)",
-    money = "UANG", cash = "Kas", measured = "Terukur", perCycle = "Per gajian", upkeep = "Perawatan",
+    money = "UANG", cash = "Kas", measured = "Terukur", rate = "Rate income", netPay = "bersih per gajian",
+    breakdown = "kotor $%s %s bonus, -$%s crime/perang, -$%s cap, -$%s rawat, -$%s armada",
     nextPay = "Gajian berikutnya", passive = "Potongan pasif", lost = "Hilang (apartemen/kantor)",
     resources = "SUMBER DAYA  stok / kap   +buat  -pakai  =bersih", units = "UNIT DIBUAT (60 dtk terakhir)",
     none = "  belum ada", waiting = "mengumpulkan data...", sec = "%d dtk",
@@ -41,7 +45,7 @@ G.BCDashRun = RUN_ID
 
 local REFRESH_SECONDS = 2
 local WINDOW_SECONDS = 60
-local PANEL_WIDTH = 430
+local PANEL_WIDTH = 470
 local LINE_HEIGHT = 15
 local TOGGLE_KEY = Enum.KeyCode.RightControl
 
@@ -52,7 +56,7 @@ gui.ResetOnSpawn = false
 gui.DisplayOrder = 50
 local frame = Instance.new("Frame")
 frame.Size = UDim2.fromOffset(PANEL_WIDTH, 120)
-frame.Position = UDim2.fromOffset(20, 200)
+frame.Position = UDim2.fromOffset(40, 200)
 frame.BackgroundColor3 = Color3.fromRGB(18, 22, 30)
 frame.BackgroundTransparency = 0.1
 frame.BorderSizePixel = 0
@@ -110,6 +114,10 @@ task.spawn(function()
   local OwnedPlacements = require(RS:WaitForChild("OwnedPlacements"))
   local IndustryUpgrades = require(RS:WaitForChild("IndustryUpgrades"))
   local WeaponOrders = require(RS:WaitForChild("WeaponOrders"))
+  local ZoneModifiers = require(RS:WaitForChild("ZoneModifiers"))
+  local ProgressionConfig = require(RS:WaitForChild("ProgressionConfig"))
+  local Wellbeing = require(RS:WaitForChild("Wellbeing"))
+  local CYCLE_SECONDS = require(RS:WaitForChild("CurrencyPacks")).CycleSeconds or 30
 
   -- same rows as the game's City Stats > Resources page
   local RESOURCES = {
@@ -190,6 +198,39 @@ task.spawn(function()
     return sum
   end
 
+  local function stat(name)
+    local stats = lp:FindFirstChild("leaderstats")
+    local value = stats and stats:FindFirstChild(name)
+    return value and num(value.Value) or 0
+  end
+
+  -- the game's own "NET PER PAYOUT" (FinanceWindow.readFinances): passive income after bonuses, crime,
+  -- war weariness and the passive cap, minus building and fleet upkeep. Trade and industry sales are paid
+  -- separately when a ship loads, so they are not in here (they show up in "Measured").
+  local function finances()
+    local residences = math.floor(stat("Population") * (math.max(stat("Happiness"), 0) / 100 + 1)) + stat("ResidenceIncomeBonus")
+    local shops = stat("ShopIncome")
+    local upkeep = math.max(num(lp:GetAttribute("MaintenancePerCycle")), 0)
+    local airport = math.max(math.floor(num(lp:GetAttribute("AirportIncomePerCycle"))), 0)
+    local rail = math.max(math.floor(num(lp:GetAttribute("RailIncomePerCycle"))), 0)
+    local gross = residences + shops + airport + rail
+    local capture = math.clamp(tonumber(lp:GetAttribute("CaptureIncomeMultiplier")) or 1, 1, 1.2)
+    local boosted = gross * ZoneModifiers.WithFaction(lp, "Money") * capture
+    local crimeShare = Wellbeing.Enabled and math.clamp(num(lp:GetAttribute("CrimeIncomeLoss")), 0, 0.9) or 0
+    local afterCrime = boosted * (1 - crimeShare)
+    local afterWar = afterCrime * math.clamp(tonumber(lp:GetAttribute("WarIncomeMultiplier")) or 1, 0.5, 1)
+    local level = math.max(tonumber(lp:GetAttribute("HighestCityLevel")) or 1, 1)
+    local fleet = math.max(math.floor(num(lp:GetAttribute("FleetUpkeepPerCycle"))), 0)
+    local blocked = num(lp:GetAttribute("CombatLogIncomeBlockedUntil")) > workspace:GetServerTimeNow()
+    local paid = math.floor(ProgressionConfig.TaperIncome(afterWar, level, blocked and 0 or upkeep + fleet))
+    local capped = math.max(math.floor(afterWar) - paid, 0)
+    if blocked then upkeep, fleet, capped, paid = 0, 0, 0, 0 end
+    return {
+      gross = gross, boost = boosted - gross, crime = boosted - afterCrime, war = afterCrime - afterWar,
+      capped = capped, upkeep = upkeep, fleet = fleet, net = paid - upkeep - fleet,
+    }
+  end
+
   local function cash()
     local stats = lp:FindFirstChild("leaderstats")
     local money = stats and stats:FindFirstChild("Money")
@@ -229,8 +270,11 @@ task.spawn(function()
       add("<b>" .. T.money .. "</b>")
       local perMin = span > 5 and (last.cash - first.cash) / span * 60 or 0
       add(("  %-13s $%s"):format(T.cash, fmt(last.cash)))
+      local f = finances()
+      local rateColor = f.net >= 0 and "#7ee08a" or "#ff7a6e"
+      add(('  %-13s <font color="%s">%s/min</font>  (%s %s/%ds)'):format(T.rate, rateColor, signed(f.net * 60 / CYCLE_SECONDS), T.netPay, signed(f.net), CYCLE_SECONDS))
+      add(("  %s"):format(T.breakdown:format(fmt(f.gross), signed(f.boost), fmt(f.crime + f.war), fmt(f.capped), fmt(f.upkeep), fmt(f.fleet))))
       add(("  %-13s %s/min (%s)"):format(T.measured, signed(perMin), T.sec:format(math.floor(span))))
-      add(("  %-13s $%s   %s $%s"):format(T.perCycle, fmt(num(lp:GetAttribute("IncomePerCycle"))), T.upkeep, fmt(num(lp:GetAttribute("MaintenancePerCycle")))))
       local nextAt = num(lp:GetAttribute("NextIncomeAt")) - workspace:GetServerTimeNow()
       add(("  %-13s %s   %s x%.2f"):format(T.nextPay, T.sec:format(math.max(0, math.floor(nextAt))), T.passive, num(lp:GetAttribute("PassiveIncomeTaper"))))
       local lost = num(lp:GetAttribute("ApartmentIncomeLost")) + num(lp:GetAttribute("OfficeIncomeLost"))
