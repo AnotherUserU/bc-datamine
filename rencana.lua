@@ -1,5 +1,6 @@
 -- Build and Conquer: show or build a plan file (bc_rencana.json in the executor workspace).
--- Plan format: { shops = { {t, u, v, r}, ... }, trees = { ... } }  u = x + 1024, v = z + 1024 in plot space.
+-- Plan format: { shops/trees/buildings = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
+-- u = x + 1024, v = z + 1024 in plot space. Markers (ports) are only shown, never placed: use the game's coast snap.
 -- Mode (set before running):
 --   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label. Run again = hide.
 --   getgenv().BCPlanMode = "pasang" places them with the game's own PlaceBatch remote (same format as
@@ -78,10 +79,10 @@ if MODE == "lihat" then
     local part = Instance.new("Part")
     part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
     part.Material = Enum.Material.Neon
-    part.Color = e.t == "Cypress Tree" and Color3.fromRGB(90, 230, 120) or Color3.fromRGB(255, 210, 60)
-    part.Transparency = 0.35
     local isTree = e.t == "Cypress Tree"
-    part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(3, 3, 5)
+    part.Color = isTree and Color3.fromRGB(90, 230, 120) or (e.t == "StripMall" and Color3.fromRGB(255, 210, 60) or Color3.fromRGB(255, 140, 40))
+    part.Transparency = 0.35
+    part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
     part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
     local gui = Instance.new("BillboardGui")
     gui.Size = UDim2.fromOffset(120, 22)
@@ -99,6 +100,33 @@ if MODE == "lihat" then
     label.Parent = gui
     gui.Parent = part
     part.Parent = folder
+  end
+  -- port markers: tall column at the coast point, placed by hand with the game's coast snap
+  for _, m in ipairs(plan.markers or {}) do
+    local pos = toWorld(m.u, m.v)
+    local pole = Instance.new("Part")
+    pole.Anchored, pole.CanCollide, pole.CanQuery, pole.CanTouch = true, false, false, false
+    pole.Material = Enum.Material.Neon
+    pole.Color = m.t == "ContainerTerminal" and Color3.fromRGB(0, 230, 255) or Color3.fromRGB(255, 60, 255)
+    pole.Transparency = 0.3
+    pole.Size = Vector3.new(3, 40, 3)
+    pole.CFrame = CFrame.new(pos + Vector3.new(0, 20, 0))
+    local gui = Instance.new("BillboardGui")
+    gui.Size = UDim2.fromOffset(210, 40)
+    gui.StudsOffset = Vector3.new(0, 24, 0)
+    gui.AlwaysOnTop = true
+    gui.MaxDistance = 3000
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 0.3
+    label.BackgroundColor3 = Color3.new(0, 0, 0)
+    label.TextColor3 = pole.Color
+    label.Font = Enum.Font.GothamBold
+    label.TextScaled = true
+    label.Text = ("%s here\nface %s (place by hand)"):format(m.t == "ContainerTerminal" and "Container Port" or "Shipyard Drydock", tostring(m.facing))
+    label.Parent = gui
+    gui.Parent = pole
+    pole.Parent = folder
   end
   folder.Parent = workspace
   G.BCPlanShown = true
