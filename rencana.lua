@@ -1,5 +1,6 @@
 -- Build and Conquer: show or build a plan file (bc_rencana.json in the executor workspace).
--- Plan format: { services/shops/trees/buildings = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
+-- New roads (roads_new) are shown as white guide lines: draw them by hand first, the factories next to them need a road.
+-- Plan format: { services/shops/trees/buildings/factories = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
 -- u = x + 1024, v = z + 1024 in plot space. Markers (ports) are only shown, never placed: use the game's coast snap.
 -- Mode (set before running):
 --   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label. Run again = hide.
@@ -40,7 +41,7 @@ if not plot then
 end
 
 local entries = {}
-for _, group in ipairs({ "services", "shops", "trees", "buildings" }) do
+for _, group in ipairs({ "services", "shops", "trees", "buildings", "factories" }) do
   for _, e in ipairs(plan[group] or {}) do entries[#entries + 1] = e end
 end
 
@@ -80,7 +81,7 @@ if MODE == "lihat" then
     part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
     part.Material = Enum.Material.Neon
     local isTree = e.t == "Cypress Tree"
-    local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255) }
+    local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255), StandardFactory = Color3.fromRGB(200, 120, 255) }
     part.Color = isTree and Color3.fromRGB(90, 230, 120) or colors[e.t] or Color3.fromRGB(255, 140, 40)
     part.Transparency = 0.35
     part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
@@ -101,6 +102,21 @@ if MODE == "lihat" then
     label.Parent = gui
     gui.Parent = part
     part.Parent = folder
+  end
+  -- new road guide lines: draw these roads by hand in the game first (the script cannot place island roads)
+  for _, r in ipairs(plan.roads_new or {}) do
+    local a, b = toWorld(r.from[1], r.from[2]), toWorld(r.to[1], r.to[2])
+    local mid, length = (a + b) / 2, (b - a).Magnitude
+    if length > 0.1 then
+      local line = Instance.new("Part")
+      line.Anchored, line.CanCollide, line.CanQuery, line.CanTouch = true, false, false, false
+      line.Material = Enum.Material.Neon
+      line.Color = Color3.new(1, 1, 1)
+      line.Transparency = 0.2
+      line.Size = Vector3.new(2, 0.4, length)
+      line.CFrame = CFrame.lookAt(mid + Vector3.new(0, 0.5, 0), b + Vector3.new(0, 0.5, 0))
+      line.Parent = folder
+    end
   end
   -- port markers: tall column at the coast point, placed by hand with the game's coast snap
   for _, m in ipairs(plan.markers or {}) do
