@@ -20,8 +20,9 @@ if workspace.StreamingEnabled and workspace:FindFirstChild("Plots") then
   for _, plot in ipairs(workspace.Plots:GetChildren()) do
     local ok, c = pcall(function() return plot:IsA("BasePart") and plot.Position or plot:GetPivot().Position end)
     if ok then
-      for _, dx in ipairs({ -200, 0, 200 }) do
-        for _, dz in ipairs({ -200, 0, 200 }) do
+      local step = plot:IsA("BasePart") and plot.Size.X / 3 or 200 -- 600 plot -> 200, island 2048 -> ~683
+      for _, dx in ipairs({ -step, 0, step }) do
+        for _, dz in ipairs({ -step, 0, step }) do
           pcall(lp.RequestStreamAroundAsync, lp, c + Vector3.new(dx, 0, dz), 10)
         end
       end
