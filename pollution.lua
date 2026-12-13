@@ -2,7 +2,8 @@
 -- A polluter (Industrial building, Coal/Nuclear power plant, Desalination) upsets every home of yours whose box
 -- touches its zone: NEAR zone = its box grown 100 studs (-35 happiness), FAR zone = grown 200 studs (-12).
 -- Steelworks: 30 / 60 studs. Zones are axis-aligned boxes, like the crowding rule.
--- Shows: zone outlines (red near, orange far) for polluters that hit homes, a grey label on safe polluters,
+-- Zones are SQUARES on purpose: the game tests "box touches box", so a circle would hide the corners.
+-- Shows: zone outlines (red near, orange far) for polluters that hit homes, grey zones + label on safe ones,
 -- a label per polluter
 -- (homes hit, nearest home in studs, how many studs further it must move to be clear), and a dot on each
 -- home hit (red = -35, orange = -12). Writes the ranked list to bc_polusi.txt (move the top ones first).
@@ -55,6 +56,7 @@ local OUT_FILE = "bc_polusi.txt"
 local COLOR_NEAR = Color3.fromRGB(235, 50, 40)
 local COLOR_FAR = Color3.fromRGB(255, 160, 40)
 local COLOR_SAFE = Color3.fromRGB(170, 175, 185)
+local COLOR_SAFE_NEAR = Color3.fromRGB(120, 125, 135)
 
 local function flatPart(folder, cf, sizeX, sizeZ, color, transparency)
   local part = Instance.new("Part")
@@ -164,7 +166,10 @@ local function refresh()
       label(folder, p.model, T.label:format(name, near, far, math.floor(nearest), move), near > 0 and COLOR_NEAR or COLOR_FAR)
       rows[#rows + 1] = { name = name, x = pos.X, z = pos.Z, near = near, far = far, residents = residents, nearest = nearest, move = move }
     else
-      -- show safe polluters too, in grey, so an empty screen never means "not working"
+      -- show safe polluters too, in grey, with their zones, so an empty screen never means "not working"
+      local y = baseY(p.model)
+      outline(folder, Wellbeing.Grow(p.bounds, p.farRange), y, COLOR_SAFE)
+      outline(folder, Wellbeing.Grow(p.bounds, p.nearRange), y + 0.05, COLOR_SAFE_NEAR)
       label(folder, p.model, T.clear:format(name, nearest == math.huge and -1 or math.floor(nearest)), COLOR_SAFE)
       rows[#rows + 1] = { name = name, x = pos.X, z = pos.Z, near = 0, far = 0, residents = 0, nearest = nearest, move = 0 }
     end
