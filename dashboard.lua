@@ -11,6 +11,8 @@ local G = getgenv()
 local TEXTS = {
   en = {
     title = "City dashboard (per minute)",
+    city = "CITY", level = "Highest level", pop = "population", mainland = "Mainland rare metals",
+    houses = "Residents in houses", apartments = "in apartments",
     off = "bc_dashboard: off", on = "bc_dashboard: on (RightControl = hide/show, run again = off)",
     money = "MONEY", cash = "Cash", measured = "Measured", rate = "Income rate", netPay = "net per payday",
     breakdown = "gross $%s %s bonus, -$%s crime/war, -$%s cap, -$%s upkeep, -$%s fleet",
@@ -20,6 +22,8 @@ local TEXTS = {
   },
   id = {
     title = "Dashboard kota (per menit)",
+    city = "KOTA", level = "Level tertinggi", pop = "penduduk", mainland = "Rare metals mainland",
+    houses = "Penghuni rumah", apartments = "di apartemen",
     off = "bc_dashboard: mati", on = "bc_dashboard: nyala (RightControl = sembunyi/tampil, jalankan lagi = mati)",
     money = "UANG", cash = "Kas", measured = "Terukur", rate = "Rate income", netPay = "bersih per gajian",
     breakdown = "kotor $%s %s bonus, -$%s crime/perang, -$%s cap, -$%s rawat, -$%s armada",
@@ -267,6 +271,13 @@ task.spawn(function()
       local lines = {}
       local function add(s) lines[#lines + 1] = s end
 
+      -- city level progress (BuildCatalog.CityLevels: L4 = 10,000 people + 2,500 in houses + 150 rare metals
+      -- from the mainland once; L5 = 20,000 people; a level once reached is kept)
+      local mainland = lp:GetAttribute("MainlandGateMet") == true and "OK" or ("%d/150"):format(num(lp:GetAttribute("MainlandRareDelivered")))
+      add("<b>" .. T.city .. "</b>")
+      add(("  %s %d (%s %d)   %s %s"):format(T.level, num(lp:GetAttribute("HighestCityLevel")), T.pop, stat("Population"), T.mainland, mainland))
+      add(("  %s %d   %s %d"):format(T.houses, num(lp:GetAttribute("HouseResidents")), T.apartments, num(lp:GetAttribute("ApartmentResidents"))))
+      add("")
       add("<b>" .. T.money .. "</b>")
       local perMin = span > 5 and (last.cash - first.cash) / span * 60 or 0
       add(("  %-13s $%s"):format(T.cash, fmt(last.cash)))
