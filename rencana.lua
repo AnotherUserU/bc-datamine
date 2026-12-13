@@ -1,0 +1,154 @@
+-- Build and Conquer: show or build a plan file (bc_rencana.json in the executor workspace).
+-- Plan format: { shops = { {t, u, v, r}, ... }, trees = { ... } }  u = x + 1024, v = z + 1024 in plot space.
+-- Mode (set before running):
+--   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label. Run again = hide.
+--   getgenv().BCPlanMode = "pasang" places them with the game's own PlaceBatch remote (same format as
+--                                   the game's build tool) and logs the server's answer to bc_rencana_log.txt.
+-- Placing spends money (shops $1,600, trees $8). Check the preview first.
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
+
+local G = getgenv()
+local MODE = G.BCPlanMode == "pasang" and "pasang" or "lihat"
+local PLAN_FILE, LOG_FILE = "bc_rencana.json", "bc_rencana_log.txt"
+local FOLDER_NAME = "BCRencanaMarks"
+local BATCH_LIMIT = 64          -- entries per PlaceBatch, same as the game
+local REPLY_TIMEOUT = 20        -- seconds to wait for the server's answer per batch
+local RETRY_LIMIT = 8           -- "placing too fast" retries, same as the game
+local GROUND_RAY = 300
+
+local RS = game:GetService("ReplicatedStorage")
+local Http = game:GetService("HttpService")
+local lp = game:GetService("Players").LocalPlayer
+local PlotUtil = require(RS:WaitForChild("PlotUtil"))
+local BuildCatalog = require(RS:WaitForChild("BuildCatalog"))
+
+local function clearMarks()
+  local old = workspace:FindFirstChild(FOLDER_NAME)
+  if old then old:Destroy() end
+end
+
+local okRead, plan = pcall(function() return Http:JSONDecode(readfile(PLAN_FILE)) end)
+if not okRead or type(plan) ~= "table" then
+  warn("bc_rencana: cannot read " .. PLAN_FILE)
+  return
+end
+local plot = PlotUtil.GetOwnedPlot(lp.UserId)
+if not plot then
+  warn("bc_rencana: you have no plot on this server")
+  return
+end
+
+local entries = {}
+for _, group in ipairs({ "shops", "trees", "buildings" }) do
+  for _, e in ipairs(plan[group] or {}) do entries[#entries + 1] = e end
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+local function groundAt(pos)
+  local exclude = { workspace:WaitForChild("PlacedRoads") }
+  if lp.Character then exclude[#exclude + 1] = lp.Character end
+  local marks = workspace:FindFirstChild(FOLDER_NAME)
+  if marks then exclude[#exclude + 1] = marks end
+  rayParams.FilterDescendantsInstances = exclude
+  local hit = workspace:Raycast(pos + Vector3.new(0, GROUND_RAY / 2, 0), Vector3.new(0, -GROUND_RAY, 0), rayParams)
+  return hit and hit.Position.Y or (plot.Position.Y + plot.Size.Y / 2)
+end
+
+local function toWorld(u, v)
+  local p = plot.CFrame:PointToWorldSpace(Vector3.new(u - plot.Size.X / 2, 0, v - plot.Size.Z / 2))
+  return Vector3.new(p.X, groundAt(p), p.Z)
+end
+
+if MODE == "lihat" then
+  if G.BCPlanShown then
+    G.BCPlanShown = nil
+    clearMarks()
+    print("bc_rencana: preview hidden")
+    return
+  end
+  clearMarks()
+  local folder = Instance.new("Folder")
+  folder.Name = FOLDER_NAME
+  local cost = 0
+  for _, e in ipairs(entries) do
+    local item = BuildCatalog.GetItemByTemplateName(e.t)
+    cost += item and item.cost or 0
+    local pos = toWorld(e.u, e.v)
+    local part = Instance.new("Part")
+    part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+    part.Material = Enum.Material.Neon
+    part.Color = e.t == "Cypress Tree" and Color3.fromRGB(90, 230, 120) or Color3.fromRGB(255, 210, 60)
+    part.Transparency = 0.35
+    local isTree = e.t == "Cypress Tree"
+    part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(3, 3, 5)
+    part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
+    local gui = Instance.new("BillboardGui")
+    gui.Size = UDim2.fromOffset(120, 22)
+    gui.StudsOffset = Vector3.new(0, 4, 0)
+    gui.AlwaysOnTop = true
+    gui.MaxDistance = 800
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromScale(1, 1)
+    label.BackgroundTransparency = 0.3
+    label.BackgroundColor3 = Color3.new(0, 0, 0)
+    label.TextColor3 = part.Color
+    label.Font = Enum.Font.GothamBold
+    label.TextScaled = true
+    label.Text = (item and item.displayName or e.t)
+    label.Parent = gui
+    gui.Parent = part
+    part.Parent = folder
+  end
+  folder.Parent = workspace
+  G.BCPlanShown = true
+  print(("bc_rencana: preview of %d buildings, total cost $%d. Run with BCPlanMode = \"pasang\" to build."):format(#entries, cost))
+  return
+end
+
+-- ===== pasang =====
+clearMarks()
+G.BCPlanShown = nil
+local Remotes = RS:WaitForChild("BuildPlacementRemotes")
+local PlaceBatch, RoadPlaced = Remotes:WaitForChild("PlaceBatch"), Remotes:WaitForChild("RoadPlaced")
+local log = { "bc_rencana " .. os.date("%Y-%m-%d %H:%M:%S") .. " | " .. #entries .. " entries" }
+local reply = {}
+local conn = RoadPlaced.OnClientEvent:Connect(function(template, count, _, batchId, ok, reason)
+  if batchId then reply[batchId] = { template = template, count = count, ok = ok, reason = reason } end
+end)
+
+local serial = 0
+local function sendBatch(batch)
+  for attempt = 1, RETRY_LIMIT do
+    serial += 1
+    local id = "bc_rencana:" .. serial
+    PlaceBatch:FireServer(batch, id)
+    local deadline = os.clock() + REPLY_TIMEOUT
+    while not reply[id] and os.clock() < deadline do task.wait(0.05) end
+    local r = reply[id]
+    if not r then return false, "no answer from server" end
+    if r.reason == "Placing too fast, wait a moment" or r.reason == "Still placing the last batch" then
+      task.wait(1 + attempt)
+    else
+      return r.ok ~= false, tostring(r.reason or ""), r.count
+    end
+  end
+  return false, "still too fast after retries"
+end
+
+local batch, placedOk, failed = {}, 0, 0
+local function flush()
+  if #batch == 0 then return end
+  local ok, reason, count = sendBatch(batch)
+  log[#log + 1] = ("batch of %d: ok=%s count=%s reason=%s"):format(#batch, tostring(ok), tostring(count), reason)
+  if ok then placedOk += #batch else failed += #batch end
+  batch = {}
+end
+for _, e in ipairs(entries) do
+  batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
+  if #batch >= BATCH_LIMIT then flush() end
+end
+flush()
+conn:Disconnect()
+pcall(writefile, LOG_FILE, table.concat(log, "\n") .. "\n")
+print(("bc_rencana: sent %d, accepted %d, failed %d (details in %s)"):format(#entries, placedOk, failed, LOG_FILE))
