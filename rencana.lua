@@ -3,14 +3,15 @@
 -- Plan format: { services/shops/trees/buildings/factories = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
 -- u = x + 1024, v = z + 1024 in plot space. Markers (ports) are only shown, never placed: use the game's coast snap.
 -- Mode (set before running):
---   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label. Run again = hide.
+--   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label (redraws each run).
+--   getgenv().BCPlanMode = "sembunyi" hides the preview.
 --   getgenv().BCPlanMode = "pasang" places them with the game's own PlaceBatch remote (same format as
 --                                   the game's build tool) and logs the server's answer to bc_rencana_log.txt.
 -- Placing spends money (shops $1,600, trees $8). Check the preview first.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
 local G = getgenv()
-local MODE = G.BCPlanMode == "pasang" and "pasang" or "lihat"
+local MODE = (G.BCPlanMode == "pasang" or G.BCPlanMode == "sembunyi") and G.BCPlanMode or "lihat"
 local PLAN_FILE, LOG_FILE = "bc_rencana.json", "bc_rencana_log.txt"
 local FOLDER_NAME = "BCRencanaMarks"
 local BATCH_LIMIT = 64          -- entries per PlaceBatch, same as the game
@@ -62,14 +63,15 @@ local function toWorld(u, v)
   return Vector3.new(p.X, groundAt(p), p.Z)
 end
 
-if MODE == "lihat" then
-  if G.BCPlanShown then
-    G.BCPlanShown = nil
-    clearMarks()
-    print("bc_rencana: preview hidden")
-    return
-  end
+if MODE == "sembunyi" then
+  G.BCPlanShown = nil
   clearMarks()
+  print("bc_rencana: preview hidden")
+  return
+end
+
+if MODE == "lihat" then
+  clearMarks() -- always redraw from the current bc_rencana.json (no rejoin needed)
   local folder = Instance.new("Folder")
   folder.Name = FOLDER_NAME
   local cost = 0
