@@ -1,5 +1,5 @@
 -- Build and Conquer: show or build a plan file (bc_rencana.json in the executor workspace).
--- Plan format: { shops/trees/buildings = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
+-- Plan format: { services/shops/trees/buildings = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
 -- u = x + 1024, v = z + 1024 in plot space. Markers (ports) are only shown, never placed: use the game's coast snap.
 -- Mode (set before running):
 --   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label. Run again = hide.
@@ -40,7 +40,7 @@ if not plot then
 end
 
 local entries = {}
-for _, group in ipairs({ "shops", "trees", "buildings" }) do
+for _, group in ipairs({ "services", "shops", "trees", "buildings" }) do
   for _, e in ipairs(plan[group] or {}) do entries[#entries + 1] = e end
 end
 
@@ -80,7 +80,8 @@ if MODE == "lihat" then
     part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
     part.Material = Enum.Material.Neon
     local isTree = e.t == "Cypress Tree"
-    part.Color = isTree and Color3.fromRGB(90, 230, 120) or (e.t == "StripMall" and Color3.fromRGB(255, 210, 60) or Color3.fromRGB(255, 140, 40))
+    local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255) }
+    part.Color = isTree and Color3.fromRGB(90, 230, 120) or colors[e.t] or Color3.fromRGB(255, 140, 40)
     part.Transparency = 0.35
     part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
     part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)

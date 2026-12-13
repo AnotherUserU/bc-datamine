@@ -13,6 +13,7 @@ local TEXTS = {
     title = "City dashboard (per minute)",
     city = "CITY", level = "Highest level", pop = "population", mainland = "Mainland rare metals",
     houses = "Residents in houses", apartments = "in apartments",
+    support = "Service capacity", unsupported = "unserved citizens",
     off = "bc_dashboard: off", on = "bc_dashboard: on (RightControl = hide/show, run again = off)",
     money = "MONEY", cash = "Cash", measured = "Measured", rate = "Income rate", netPay = "net per payday",
     breakdown = "gross $%s %s bonus, -$%s crime/war, -$%s cap, -$%s upkeep, -$%s fleet",
@@ -24,6 +25,7 @@ local TEXTS = {
     title = "Dashboard kota (per menit)",
     city = "KOTA", level = "Level tertinggi", pop = "penduduk", mainland = "Rare metals mainland",
     houses = "Penghuni rumah", apartments = "di apartemen",
+    support = "Kapasitas layanan", unsupported = "warga tak terlayani",
     off = "bc_dashboard: mati", on = "bc_dashboard: nyala (RightControl = sembunyi/tampil, jalankan lagi = mati)",
     money = "UANG", cash = "Kas", measured = "Terukur", rate = "Rate income", netPay = "bersih per gajian",
     breakdown = "kotor $%s %s bonus, -$%s crime/perang, -$%s cap, -$%s rawat, -$%s armada",
@@ -277,6 +279,7 @@ task.spawn(function()
       add("<b>" .. T.city .. "</b>")
       add(("  %s %d (%s %d)   %s %s"):format(T.level, num(lp:GetAttribute("HighestCityLevel")), T.pop, stat("Population"), T.mainland, mainland))
       add(("  %s %d   %s %d"):format(T.houses, num(lp:GetAttribute("HouseResidents")), T.apartments, num(lp:GetAttribute("ApartmentResidents"))))
+      add(("  %s %d   %s %d"):format(T.support, num(lp:GetAttribute("CitizenSupportCapacity")), T.unsupported, num(lp:GetAttribute("UnsupportedCitizens"))))
       add("")
       add("<b>" .. T.money .. "</b>")
       local perMin = span > 5 and (last.cash - first.cash) / span * 60 or 0
