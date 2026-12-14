@@ -8,12 +8,15 @@
 --   getgenv().BCPlanMode = "pasang" places them with the game's own PlaceBatch remote (same format as
 --                                   the game's build tool) and logs the server's answer to bc_rencana_log.txt.
 -- Stage (set before running): getgenv().BCPlanStage = 1..5 (see STAGES below), or nil for everything.
+-- Other plan file: getgenv().BCPlanFile = "bc_rencana_penuh.json". A plan with its own "stages" list must be
+-- run one stage at a time (BCPlanStage = 1, 2, ...); its road guides are shown per stage.
 -- Placing spends money. Check the preview first.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
 local G = getgenv()
 local MODE = (G.BCPlanMode == "pasang" or G.BCPlanMode == "sembunyi") and G.BCPlanMode or "lihat"
-local PLAN_FILE, LOG_FILE, STATUS_FILE = "bc_rencana.json", "bc_rencana_log.txt", "bc_rencana_status.txt"
+local PLAN_FILE = type(G.BCPlanFile) == "string" and G.BCPlanFile ~= "" and G.BCPlanFile or "bc_rencana.json"
+local LOG_FILE, STATUS_FILE = "bc_rencana_log.txt", "bc_rencana_status.txt"
 local function status(text)
   print("bc_rencana: " .. text)
   pcall(writefile, STATUS_FILE, os.date("%Y-%m-%d %H:%M:%S ") .. text .. "\n")
@@ -56,6 +59,18 @@ local STAGES = {
   { "power", "parks" },                                              -- 5 wind turbines + park trees
 }
 local stage = tonumber(G.BCPlanStage)
+if type(plan.stages) == "table" and #plan.stages > 0 then
+  STAGES = {}
+  local names = {}
+  for i, s in ipairs(plan.stages) do
+    STAGES[i] = s.groups or {}
+    names[#names + 1] = ("%d = %s ($%s)"):format(i, tostring(s.name), tostring(s.cost))
+  end
+  if MODE ~= "sembunyi" and (not stage or not STAGES[stage]) then
+    status("pick a stage first: getgenv().BCPlanStage = 1.." .. #STAGES .. " | " .. table.concat(names, " | "))
+    return
+  end
+end
 local groups = {}
 for i, list in ipairs(STAGES) do
   if not stage or stage == i then for _, g in ipairs(list) do groups[#groups + 1] = g end end
@@ -110,28 +125,32 @@ if MODE == "lihat" then
     part.Transparency = 0.35
     part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
     part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
-    local gui = Instance.new("BillboardGui")
-    gui.Size = UDim2.fromOffset(120, 22)
-    gui.StudsOffset = Vector3.new(0, 4, 0)
-    gui.AlwaysOnTop = true
-    gui.MaxDistance = 800
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.fromScale(1, 1)
-    label.BackgroundTransparency = 0.3
-    label.BackgroundColor3 = Color3.new(0, 0, 0)
-    label.TextColor3 = part.Color
-    label.Font = Enum.Font.GothamBold
-    label.TextScaled = true
-    label.Text = (item and item.displayName or e.t)
-    label.Parent = gui
-    gui.Parent = part
+    if not isTree and e.t ~= "SolarPanel" then -- thousands of trees/panels: no label, keeps the preview light
+      local gui = Instance.new("BillboardGui")
+      gui.Size = UDim2.fromOffset(120, 22)
+      gui.StudsOffset = Vector3.new(0, 4, 0)
+      gui.AlwaysOnTop = true
+      gui.MaxDistance = 300
+      local label = Instance.new("TextLabel")
+      label.Size = UDim2.fromScale(1, 1)
+      label.BackgroundTransparency = 0.3
+      label.BackgroundColor3 = Color3.new(0, 0, 0)
+      label.TextColor3 = part.Color
+      label.Font = Enum.Font.GothamBold
+      label.TextScaled = true
+      label.Text = (item and item.displayName or e.t)
+      label.Parent = gui
+      gui.Parent = part
+    end
     part.Parent = folder
   end
   -- new road guide lines: draw these roads by hand in the game first (the script cannot place island roads)
+  local roadCount = 0
   for _, r in ipairs(plan.roads_new or {}) do
     local a, b = toWorld(r.from[1], r.from[2]), toWorld(r.to[1], r.to[2])
     local mid, length = (a + b) / 2, (b - a).Magnitude
-    if length > 0.1 then
+    if length > 0.1 and (r.stage == nil or stage == nil or r.stage == stage) then
+      roadCount += 1
       local line = Instance.new("Part")
       line.Anchored, line.CanCollide, line.CanQuery, line.CanTouch = true, false, false, false
       line.Material = Enum.Material.Neon
@@ -172,7 +191,7 @@ if MODE == "lihat" then
   folder.Parent = workspace
   G.BCPlanShown = true
   status(("preview of %d buildings + %d port markers + %d road guides, total cost $%d. BCPlanMode = \"pasang\" builds them.")
-    :format(#entries, #(plan.markers or {}), #(plan.roads_new or {}), cost))
+    :format(#entries, #(plan.markers or {}), roadCount, cost))
   end)
   if not okPreview then status("preview error: " .. tostring(errPreview)) end
   return
