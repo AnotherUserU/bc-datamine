@@ -157,6 +157,8 @@ local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
 local failBtn = button(10, y, W - 20, "TANDAI GAGAL (merah) untuk tahap ini", Color3.fromRGB(150, 40, 40))
 y += 32
+local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
+y += 32
 local statusLbl = label(y, 58, 12)
 y += 60
 local logLbl = label(y, 92, 11, Color3.fromRGB(160, 165, 175))
@@ -176,6 +178,13 @@ table.insert(conns, delRoadBtn.MouseButton1Click:Connect(clicked("hapusjalan")))
 table.insert(conns, delOldBtn.MouseButton1Click:Connect(clicked("hapusbangunan")))
 table.insert(conns, parkBtn.MouseButton1Click:Connect(clicked("parkir")))
 table.insert(conns, failBtn.MouseButton1Click:Connect(clicked("gagal")))
+-- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
+table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
+table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
+  if current() and st.picking and not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
+    st.pickAt = Vector2.new(input.Position.X, input.Position.Y)
+  end
+end))
 table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
 table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
 table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
@@ -205,6 +214,8 @@ task.spawn(function()
     treeBtn.Text = st.treeAll and "POHON 100%: NYALA (preview berat)" or "POHON 100%: MATI (preview pohon disampel)"
     reuseBtn.Text = st.reuse and "BANGUNAN LAMA: DIPINDAH (Move) dulu, sisanya beli baru" or "BANGUNAN LAMA: tidak dipakai, semua beli baru"
     statusLbl.Text = st.status
+    pickBtn.Text = ("AMBIL KOORDINAT: %s (klik tanah, hasil di bc_rencana_titik.txt)"):format(st.picking and "ON" or "OFF")
+    pickBtn.BackgroundColor3 = st.picking and Color3.fromRGB(200, 140, 40) or Color3.fromRGB(48, 52, 62)
     logLbl.Text = table.concat(st.log, "\n")
     task.wait(0.25)
   end
@@ -593,6 +604,43 @@ local function roadsOf(i)
   for _, r in ipairs(plan.roads_new or {}) do if r.stage == i then list[#list + 1] = r end end
   return list
 end
+-- one click -> plan u,v + world x,z + nearest plan spot of the selected stage (and whether it stands)
+K.PICK_FILE = "bc_rencana_titik.txt"
+local pickCount = 0
+local function pickPoint(screen)
+  local cam = workspace.CurrentCamera
+  local ray = cam:ViewportPointToRay(screen.X, screen.Y)
+  local params = RaycastParams.new()
+  local skip = { workspace:FindFirstChild(K.FOLDER) }
+  if lp.Character then skip[#skip + 1] = lp.Character end
+  params.FilterDescendantsInstances = skip
+  params.FilterType = Enum.RaycastFilterType.Exclude
+  local hit = workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
+  if not hit then st.status = "Klik tidak kena tanah/bangunan." return end
+  local u, v = plotUV(hit.Position)
+  local near, nearD, nearN = nil, math.huge, 0
+  local stage = st.sel ~= 0 and stages[st.sel]
+  if stage and not stage.files then
+    eachEntry(st.sel, 1, function(e, n)
+      local d = math.max(math.abs(e.u - u), math.abs(e.v - v))
+      if d < nearD then near, nearD, nearN = e, d, n end
+    end)
+  end
+  pickCount += 1
+  local line = ("#%d plan u=%.1f v=%.1f | dunia x=%.1f z=%.1f tinggi %.1f | kena %s"):format(pickCount, u, v,
+    hit.Position.X, hit.Position.Z, hit.Position.Y, hit.Instance and hit.Instance.Name or "?")
+  if near and nearD <= 30 then
+    local stands = standingCheck()
+    line ..= (" | rencana terdekat tahap %d #%d %s (%.1f stud) %s"):format(st.sel, nearN, near.t, nearD,
+      stands(near) and "SUDAH BERDIRI" or "BELUM/GAGAL")
+  end
+  pcall(appendfile, K.PICK_FILE, os.date("%H:%M:%S ") .. line .. "\n")
+  if not pcall(readfile, K.PICK_FILE) then pcall(writefile, K.PICK_FILE, os.date("%H:%M:%S ") .. line .. "\n") end
+  pcall(function() setclipboard(line) end)
+  st.status = "Titik " .. line .. "\n(tersalin; klik lagi untuk titik berikutnya)"
+  flog("titik " .. line)
+end
+
 -- TANDAI GAGAL: every plan spot of the stage with nothing of yours standing on it = red box (+ name), and the
 -- road pieces that failed = red lines. List written to bc_rencana_gagal.txt (template, u, v).
 K.FAIL_FILE = "bc_rencana_gagal.txt"
@@ -1252,6 +1300,16 @@ task.spawn(function()
   if not ok then st.status = "GAGAL mulai: " .. tostring(err) return end
   st.status = ("Siap. %d tahap. Pilih tahap, LIHAT, HAPUS JALAN LAMA, lalu PASANG (jalan Avenue + bangunan)."):format(#stages)
   while current() do
+    if st.pickDirty then
+      st.pickDirty = false
+      if st.picking then st.status = "Klik di tanah/bangunan untuk mengambil koordinat. Tekan tombol lagi untuk berhenti." end
+    end
+    if st.pickAt and not st.busy then
+      local at = st.pickAt
+      st.pickAt = nil
+      local okP, errP = pcall(pickPoint, at)
+      if not okP then st.status = "ERROR titik: " .. tostring(errP) end
+    end
     local cmd = st.cmd
     if cmd == "tutup" then stopAll() break end
     if cmd and cmd ~= "stop" and not st.busy then
