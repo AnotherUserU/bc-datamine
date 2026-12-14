@@ -35,7 +35,8 @@ local K = {
   STAGE_FULL = 60000,     -- preview satu tahap: pohon maksimal kalau POHON 100% mati
   NEAR = tonumber(G.BCPlanNear) or 60, -- preview: pohon dalam jarak ini dari karaktermu selalu digambar
   GROUND_RAY = 300,
-  MOVE_WAIT = 4,          -- detik menunggu bangunan pindah sesudah RelocateBuilding
+  MOVE_WAIT = 2.5,        -- detik menunggu bangunan pindah sesudah RelocateBuilding
+  NO_MOVE = { SolarPanel = true, WindTurbine = true }, -- murah & tanpa jalan: selalu pasang baru, jangan di-Move
   MOVE_GAP = 1.5,         -- detik jeda antar Move (server: "That move came too soon after the last one")
   PASSES = 3,             -- PASANG mengulang tahap selama masih ada kemajuan (maks putaran)
   DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
@@ -394,6 +395,7 @@ local function movable(m)
   if not t or BLOCKED_MOVE[t] or m:GetAttribute("PlacementOwnerUserId") ~= lp.UserId then return nil end
   if m:GetAttribute("UnderConstruction") == true or m:GetAttribute("Destroyed") == true or m:GetAttribute("UnderRepair") == true
     or m:GetAttribute("OnFire") == true or m:GetAttribute("CrimeIncident") ~= nil then return nil end
+  if K.NO_MOVE[t] then return nil end
   local item = BuildCatalog.GetItemByTemplateName(t)
   return item and item.kind == "Building" and t or nil
 end
@@ -456,11 +458,7 @@ local function moveOnce(rec, e)
   return not rec.m.Parent and standsAt(e.t, e.u, e.v)
 end
 local function moveTo(rec, e)
-  if moveOnce(rec, e) then return true end
-  if rec.m.Parent then -- maybe "Too fast": once more after a longer pause
-    task.wait(K.MOVE_GAP)
-    if moveOnce(rec, e) then return true end
-  end
+  if moveOnce(rec, e) then return true end -- the gap between moves already avoids "Too fast": no retry
   return false, rec.m.Parent and "tidak pindah (tempat terhalang jalan/bangunan, di air, atau ditolak)" or "bangunan hilang, tidak ada di tujuan"
 end
 
