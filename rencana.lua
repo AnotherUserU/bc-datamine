@@ -6,6 +6,8 @@
 --   PASANG = pasang tahap terpilih lewat remote game PlaceBatch (memakai uang), STOP = berhenti sesudah paket ini.
 --   PASANG melanjutkan dari posisi terakhir (bc_rencana_progress.json); ULANG = tahap itu mulai dari awal lagi.
 --   POHON 100% = preview menggambar semua pohon (berat). Jawaban server: bc_rencana_log.txt.
+--   BANGUNAN LAMA: bangunanmu yang jenisnya sama dipindah ke titik rencana (remote Move game: RelocateBuilding)
+--   sebelum membeli baru; yang sudah tepat di titiknya dilewati.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_RENCANA then pcall(G.BC_RENCANA.stop) G.BC_RENCANA = nil end
@@ -27,6 +29,7 @@ local K = {
   STAGE_FULL = 60000,     -- preview satu tahap: pohon maksimal kalau POHON 100% mati
   NEAR = tonumber(G.BCPlanNear) or 60, -- preview: pohon dalam jarak ini dari karaktermu selalu digambar
   GROUND_RAY = 300,
+  MOVE_WAIT = 4,          -- detik menunggu bangunan pindah sesudah RelocateBuilding
 }
 local function pickFile()
   if type(G.BCPlanFile) == "string" and G.BCPlanFile ~= "" then return G.BCPlanFile end
@@ -37,7 +40,8 @@ K.PLAN_FILE = pickFile()
 
 local alive = true
 local conns = {}
-local st = { status = "Memuat...", sel = 1, cmd = nil, busy = false, treeAll = G.BCPlanTreeAll == true, log = {} }
+local st = { status = "Memuat...", sel = 1, cmd = nil, busy = false, treeAll = G.BCPlanTreeAll == true, log = {},
+  reuse = G.BCPlanReuse ~= false }
 local function current() return alive and G.BCRencanaRun == RUN_ID end
 local function flog(msg) pcall(appendfile, K.LOG_FILE, os.date("%Y-%m-%d %H:%M:%S ") .. msg .. "\n") end
 local function note(msg)
@@ -127,6 +131,8 @@ local ulangBtn = button(10 + 4 * (bw + 6), y, bw, "ULANG", Color3.fromRGB(150, 1
 y += 32
 local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
+local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
+y += 32
 local statusLbl = label(y, 58, 12)
 y += 60
 local logLbl = label(y, 92, 11, Color3.fromRGB(160, 165, 175))
@@ -143,6 +149,7 @@ table.insert(conns, pasangBtn.MouseButton1Click:Connect(clicked("pasang")))
 table.insert(conns, stopBtn.MouseButton1Click:Connect(clicked("stop")))
 table.insert(conns, ulangBtn.MouseButton1Click:Connect(clicked("ulang")))
 table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
+table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
 table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
 gui.Parent = GUI_PARENT
 
@@ -168,6 +175,7 @@ task.spawn(function()
       end
     end
     treeBtn.Text = st.treeAll and "POHON 100%: NYALA (preview berat)" or "POHON 100%: MATI (preview pohon disampel)"
+    reuseBtn.Text = st.reuse and "BANGUNAN LAMA: DIPINDAH (Move) dulu, sisanya beli baru" or "BANGUNAN LAMA: tidak dipakai, semua beli baru"
     statusLbl.Text = st.status
     logLbl.Text = table.concat(st.log, "\n")
     task.wait(0.25)
@@ -176,7 +184,7 @@ end)
 
 -- ===== pekerja: semua modul game dan pekerjaan di sini (tombol hanya menyetel st.cmd) =====
 local lp = game:GetService("Players").LocalPlayer
-local PlotUtil, BuildCatalog, PlaceBatch, RoadPlaced, plot
+local PlotUtil, BuildCatalog, PlaceBatch, RoadPlaced, Relocate, plot
 local reply = {}
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -331,6 +339,66 @@ local function sendBatch(batch, serial)
   return false, "masih terlalu cepat sesudah coba ulang", 0
 end
 
+-- ===== bangunan lama: dipindah (fitur Move game) sebelum membeli baru =====
+local BLOCKED_MOVE = { Barracks = true, MilitaryCarStorage = true } -- game: "This building can't be moved"
+local function plotUV(pos)
+  local p = plot.CFrame:PointToObjectSpace(pos)
+  return p.X + plot.Size.X / 2, p.Z + plot.Size.Z / 2
+end
+local function modelUV(m)
+  local pos = m:GetPivot().Position
+  local gx, gz = m:GetAttribute("RoadGridX"), m:GetAttribute("RoadGridZ")
+  if typeof(gx) == "number" and typeof(gz) == "number" then pos = Vector3.new(gx, pos.Y, gz) end
+  return plotUV(pos)
+end
+local function movable(m)
+  local t = m:GetAttribute("RoadTemplateName")
+  if not t or BLOCKED_MOVE[t] or m:GetAttribute("PlacementOwnerUserId") ~= lp.UserId then return nil end
+  if m:GetAttribute("UnderConstruction") == true or m:GetAttribute("Destroyed") == true or m:GetAttribute("UnderRepair") == true
+    or m:GetAttribute("OnFire") == true or m:GetAttribute("CrimeIncident") ~= nil then return nil end
+  local item = BuildCatalog.GetItemByTemplateName(t)
+  return item and item.kind == "Building" and t or nil
+end
+-- spare[t] = your movable buildings of template t; entries whose building already stands there are marked done
+local function collectSpare(i, start)
+  local spare, count = {}, 0
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = movable(m)
+    if t then
+      local u, v = modelUV(m)
+      spare[t] = spare[t] or {}
+      table.insert(spare[t], { m = m, u = u, v = v, fails = 0 })
+      count += 1
+    end
+  end
+  local already = {}
+  if stages[i].files then return spare, already, count end -- tree files: decorations can't be moved
+  eachEntry(i, start, function(e, n)
+    local list = spare[e.t]
+    if not list then return end
+    for k, rec in ipairs(list) do
+      if math.abs(rec.u - e.u) <= 0.6 and math.abs(rec.v - e.v) <= 0.6 then
+        table.remove(list, k)
+        already[n] = true
+        return
+      end
+    end
+  end)
+  return spare, already, count
+end
+local function moveTo(rec, e)
+  Relocate:FireServer(rec.m, toWorld(e.u, e.v), e.r or 0)
+  local t0 = os.clock()
+  while os.clock() - t0 < K.MOVE_WAIT do
+    task.wait(0.1)
+    if not rec.m.Parent then return false, "bangunan hilang" end
+    local u, v = modelUV(rec.m)
+    if math.abs(u - e.u) <= 0.6 and math.abs(v - e.v) <= 0.6 then return true end
+  end
+  return false, "tidak pindah (tempat terisi atau ditolak server)"
+end
+
 local function place(i)
   local total = countOf(stages[i])
   local start = doneOf(i) + 1
@@ -339,24 +407,62 @@ local function place(i)
     return
   end
   clearMarks()
-  note(("PASANG tahap %d mulai dari %d dari %d"):format(i, start, total))
-  local batch, sent, okCount, failCount, serial = {}, start - 1, 0, 0, 0
+  local spare, already, own = {}, {}, 0
+  if st.reuse and Relocate then
+    st.status = "Mencari bangunan lamamu yang bisa dipindah..."
+    spare, already, own = collectSpare(i, start)
+  end
+  note(("PASANG tahap %d mulai dari %d dari %d (bangunan lama bisa dipindah: %d)"):format(i, start, total, own))
+  local batch, sent, serial = {}, start - 1, 0
+  local c = { new = 0, moved = 0, there = 0, fail = 0 }
   local reasons = {}
+  local function show()
+    st.status = ("Tahap %d: %d/%d | pindah %d, sudah di tempat %d, baru %d, gagal %d"):format(i, sent, total,
+      c.moved, c.there, c.new, c.fail)
+  end
+  local function keepGoing() return current() and st.cmd ~= "stop" and st.cmd ~= "tutup" end
   local function flush()
     if #batch == 0 then return true end
     serial += 1
     local ok, reason, n = sendBatch(batch, serial)
-    okCount += n
-    failCount += #batch - n
+    c.new += n
+    c.fail += #batch - n
     sent += #batch
     if #batch - n > 0 and reason ~= "" then reasons[reason] = (reasons[reason] or 0) + (#batch - n) end
     flog(("tahap %d paket %d: %d entri, diterima %d, ok=%s, %s"):format(i, serial, #batch, n, tostring(ok), reason))
     setDone(i, sent)
     batch = {}
-    st.status = ("Tahap %d: terkirim %d/%d, diterima %d, gagal %d"):format(i, sent, total, okCount, failCount)
-    return current() and st.cmd ~= "stop" and st.cmd ~= "tutup"
+    show()
+    return keepGoing()
   end
-  local finished = eachEntry(i, start, function(e)
+  local finished = eachEntry(i, start, function(e, n)
+    if already[n] then
+      if not flush() then return false end
+      c.there += 1
+      sent += 1
+      setDone(i, sent)
+      return
+    end
+    local list = spare[e.t]
+    if list and #list > 0 then
+      if not flush() then return false end -- keep the plan order (power, water, safety, rest)
+      local rec = table.remove(list, 1)
+      local ok, why = moveTo(rec, e)
+      sent += 1
+      if ok then
+        c.moved += 1
+      else
+        c.fail += 1
+        reasons[why] = (reasons[why] or 0) + 1
+        rec.fails += 1
+        if rec.fails < 3 and rec.m.Parent then table.insert(list, rec) end -- try it again at a later spot
+      end
+      flog(("tahap %d #%d pindah %s: %s"):format(i, n, e.t, ok and "ok" or why))
+      setDone(i, sent)
+      show()
+      if not keepGoing() then return false end
+      return -- moved (or tried): never buy a new one for this spot
+    end
     batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
     if #batch >= K.BATCH and not flush() then return false end
   end)
@@ -364,8 +470,15 @@ local function place(i)
   if st.cmd == "stop" then st.cmd = nil end
   local top, topN = nil, 0
   for r, n in pairs(reasons) do if n > topN then top, topN = r, n end end
-  st.status = ("%s tahap %d: terkirim %d/%d, diterima %d, gagal %d%s"):format(sent >= total and "SELESAI" or "BERHENTI",
-    i, sent, total, okCount, failCount, top and ("\nalasan gagal terbanyak: " .. top) or "")
+  local unused, kinds = 0, {}
+  for t, list in pairs(spare) do
+    if #list > 0 then unused += #list kinds[#kinds + 1] = ("%s x%d"):format(t, #list) end
+  end
+  if unused > 0 then flog("bangunan lama tidak terpakai di tahap ini: " .. table.concat(kinds, ", ")) end
+  show()
+  st.status = ("%s %s%s%s"):format(sent >= total and "SELESAI." or "BERHENTI.", st.status,
+    top and ("\ngagal terbanyak: " .. top) or "",
+    unused > 0 and ("\nbangunan lama tidak terpakai: %d (daftar di log)"):format(unused) or "")
   note(st.status)
 end
 
@@ -375,6 +488,7 @@ local function init()
   BuildCatalog = require(RS:WaitForChild("BuildCatalog", 15))
   local remotes = RS:WaitForChild("BuildPlacementRemotes", 15)
   PlaceBatch, RoadPlaced = remotes:WaitForChild("PlaceBatch", 15), remotes:WaitForChild("RoadPlaced", 15)
+  Relocate = remotes:WaitForChild("RelocateBuilding", 15) -- same remote as the game's Move tool
   table.insert(conns, RoadPlaced.OnClientEvent:Connect(function(_, count, _, batchId, ok, reason)
     if batchId then reply[batchId] = { count = count, ok = ok, reason = reason } end
   end))
