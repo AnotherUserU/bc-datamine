@@ -141,7 +141,9 @@ if MODE == "lihat" then
     end
     -- all stages at once: only big buildings get a label (industry, resources, services), the rest stays light
     local category = item and item.category
-    local labelled = not showAll or category == "Industrial" or category == "Resources" or category == "Services"
+    -- (not Water Towers / Solar / Wind: there are hundreds of them and their labels hid everything else)
+    local small = item and (item.subcategory == "Water" or e.t == "SolarPanel" or e.t == "WindTurbine")
+    local labelled = not showAll or ((category == "Industrial" or category == "Resources" or category == "Services") and not small)
     part.Transparency = 0.35
     part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
     part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
