@@ -9,7 +9,8 @@
 --                                   the game's build tool) and logs the server's answer to bc_rencana_log.txt.
 -- Stage (set before running): getgenv().BCPlanStage = 1..5 (see STAGES below), or nil for everything.
 -- Other plan file: getgenv().BCPlanFile = "bc_rencana_penuh.json". A plan with its own "stages" list must be
--- run one stage at a time (BCPlanStage = 1, 2, ...); its road guides are shown per stage.
+-- placed one stage at a time (BCPlanStage = 1, 2, ...); BCPlanStage = nil with "lihat" shows every stage at once,
+-- one colour per stage. Road guides follow the chosen stage.
 -- Placing spends money. Check the preview first.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
@@ -66,19 +67,31 @@ if type(plan.stages) == "table" and #plan.stages > 0 then
     STAGES[i] = s.groups or {}
     names[#names + 1] = ("%d = %s ($%s)"):format(i, tostring(s.name), tostring(s.cost))
   end
-  if MODE ~= "sembunyi" and (not stage or not STAGES[stage]) then
-    status("pick a stage first: getgenv().BCPlanStage = 1.." .. #STAGES .. " | " .. table.concat(names, " | "))
+  if stage and not STAGES[stage] then
+    status("no stage " .. stage .. ": getgenv().BCPlanStage = 1.." .. #STAGES .. " | " .. table.concat(names, " | "))
+    return
+  end
+  -- preview without a stage = every stage at once; placing always needs one stage (it spends money)
+  if MODE == "pasang" and not stage then
+    status("pasang needs one stage: getgenv().BCPlanStage = 1.." .. #STAGES .. " | " .. table.concat(names, " | "))
     return
   end
 end
-local groups = {}
+local entries, entryStage = {}, {}
 for i, list in ipairs(STAGES) do
-  if not stage or stage == i then for _, g in ipairs(list) do groups[#groups + 1] = g end end
+  if not stage or stage == i then
+    for _, group in ipairs(list) do
+      for _, e in ipairs(plan[group] or {}) do
+        entries[#entries + 1] = e
+        entryStage[e] = i
+      end
+    end
+  end
 end
-local entries = {}
-for _, group in ipairs(groups) do
-  for _, e in ipairs(plan[group] or {}) do entries[#entries + 1] = e end
-end
+-- colour per stage when every stage is shown, so you can tell them apart
+local STAGE_COLOURS = { Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 160, 40), Color3.fromRGB(255, 230, 60),
+  Color3.fromRGB(120, 230, 80), Color3.fromRGB(60, 220, 200), Color3.fromRGB(70, 150, 255), Color3.fromRGB(150, 100, 255),
+  Color3.fromRGB(240, 90, 220), Color3.fromRGB(200, 200, 200), Color3.fromRGB(90, 230, 120) }
 status(("stage %s: %d entries"):format(stage and tostring(stage) or "all", #entries))
 
 local rayParams = RaycastParams.new()
@@ -122,10 +135,17 @@ if MODE == "lihat" then
     local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255), StandardFactory = Color3.fromRGB(200, 120, 255),
       ResidentialHouse17 = Color3.fromRGB(120, 255, 200), WindTurbine = Color3.fromRGB(220, 220, 255) }
     part.Color = isTree and Color3.fromRGB(90, 230, 120) or colors[e.t] or Color3.fromRGB(255, 140, 40)
+    local showAll = not stage and plan.stages ~= nil
+    if showAll and not isTree then
+      part.Color = STAGE_COLOURS[(entryStage[e] - 1) % #STAGE_COLOURS + 1]
+    end
+    -- all stages at once: only big buildings get a label (industry, resources, services), the rest stays light
+    local category = item and item.category
+    local labelled = not showAll or category == "Industrial" or category == "Resources" or category == "Services"
     part.Transparency = 0.35
     part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
     part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
-    if not isTree and e.t ~= "SolarPanel" then -- thousands of trees/panels: no label, keeps the preview light
+    if labelled and not isTree and e.t ~= "SolarPanel" then -- thousands of trees/panels: no label, keeps the preview light
       local gui = Instance.new("BillboardGui")
       gui.Size = UDim2.fromOffset(120, 22)
       gui.StudsOffset = Vector3.new(0, 4, 0)
