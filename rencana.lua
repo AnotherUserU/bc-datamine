@@ -808,11 +808,30 @@ local function partsIn(b, pad)
     Vector3.new(b[3] - b[1] + pad * 2, 40, b[4] - b[2] + pad * 2), overlapParams)
   return #parts > 0
 end
+local solveBroken = false
 local function solveOk(item, u, v, footprint, rot)
-  if not IslandPads then return true end
+  if not IslandPads or solveBroken then return true end
   local w = toWorld(u, v)
   local ok, res = pcall(IslandPads.Solve, plot, item, Vector3.new(w.X, 0, w.Z), footprint, rot, nil)
-  return ok and res ~= nil and res ~= false
+  if not ok then
+    -- the check itself cannot run here: let the server decide (and say so once)
+    solveBroken = true
+    flog("IslandPads.Solve tidak bisa dipakai: " .. tostring(res))
+    return true
+  end
+  return res ~= nil and res ~= false
+end
+-- IslandPads.Footprint without its lazy require: catalogue footprint, else the model's placed size
+local function footprintOf(item, m)
+  local fp = item and (item.plotAnchorFootprint or item.placementFootprint)
+  if fp then return fp end
+  if m and m:IsA("Model") then
+    local size = m:GetExtentsSize()
+    local ok, placed = pcall(BuildCatalog.GetPlacedFootprintSize, item, m, size)
+    local v = ok and typeof(placed) == "Vector3" and placed or size
+    return Vector2.new(v.X, v.Z)
+  end
+  return Vector2.new(4, 4)
 end
 -- candidate centres beside your own roads (Move needs a road within 4 studs), both sides, every 6 studs
 local function roadSides(depth)
@@ -865,7 +884,7 @@ end
 local function placeHelper(t, nearU, nearV, taken)
   local item = BuildCatalog.GetItemByTemplateName(t)
   if not item then return false end
-  local fp = IslandPads and IslandPads.Footprint(item, nil) or Vector2.new(2, 2)
+  local fp = footprintOf(item, nil)
   for radius = 6, 40, 3 do
     for a = 0, 330, 30 do
       local u, v = nearU + radius * math.cos(math.rad(a)), nearV + radius * math.sin(math.rad(a))
@@ -881,7 +900,7 @@ end
 local function parkOne(job, sides, protected, taken)
   local item = BuildCatalog.GetItemByTemplateName(job.t)
   local rot = math.floor(((tonumber(job.m:GetAttribute("RoadRotationDegrees")) or 0) % 360) / 90 + 0.5) * 90 % 360
-  local fp = IslandPads and IslandPads.Footprint(item, job.m) or Vector2.new(8, 8)
+  local fp = footprintOf(item, job.m)
   local w, d = fp.X, fp.Y
   if rot % 180 == 90 then w, d = d, w end
   for _, c in ipairs(sides) do
@@ -925,10 +944,6 @@ local function parkCommand()
   if pendingPark and os.clock() - pendingPark.at <= K.CONFIRM_SECONDS then
     local jobs = pendingPark.jobs
     pendingPark = nil
-    if not IslandPads then
-      local ok, mod = pcall(require, game:GetService("ReplicatedStorage"):WaitForChild("IslandPads", 10))
-      IslandPads = ok and mod or nil
-    end
     st.status = "Mencari titik kosong di samping jalanmu..."
     local protected = protectedBoxes()
     local taken = {}
@@ -937,7 +952,7 @@ local function parkCommand()
       if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
       if job.m.Parent then
         local item = BuildCatalog.GetItemByTemplateName(job.t)
-        local fp = IslandPads and IslandPads.Footprint(item, job.m) or Vector2.new(8, 8)
+        local fp = footprintOf(item, job.m)
         local sides = roadSides(math.max(fp.X, fp.Y))
         local ok, why = parkOne(job, sides, protected, taken)
         if ok then okN += 1 else failN += 1 flog(("parkir gagal %s: %s"):format(job.t, tostring(why))) end
@@ -969,6 +984,9 @@ local function init()
   Relocate = remotes:WaitForChild("RelocateBuilding", 15) -- same remote as the game's Move tool
   DeleteRoad = remotes:WaitForChild("DeleteRoad", 15)      -- same remote as the game's delete tool
   RoadNetwork = require(RS:WaitForChild("RoadNetwork", 15))
+  -- loaded now: a game-module thread may not require later ("Cannot require a non-RobloxScript module")
+  local okPads, pads = pcall(require, RS:WaitForChild("IslandPads", 15))
+  IslandPads = okPads and pads or nil
   -- the game's road tool sends {type, a = {x, z}, b = {x, z}} to RoadRemotes.Place and hears back on RoadRemotes.Result
   local roadRemotes = RS:WaitForChild("RoadRemotes", 15)
   if roadRemotes then
