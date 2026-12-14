@@ -12,7 +12,12 @@ if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return en
 
 local G = getgenv()
 local MODE = (G.BCPlanMode == "pasang" or G.BCPlanMode == "sembunyi") and G.BCPlanMode or "lihat"
-local PLAN_FILE, LOG_FILE = "bc_rencana.json", "bc_rencana_log.txt"
+local PLAN_FILE, LOG_FILE, STATUS_FILE = "bc_rencana.json", "bc_rencana_log.txt", "bc_rencana_status.txt"
+local function status(text)
+  print("bc_rencana: " .. text)
+  pcall(writefile, STATUS_FILE, os.date("%Y-%m-%d %H:%M:%S ") .. text .. "\n")
+end
+status("started, mode " .. MODE)
 local FOLDER_NAME = "BCRencanaMarks"
 local BATCH_LIMIT = 64          -- entries per PlaceBatch, same as the game
 local REPLY_TIMEOUT = 20        -- seconds to wait for the server's answer per batch
@@ -32,12 +37,12 @@ end
 
 local okRead, plan = pcall(function() return Http:JSONDecode(readfile(PLAN_FILE)) end)
 if not okRead or type(plan) ~= "table" then
-  warn("bc_rencana: cannot read " .. PLAN_FILE)
+  status("cannot read " .. PLAN_FILE .. ": " .. tostring(plan))
   return
 end
 local plot = PlotUtil.GetOwnedPlot(lp.UserId)
 if not plot then
-  warn("bc_rencana: you have no plot on this server")
+  status("you have no plot on this server")
   return
 end
 
@@ -66,11 +71,12 @@ end
 if MODE == "sembunyi" then
   G.BCPlanShown = nil
   clearMarks()
-  print("bc_rencana: preview hidden")
+  status("preview hidden")
   return
 end
 
 if MODE == "lihat" then
+  local okPreview, errPreview = pcall(function()
   clearMarks() -- always redraw from the current bc_rencana.json (no rejoin needed)
   local folder = Instance.new("Folder")
   folder.Name = FOLDER_NAME
@@ -149,7 +155,10 @@ if MODE == "lihat" then
   end
   folder.Parent = workspace
   G.BCPlanShown = true
-  print(("bc_rencana: preview of %d buildings, total cost $%d. Run with BCPlanMode = \"pasang\" to build."):format(#entries, cost))
+  status(("preview of %d buildings + %d port markers + %d road guides, total cost $%d. BCPlanMode = \"pasang\" builds them.")
+    :format(#entries, #(plan.markers or {}), #(plan.roads_new or {}), cost))
+  end)
+  if not okPreview then status("preview error: " .. tostring(errPreview)) end
   return
 end
 
@@ -188,7 +197,10 @@ local function flush()
   if #batch == 0 then return end
   local ok, reason, count = sendBatch(batch)
   log[#log + 1] = ("batch of %d: ok=%s count=%s reason=%s"):format(#batch, tostring(ok), tostring(count), reason)
-  if ok then placedOk += #batch else failed += #batch end
+  -- the server answers e.g. "Placed 12 of 14: This space is occupied": count = how many really went in
+  local placed = ok and math.clamp(tonumber(count) or #batch, 0, #batch) or 0
+  placedOk += placed
+  failed += #batch - placed
   batch = {}
 end
 for _, e in ipairs(entries) do
@@ -198,4 +210,4 @@ end
 flush()
 conn:Disconnect()
 pcall(writefile, LOG_FILE, table.concat(log, "\n") .. "\n")
-print(("bc_rencana: sent %d, accepted %d, failed %d (details in %s)"):format(#entries, placedOk, failed, LOG_FILE))
+status(("sent %d, accepted %d, failed %d (details in %s)"):format(#entries, placedOk, failed, LOG_FILE))

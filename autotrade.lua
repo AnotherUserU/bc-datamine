@@ -26,11 +26,9 @@ local SET_GAP = 0.6              -- seconds between SetRoute calls (remote allow
 local LOG_FILE = "bc_autotrade_log.txt"
 
 local RS = game:GetService("ReplicatedStorage")
-local Http = game:GetService("HttpService")
 local lp = game:GetService("Players").LocalPlayer
-local TradeCatalog = require(RS:WaitForChild("TradeCatalog"))
-local GetInventory = RS:WaitForChild("ResourceInventoryRemotes"):WaitForChild("GetInventory")
-local SetRoute = RS:WaitForChild("TradeRemotes"):WaitForChild("SetRoute")
+local FIND_TIMEOUT = 10
+local TradeCatalog, GetInventory, SetRoute -- filled by setup(); a missing piece is logged, never waited on forever
 
 local log = {}
 local function note(s)
@@ -38,6 +36,21 @@ local function note(s)
   log[#log + 1] = os.date("%H:%M:%S ") .. s
   if #log > 200 then table.remove(log, 1) end
   pcall(writefile, LOG_FILE, table.concat(log, "\n") .. "\n")
+end
+
+local function find(parent, name)
+  local child = parent and parent:WaitForChild(name, FIND_TIMEOUT)
+  if not child then error(("missing %s.%s on this server"):format(parent and parent:GetFullName() or "?", name), 0) end
+  return child
+end
+
+local function setup()
+  TradeCatalog = require(find(RS, "TradeCatalog"))
+  for _, fn in ipairs({ "AutoPlan", "Price", "RareMetalsFor", "PortInfo", "DecodePorts", "DecodeState", "Unlocked", "Nation", "Good" }) do
+    if type(TradeCatalog[fn]) ~= "function" then error("TradeCatalog." .. fn .. " missing (game version differs)", 0) end
+  end
+  GetInventory = find(find(RS, "ResourceInventoryRemotes"), "GetInventory")
+  SetRoute = find(find(RS, "TradeRemotes"), "SetRoute")
 end
 
 -- same stock reading as the game's PortReport.held()
@@ -163,6 +176,13 @@ local function check()
 end
 
 task.spawn(function()
+  note("started, mode " .. MODE)
+  local ready, why = pcall(setup)
+  if not ready then
+    note("cannot start: " .. tostring(why))
+    G.BCTradeRun = nil
+    return
+  end
   repeat
     local ok, err = pcall(check)
     if not ok then note("error: " .. tostring(err)) end
