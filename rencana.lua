@@ -78,15 +78,40 @@ if type(plan.stages) == "table" and #plan.stages > 0 then
   end
 end
 local entries, entryStage = {}, {}
+-- stages with their own file (big tree fills): read that file; when every stage is previewed only a sample is kept
+local fileTotal = 0
+for i, s in ipairs(plan.stages or {}) do
+  if s.file and (not stage or stage == i) then fileTotal += tonumber(s.count) or 0 end
+end
+local fileStride = (not stage and fileTotal > 25000) and math.ceil(fileTotal / 25000) or 1
 for i, list in ipairs(STAGES) do
   if not stage or stage == i then
-    for _, group in ipairs(list) do
-      for _, e in ipairs(plan[group] or {}) do
-        entries[#entries + 1] = e
-        entryStage[e] = i
+    local info = plan.stages and plan.stages[i]
+    if info and info.file then
+      local okFile, rows = pcall(function() return Http:JSONDecode(readfile(info.file)) end)
+      if not okFile or type(rows) ~= "table" then
+        status("cannot read " .. tostring(info.file) .. " (copy it next to " .. PLAN_FILE .. "): " .. tostring(rows))
+        return
+      end
+      for n, e in ipairs(rows) do
+        if (n - 1) % fileStride == 0 then
+          entries[#entries + 1] = e
+          entryStage[e] = i
+        end
+      end
+      task.wait() -- let the game breathe between big files
+    else
+      for _, group in ipairs(list) do
+        for _, e in ipairs(plan[group] or {}) do
+          entries[#entries + 1] = e
+          entryStage[e] = i
+        end
       end
     end
   end
+end
+if fileStride > 1 then
+  status(("preview: tree stages sampled 1 in %d (%d trees in those files)"):format(fileStride, fileTotal))
 end
 -- colour per stage when every stage is shown, so you can tell them apart
 local STAGE_COLOURS = { Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 160, 40), Color3.fromRGB(255, 230, 60),
