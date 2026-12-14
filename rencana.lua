@@ -37,7 +37,8 @@ local K = {
   GROUND_RAY = 300,
   MOVE_WAIT = 2.0,        -- detik menunggu bangunan pindah sesudah RelocateBuilding
   NO_MOVE = { SolarPanel = true, WindTurbine = true }, -- murah & tanpa jalan: selalu pasang baru, jangan di-Move
-  MOVE_GAP = 1.0,         -- detik jeda antar Move (server: "That move came too soon after the last one")
+  MOVE_GAP = 0.3,         -- jeda awal antar Move; naik sendiri kalau server menolak karena terlalu cepat
+  MOVE_GAP_MAX = 1.5,
   PASSES = 3,             -- PASANG mengulang tahap selama masih ada kemajuan (maks putaran)
   DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
   ROAD_GAP = 0.4,         -- detik jeda antar potongan jalan (tool jalan game: SEND_GAP 0.2)
@@ -439,9 +440,10 @@ local function standsAt(t, u, v)
   return false
 end
 local lastMove = -math.huge
+local moveGap = K.MOVE_GAP
 local function moveOnce(rec, e)
   -- the server refuses a move that comes too soon after the last one ("Too fast"): keep a gap
-  local wait = K.MOVE_GAP - (os.clock() - lastMove)
+  local wait = moveGap - (os.clock() - lastMove)
   if wait > 0 then task.wait(wait) end
   lastMove = os.clock()
   Relocate:FireServer(rec.m, toWorld(e.u, e.v), e.r or 0)
@@ -458,7 +460,18 @@ local function moveOnce(rec, e)
   return not rec.m.Parent and standsAt(e.t, e.u, e.v)
 end
 local function moveTo(rec, e)
-  if moveOnce(rec, e) then return true end -- the gap between moves already avoids "Too fast": no retry
+  if moveOnce(rec, e) then
+    moveGap = math.max(K.MOVE_GAP, moveGap * 0.9) -- going well: creep back to the short gap
+    return true
+  end
+  if not rec.m.Parent then return false, "bangunan hilang, tidak ada di tujuan" end
+  -- maybe "That move came too soon": one more try after a pause; if that works, keep a longer gap
+  task.wait(1.2)
+  if moveOnce(rec, e) then
+    moveGap = math.min(K.MOVE_GAP_MAX, moveGap * 1.5 + 0.2)
+    flog(("Move terlalu cepat, jeda sekarang %.1f dtk"):format(moveGap))
+    return true
+  end
   return false, rec.m.Parent and "tidak pindah (tempat terhalang jalan/bangunan, di air, atau ditolak)" or "bangunan hilang, tidak ada di tujuan"
 end
 
