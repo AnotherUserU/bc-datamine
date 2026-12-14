@@ -387,16 +387,31 @@ local function collectSpare(i, start)
   end)
   return spare, already, count
 end
+-- the server may rebuild the model at the new spot (the old instance disappears): look for one of yours there
+local function standsAt(t, u, v)
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    if m:GetAttribute("RoadTemplateName") == t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local mu, mv = modelUV(m)
+      if math.abs(mu - u) <= 0.6 and math.abs(mv - v) <= 0.6 then return true end
+    end
+  end
+  return false
+end
 local function moveTo(rec, e)
   Relocate:FireServer(rec.m, toWorld(e.u, e.v), e.r or 0)
   local t0 = os.clock()
   while os.clock() - t0 < K.MOVE_WAIT do
-    task.wait(0.1)
-    if not rec.m.Parent then return false, "bangunan hilang" end
-    local u, v = modelUV(rec.m)
-    if math.abs(u - e.u) <= 0.6 and math.abs(v - e.v) <= 0.6 then return true end
+    task.wait(0.15)
+    if rec.m.Parent then
+      local u, v = modelUV(rec.m)
+      if math.abs(u - e.u) <= 0.6 and math.abs(v - e.v) <= 0.6 then return true end
+    elseif standsAt(e.t, e.u, e.v) then
+      return true
+    end
   end
-  return false, "tidak pindah (tempat terisi atau ditolak server)"
+  if not rec.m.Parent and standsAt(e.t, e.u, e.v) then return true end
+  return false, rec.m.Parent and "tidak pindah (tempat terhalang jalan/bangunan atau ditolak)" or "bangunan hilang, tidak ada di tujuan"
 end
 
 local function place(i)
