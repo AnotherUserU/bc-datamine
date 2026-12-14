@@ -12,6 +12,8 @@
 --   tampilkan jumlahnya; tekan sekali lagi dalam 20 detik untuk menghapus (remote hapus game DeleteRoad).
 --   PASANG memasang dulu jalan Avenue tahap itu (RoadRemotes.Place, sama seperti tool jalan game), lalu bangunan.
 --   HAPUS BANGUNAN LAMA: hapus bangunanmu kecuali industri, tambang, listrik dan militer (hitung dulu, lalu konfirmasi).
+--   PARKIR: industri/tambang lama yang belum di titik rencana dipindah dulu ke titik parkir (rencana.parking).
+--   PASANG mengulang tahap (maks 3 putaran) selama masih ada yang berhasil, untuk antrean pindah.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_RENCANA then pcall(G.BC_RENCANA.stop) G.BC_RENCANA = nil end
@@ -35,6 +37,7 @@ local K = {
   GROUND_RAY = 300,
   MOVE_WAIT = 4,          -- detik menunggu bangunan pindah sesudah RelocateBuilding
   MOVE_GAP = 1.5,         -- detik jeda antar Move (server: "That move came too soon after the last one")
+  PASSES = 3,             -- PASANG mengulang tahap selama masih ada kemajuan (maks putaran)
   DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
   ROAD_GAP = 0.4,         -- detik jeda antar potongan jalan (tool jalan game: SEND_GAP 0.2)
   ROAD_WAIT = 12,         -- detik menunggu jawaban server per potongan jalan
@@ -143,6 +146,8 @@ local delRoadBtn = button(10, y, W - 20, "HAPUS JALAN LAMA yang menghalangi taha
 y += 32
 local delOldBtn = button(10, y, W - 20, "HAPUS BANGUNAN LAMA (kecuali industri, tambang, listrik, militer)", Color3.fromRGB(120, 50, 50))
 y += 32
+local parkBtn = button(10, y, W - 20, "PARKIR industri & tambang lama ke lahan kosong (hitung dulu)", Color3.fromRGB(90, 70, 140))
+y += 32
 local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
 local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
@@ -164,6 +169,7 @@ table.insert(conns, stopBtn.MouseButton1Click:Connect(clicked("stop")))
 table.insert(conns, ulangBtn.MouseButton1Click:Connect(clicked("ulang")))
 table.insert(conns, delRoadBtn.MouseButton1Click:Connect(clicked("hapusjalan")))
 table.insert(conns, delOldBtn.MouseButton1Click:Connect(clicked("hapusbangunan")))
+table.insert(conns, parkBtn.MouseButton1Click:Connect(clicked("parkir")))
 table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
 table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
 table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
@@ -646,7 +652,8 @@ local function oldCommand()
   flog("rincian: " .. table.concat(parts, ", "))
 end
 
-local function place(i)
+local function place(i, pass)
+  pass = pass or 1
   local total = countOf(stages[i])
   local start = doneOf(i) + 1
   if start > total then
@@ -727,6 +734,73 @@ local function place(i)
   st.status = ("%s %s%s%s"):format(sent >= total and "SELESAI." or "BERHENTI.", st.status,
     top and ("\ngagal terbanyak: " .. top) or "",
     unused > 0 and ("\nbangunan lama tidak terpakai: %d (daftar di log)"):format(unused) or "")
+  note(("putaran %d: %s"):format(pass, st.status))
+  -- chains: a spot may only free up after another building moved, so go round again while it still helps
+  if sent >= total and c.fail > 0 and (c.moved + c.new) > 0 and pass < K.PASSES and current() and st.cmd == nil then
+    setDone(i, 0)
+    return place(i, pass + 1)
+  end
+end
+
+-- ===== PARKIR: old industry / mines that are not on their plan spot go to a free parking spot first =====
+local pendingPark = nil
+local function parkJobs()
+  local spots = {}
+  for _, p in ipairs(plan.parking or {}) do
+    spots[p.t] = spots[p.t] or {}
+    table.insert(spots[p.t], p)
+  end
+  local planned = planSpots()
+  local jobs = {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = movable(m)
+    local list = t and spots[t]
+    if list and not onPlanSpot(planned, t, m) then
+      local u, v = modelUV(m)
+      local parked = false
+      for _, p in ipairs(list) do
+        if math.abs(p.u - u) <= 0.6 and math.abs(p.v - v) <= 0.6 then parked = true break end
+      end
+      if not parked then jobs[#jobs + 1] = { m = m, t = t } end
+    end
+  end
+  return jobs, spots
+end
+local function parkCommand()
+  if pendingPark and os.clock() - pendingPark.at <= K.CONFIRM_SECONDS then
+    local jobs, spots = pendingPark.jobs, pendingPark.spots
+    pendingPark = nil
+    local okN, failN = 0, 0
+    for n, job in ipairs(jobs) do
+      if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+      local done = false
+      for _, spot in ipairs(spots[job.t] or {}) do
+        if not spot.used and not standsAt(job.t, spot.u, spot.v) then
+          spot.used = true
+          if moveTo({ m = job.m, fails = 0 }, spot) then done = true break end
+        end
+      end
+      if done then okN += 1 else failN += 1 flog("parkir gagal: " .. job.t) end
+      st.status = ("Parkir: %d/%d, berhasil %d, gagal %d"):format(n, #jobs, okN, failN)
+    end
+    if st.cmd == "stop" then st.cmd = nil end
+    st.status = ("Parkir selesai: %d dipindah ke lahan kosong, %d gagal. Lanjut PASANG tahap 1 dan 2."):format(okN, failN)
+    note(st.status)
+    return
+  end
+  if not plan.parking or #plan.parking == 0 then
+    st.status = "Rencana ini tidak punya titik parkir."
+    return
+  end
+  local jobs, spots = parkJobs()
+  if #jobs == 0 then
+    st.status = "Tidak ada industri/tambang lama yang perlu diparkir."
+    return
+  end
+  pendingPark = { jobs = jobs, spots = spots, at = os.clock() }
+  st.status = ("%d industri/tambang lama belum di titik rencana. Tekan PARKIR lagi dalam %d detik untuk memindahkannya ke lahan kosong."):format(
+    #jobs, K.CONFIRM_SECONDS)
   note(st.status)
 end
 
@@ -782,6 +856,11 @@ task.spawn(function()
           pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
           st.status = ("Tahap %d: PASANG berikutnya mulai dari awal lagi (jalan + bangunan)."):format(st.sel)
         end
+      elseif cmd == "parkir" then
+        st.busy = true
+        local okRun, errRun = pcall(parkCommand)
+        st.busy = false
+        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
       elseif cmd == "hapusbangunan" then
         st.busy = true
         local okRun, errRun = pcall(oldCommand)
