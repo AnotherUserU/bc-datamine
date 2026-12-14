@@ -30,6 +30,7 @@ local K = {
   NEAR = tonumber(G.BCPlanNear) or 60, -- preview: pohon dalam jarak ini dari karaktermu selalu digambar
   GROUND_RAY = 300,
   MOVE_WAIT = 4,          -- detik menunggu bangunan pindah sesudah RelocateBuilding
+  MOVE_GAP = 1.5,         -- detik jeda antar Move (server: "That move came too soon after the last one")
 }
 local function pickFile()
   if type(G.BCPlanFile) == "string" and G.BCPlanFile ~= "" then return G.BCPlanFile end
@@ -398,7 +399,12 @@ local function standsAt(t, u, v)
   end
   return false
 end
-local function moveTo(rec, e)
+local lastMove = -math.huge
+local function moveOnce(rec, e)
+  -- the server refuses a move that comes too soon after the last one ("Too fast"): keep a gap
+  local wait = K.MOVE_GAP - (os.clock() - lastMove)
+  if wait > 0 then task.wait(wait) end
+  lastMove = os.clock()
   Relocate:FireServer(rec.m, toWorld(e.u, e.v), e.r or 0)
   local t0 = os.clock()
   while os.clock() - t0 < K.MOVE_WAIT do
@@ -410,8 +416,15 @@ local function moveTo(rec, e)
       return true
     end
   end
-  if not rec.m.Parent and standsAt(e.t, e.u, e.v) then return true end
-  return false, rec.m.Parent and "tidak pindah (tempat terhalang jalan/bangunan atau ditolak)" or "bangunan hilang, tidak ada di tujuan"
+  return not rec.m.Parent and standsAt(e.t, e.u, e.v)
+end
+local function moveTo(rec, e)
+  if moveOnce(rec, e) then return true end
+  if rec.m.Parent then -- maybe "Too fast": once more after a longer pause
+    task.wait(K.MOVE_GAP)
+    if moveOnce(rec, e) then return true end
+  end
+  return false, rec.m.Parent and "tidak pindah (tempat terhalang jalan/bangunan, di air, atau ditolak)" or "bangunan hilang, tidak ada di tujuan"
 end
 
 local function place(i)
