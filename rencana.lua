@@ -8,6 +8,8 @@
 --   POHON 100% = preview menggambar semua pohon (berat). Jawaban server: bc_rencana_log.txt.
 --   BANGUNAN LAMA: bangunanmu yang jenisnya sama dipindah ke titik rencana (remote Move game: RelocateBuilding)
 --   sebelum membeli baru; yang sudah tepat di titiknya dilewati.
+--   HAPUS JALAN LAMA: cari jalanmu yang menghalangi titik tahap terpilih (cek game RoadNetwork.BoxHitsRoad),
+--   tampilkan jumlahnya; tekan sekali lagi dalam 20 detik untuk menghapus (remote hapus game DeleteRoad).
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
 if G.BC_RENCANA then pcall(G.BC_RENCANA.stop) G.BC_RENCANA = nil end
@@ -31,6 +33,8 @@ local K = {
   GROUND_RAY = 300,
   MOVE_WAIT = 4,          -- detik menunggu bangunan pindah sesudah RelocateBuilding
   MOVE_GAP = 1.5,         -- detik jeda antar Move (server: "That move came too soon after the last one")
+  DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
+  CONFIRM_SECONDS = 20,   -- HAPUS JALAN: tekan lagi dalam waktu ini untuk benar-benar menghapus
 }
 local function pickFile()
   if type(G.BCPlanFile) == "string" and G.BCPlanFile ~= "" then return G.BCPlanFile end
@@ -130,6 +134,8 @@ local pasangBtn = button(10 + 2 * (bw + 6), y, bw, "PASANG", Color3.fromRGB(50, 
 local stopBtn = button(10 + 3 * (bw + 6), y, bw, "STOP", Color3.fromRGB(170, 60, 60))
 local ulangBtn = button(10 + 4 * (bw + 6), y, bw, "ULANG", Color3.fromRGB(150, 110, 40))
 y += 32
+local delRoadBtn = button(10, y, W - 20, "HAPUS JALAN LAMA yang menghalangi tahap ini (hitung dulu)", Color3.fromRGB(120, 50, 50))
+y += 32
 local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
 local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
@@ -149,6 +155,7 @@ table.insert(conns, hideBtn.MouseButton1Click:Connect(clicked("sembunyi")))
 table.insert(conns, pasangBtn.MouseButton1Click:Connect(clicked("pasang")))
 table.insert(conns, stopBtn.MouseButton1Click:Connect(clicked("stop")))
 table.insert(conns, ulangBtn.MouseButton1Click:Connect(clicked("ulang")))
+table.insert(conns, delRoadBtn.MouseButton1Click:Connect(clicked("hapusjalan")))
 table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
 table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
 table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
@@ -185,7 +192,7 @@ end)
 
 -- ===== pekerja: semua modul game dan pekerjaan di sini (tombol hanya menyetel st.cmd) =====
 local lp = game:GetService("Players").LocalPlayer
-local PlotUtil, BuildCatalog, PlaceBatch, RoadPlaced, Relocate, plot
+local PlotUtil, BuildCatalog, PlaceBatch, RoadPlaced, Relocate, DeleteRoad, RoadNetwork, plot
 local reply = {}
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -427,6 +434,92 @@ local function moveTo(rec, e)
   return false, rec.m.Parent and "tidak pindah (tempat terhalang jalan/bangunan, di air, atau ditolak)" or "bangunan hilang, tidak ada di tujuan"
 end
 
+-- ===== jalan lama yang menghalangi (game: "A road is in the way" = RoadNetwork.BoxHitsRoad) =====
+local pendingDelete = nil -- { stage, roads, at }
+local function roadSamples(m)
+  local encoded = m:GetAttribute("RoadSegment")
+  if type(encoded) ~= "string" then return nil end
+  local seg, a, b = RoadNetwork.DecodeSegment(RoadNetwork.FromBase64(encoded))
+  if type(seg) ~= "table" then return nil end
+  local net = RoadNetwork.New()
+  if not RoadNetwork.Insert(net, seg, { a, b }) then return nil end
+  return net, seg.id, RoadNetwork.Samples(net, seg.id)
+end
+local function blockingRoads(i)
+  local roads = {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    if m:GetAttribute("PlacementOwnerUserId") == lp.UserId and type(m:GetAttribute("RoadSegment")) == "string" then
+      local ok, net, _, smp = pcall(roadSamples, m)
+      if ok and net and smp and smp.N > 0 then
+        local x0, x1, z0, z1 = math.huge, -math.huge, math.huge, -math.huge
+        for k = 1, smp.N do
+          x0, x1 = math.min(x0, smp.x[k]), math.max(x1, smp.x[k])
+          z0, z1 = math.min(z0, smp.z[k]), math.max(z1, smp.z[k])
+        end
+        roads[#roads + 1] = { m = m, net = net, x0 = x0 - 12, x1 = x1 + 12, z0 = z0 - 12, z1 = z1 + 12 }
+      end
+    end
+  end
+  local hit, checked = {}, 0
+  eachEntry(i, 1, function(e)
+    if e.t == "Cypress Tree" then return end -- decorations are not blocked by roads
+    local w, d = e.w or 1, e.d or 1
+    if (e.r or 0) % 180 == 90 then w, d = d, w end
+    local cx, cz = e.u - plot.Size.X / 2, e.v - plot.Size.Z / 2 -- road-network space = plot-local x, z
+    for _, r in ipairs(roads) do
+      if not hit[r] and cx >= r.x0 and cx <= r.x1 and cz >= r.z0 and cz <= r.z1 then
+        local ok, blocks = pcall(RoadNetwork.BoxHitsRoad, r.net, cx, cz, w, d, 0)
+        if ok and blocks then hit[r] = true end
+      end
+    end
+    checked += 1
+    if checked % 500 == 0 then task.wait() end
+  end)
+  local list = {}
+  for r in pairs(hit) do list[#list + 1] = r.m end
+  return list, #roads
+end
+local function deleteRoads(list)
+  local gone, left = 0, 0
+  for n, m in ipairs(list) do
+    if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+    if m.Parent then
+      DeleteRoad:FireServer(m)
+      local t0 = os.clock()
+      while m.Parent and os.clock() - t0 < 3 do task.wait(0.1) end
+      if m.Parent then left += 1 else gone += 1 end
+    end
+    st.status = ("Menghapus jalan lama: %d/%d, terhapus %d"):format(n, #list, gone)
+    task.wait(K.DELETE_GAP)
+  end
+  if st.cmd == "stop" then st.cmd = nil end
+  return gone, left
+end
+local function roadsCommand(i)
+  if pendingDelete and pendingDelete.stage == i and os.clock() - pendingDelete.at <= K.CONFIRM_SECONDS then
+    local list = pendingDelete.roads
+    pendingDelete = nil
+    note(("HAPUS JALAN tahap %d: %d jalan lama"):format(i, #list))
+    local gone, left = deleteRoads(list)
+    st.status = ("Jalan lama dihapus: %d%s. Tarik jalan putih tahap %d, lalu PASANG."):format(gone,
+      left > 0 and (", %d tidak terhapus (coba lagi)"):format(left) or "", i)
+    note(st.status)
+    return
+  end
+  st.status = ("Mencari jalan lama yang menghalangi tahap %d..."):format(i)
+  local list, total = blockingRoads(i)
+  if #list == 0 then
+    pendingDelete = nil
+    st.status = ("Tidak ada jalan lama yang menghalangi tahap %d (dari %d jalanmu)."):format(i, total)
+  else
+    pendingDelete = { stage = i, roads = list, at = os.clock() }
+    st.status = ("%d dari %d jalan lamamu menghalangi tahap %d. Tekan HAPUS JALAN sekali lagi dalam %d detik untuk menghapusnya (tidak bisa dibatalkan)."):format(
+      #list, total, i, K.CONFIRM_SECONDS)
+  end
+  note(st.status)
+end
+
 local function place(i)
   local total = countOf(stages[i])
   local start = doneOf(i) + 1
@@ -517,6 +610,8 @@ local function init()
   local remotes = RS:WaitForChild("BuildPlacementRemotes", 15)
   PlaceBatch, RoadPlaced = remotes:WaitForChild("PlaceBatch", 15), remotes:WaitForChild("RoadPlaced", 15)
   Relocate = remotes:WaitForChild("RelocateBuilding", 15) -- same remote as the game's Move tool
+  DeleteRoad = remotes:WaitForChild("DeleteRoad", 15)      -- same remote as the game's delete tool
+  RoadNetwork = require(RS:WaitForChild("RoadNetwork", 15))
   table.insert(conns, RoadPlaced.OnClientEvent:Connect(function(_, count, _, batchId, ok, reason)
     if batchId then reply[batchId] = { count = count, ok = ok, reason = reason } end
   end))
@@ -546,6 +641,17 @@ task.spawn(function()
         else
           setDone(st.sel, 0)
           st.status = ("Tahap %d: PASANG berikutnya mulai dari awal lagi."):format(st.sel)
+        end
+      elseif cmd == "hapusjalan" then
+        if st.sel == 0 then
+          st.status = "HAPUS JALAN perlu satu tahap. Pilih tahap 1, 2, atau 3."
+        elseif not (DeleteRoad and RoadNetwork) then
+          st.status = "Remote hapus jalan tidak ketemu."
+        else
+          st.busy = true
+          local okRun, errRun = pcall(roadsCommand, st.sel)
+          st.busy = false
+          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "pasang" and st.sel == 0 then
         st.status = "PASANG perlu satu tahap (memakai uang). Pilih tahap 1, 2, atau 3."
