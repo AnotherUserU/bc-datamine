@@ -897,29 +897,37 @@ local function placeHelper(t, nearU, nearV, taken)
   end
   return false
 end
+local PARK_TRIES = 6       -- spots tried per building when the server refuses a move (slopes, pad heights)
 local function parkOne(job, sides, protected, taken)
   local item = BuildCatalog.GetItemByTemplateName(job.t)
   local rot = math.floor(((tonumber(job.m:GetAttribute("RoadRotationDegrees")) or 0) % 360) / 90 + 0.5) * 90 % 360
   local fp = footprintOf(item, job.m)
   local w, d = fp.X, fp.Y
   if rot % 180 == 90 then w, d = d, w end
+  local tries = 0
   for _, c in ipairs(sides) do
+    if tries >= PARK_TRIES or not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
     local bw, bd = w, d
     if not c.alongX then bw, bd = d, w end
     local b = { c[1] - bw / 2, c[2] - bd / 2, c[1] + bw / 2, c[2] + bd / 2 }
     if not boxHits(b, protected, PARK_GAP) and not boxHits(b, taken, PARK_GAP) and not partsIn(b, 1.0)
       and solveOk(item, c[1], c[2], fp, rot) then
-      taken[#taken + 1] = b
+      tries += 1
+      taken[#taken + 1] = b -- also when refused: that spot is probably sloped, do not offer it again
       if item.energyDemand and item.energyDemand > 0 and not covered(c[1], c[2], "power") then
         placeHelper("SolarPanel", c[1], c[2], taken)
       end
       if item.waterRequired and not covered(c[1], c[2], "water") then
         placeHelper("Water Tower", c[1], c[2], taken)
       end
-      return moveTo({ m = job.m, fails = 0 }, { t = job.t, u = c[1], v = c[2], r = rot })
+      if moveTo({ m = job.m, fails = 0 }, { t = job.t, u = c[1], v = c[2], r = rot }) then
+        flog(("parkir ok %s -> (%.0f, %.0f)"):format(job.t, c[1], c[2]))
+        return true
+      end
+      if not job.m.Parent then return false, "bangunan hilang" end
     end
   end
-  return false, "tidak ada titik kosong yang lolos"
+  return false, tries == 0 and "tidak ada titik kosong di samping jalanmu" or ("ditolak di %d titik"):format(tries)
 end
 local function parkJobs()
   local wanted = {}
