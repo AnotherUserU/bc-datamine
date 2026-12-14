@@ -1,7 +1,8 @@
 -- Build and Conquer: ukur lebar x panjang (stud) SEMUA bangunan yang bisa dibangun. Tidak memasang apa pun.
--- Cara (sama seperti game):
---   1. minta model tiap bangunan lewat BuildTemplateInterestRemotes.RequestTemplate (yang dikirim game saat kamu
---      memilih bangunan di menu build), tunggu modelnya ter-stream;
+-- Cara (sama seperti kamu klik manual, tapi otomatis):
+--   1. buka menu build (BuildModeGui.BuildMenuRequest), lalu pilih bangunan satu per satu lewat
+--      SelectedBuildItem/SelectedBuildTemplate (yang diisi tombol menu); game sendiri meminta modelnya ke server
+--      (RequestTemplate) dan memunculkan blueprint. Tidak pernah klik pasang;
 --   2. salin model, buang lantai dasar pulau seperti server (IslandBaseSlabs.Strip), putar ke rotasi 0;
 --   3. ukur seperti hitungan crowding (CityRequirements.GetModelHorizontalBounds): semua part, kotak sumbu X/Z.
 -- Hasil di folder workspace executor: bc_ukuran.json (lengkap) + bc_ukuran.txt (ringkas), status bc_ukuran_status.txt.
@@ -9,6 +10,7 @@
 local G = getgenv and getgenv() or _G
 local OUT_JSON, OUT_TXT, STATUS = "bc_ukuran.json", "bc_ukuran.txt", "bc_ukuran_status.txt"
 local REPLY_TIMEOUT, STREAM_TIMEOUT = 4, 8
+local lp = game:GetService("Players").LocalPlayer
 
 local RS = game:GetService("ReplicatedStorage")
 local Http = game:GetService("HttpService")
@@ -58,6 +60,23 @@ end
 table.sort(todo, function(a, b) return a.t < b.t end)
 status(("mulai: %d template perlu diukur (%d sudah ada)"):format(#todo, (function() local n = 0 for _ in pairs(known) do n += 1 end return n end)()))
 
+-- menu build: buka sekali, pilih lewat nilai yang sama dengan tombol menu
+local gui = lp:WaitForChild("PlayerGui"):WaitForChild("BuildModeGui", 15)
+local selTemplate = gui and gui:FindFirstChild("SelectedBuildTemplate")
+local selItem = gui and gui:FindFirstChild("SelectedBuildItem")
+local deleteMode = gui and gui:FindFirstChild("DeleteRoadMode")
+local menuRequest = gui and gui:FindFirstChild("BuildMenuRequest")
+if menuRequest then pcall(menuRequest.Fire, menuRequest, true) end
+task.wait(0.5)
+local function pickBuilding(entry)
+  if deleteMode then pcall(function() deleteMode.Value = false end) end
+  if selItem then pcall(function() selItem.Value = entry and tostring(entry.name or "") or "" end) end
+  if selTemplate then
+    return pcall(function() selTemplate.Value = entry and entry.t or "" end)
+  end
+  return false
+end
+
 -- jawaban server: (templateName, path dari Workspace)
 local paths = {}
 local conn = request.OnClientEvent:Connect(function(name, path)
@@ -102,9 +121,14 @@ local function round(x) return math.floor(x * 100 + 0.5) / 100 end
 
 local function measure(entry)
   paths[entry.t] = nil
-  request:FireServer(entry.t)
+  if pickBuilding(entry) ~= true then request:FireServer(entry.t) end -- menu build tidak ada: minta sendiri
   local t0 = os.clock()
   while not paths[entry.t] and os.clock() - t0 < REPLY_TIMEOUT do task.wait(0.05) end
+  if not paths[entry.t] then -- game tidak meminta (mis. bangunan terkunci): minta sendiri sekali
+    request:FireServer(entry.t)
+    local t1 = os.clock()
+    while not paths[entry.t] and os.clock() - t1 < REPLY_TIMEOUT do task.wait(0.05) end
+  end
   local path = paths[entry.t]
   if not path then return nil, "server tidak menjawab" end
   local model = resolve(path)
@@ -167,7 +191,8 @@ for i, entry in ipairs(todo) do
   end
 end
 conn:Disconnect()
-pcall(function() request:FireServer("") end) -- lepas template terakhir, sama seperti menutup menu
+pickBuilding(nil) -- lepas pilihan terakhir
+if menuRequest then pcall(menuRequest.Fire, menuRequest, false) end
 save()
 pcall(writefile, "bc_ukuran_gagal.txt", table.concat(failed, "\n") .. "\n")
 status(("SELESAI: %d diukur, %d gagal (daftar di bc_ukuran_gagal.txt). Jalankan lagi untuk mencoba yang gagal."):format(okN, #failed))
