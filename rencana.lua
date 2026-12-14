@@ -157,6 +157,8 @@ local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
 local failBtn = button(10, y, W - 20, "TANDAI GAGAL (merah) untuk tahap ini", Color3.fromRGB(150, 40, 40))
 y += 32
+local solarBtn = button(10, y, W - 20, "HAPUS SOLAR LAMA di luar rencana (hitung dulu)", Color3.fromRGB(120, 50, 50))
+y += 32
 local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
 y += 32
 local statusLbl = label(y, 58, 12)
@@ -178,6 +180,7 @@ table.insert(conns, delRoadBtn.MouseButton1Click:Connect(clicked("hapusjalan")))
 table.insert(conns, delOldBtn.MouseButton1Click:Connect(clicked("hapusbangunan")))
 table.insert(conns, parkBtn.MouseButton1Click:Connect(clicked("parkir")))
 table.insert(conns, failBtn.MouseButton1Click:Connect(clicked("gagal")))
+table.insert(conns, solarBtn.MouseButton1Click:Connect(clicked("hapussolar")))
 -- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
 table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
 table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
@@ -865,6 +868,55 @@ local function oldCommand()
   flog("rincian: " .. table.concat(parts, ", "))
 end
 
+-- HAPUS SOLAR LAMA: your Solar Panels / Wind Turbines not on any plan spot (the plan packs them in blocks now).
+-- Count first, delete on a second press within CONFIRM_SECONDS. Solar costs $100: deleting + buying new beats moving.
+local pendingSolar = nil
+local SOLAR_KINDS = { SolarPanel = true, WindTurbine = true }
+local function solarCommand()
+  if pendingSolar and os.clock() - pendingSolar.at <= K.CONFIRM_SECONDS then
+    local list = pendingSolar.list
+    pendingSolar = nil
+    note(("HAPUS SOLAR LAMA: %d"):format(#list))
+    local gone, left = deleteRoads(list)
+    st.status = ("Solar/turbin lama dihapus: %d%s. Lanjut PASANG tahap 1."):format(gone,
+      left > 0 and (", %d tidak terhapus (coba lagi)"):format(left) or "")
+    note(st.status)
+    return
+  end
+  local spots = {}
+  for i, s in ipairs(stages) do
+    if not s.files then
+      eachEntry(i, 1, function(e)
+        if SOLAR_KINDS[e.t] then spots[("%s:%d:%d"):format(e.t, math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5))] = true end
+      end)
+    end
+  end
+  local list, keep = {}, 0
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = m:GetAttribute("RoadTemplateName")
+    if t and SOLAR_KINDS[t] and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local u, v = modelUV(m)
+      local hu, hv, on = math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5), false
+      for du = -1, 1 do
+        for dv = -1, 1 do
+          if spots[("%s:%d:%d"):format(t, hu + du, hv + dv)] then on = true end
+        end
+      end
+      if on then keep += 1 else list[#list + 1] = m end
+    end
+  end
+  if #list == 0 then
+    pendingSolar = nil
+    st.status = ("Semua solar/turbin (%d) sudah di titik rencana."):format(keep)
+    return
+  end
+  pendingSolar = { list = list, at = os.clock() }
+  st.status = ("%d solar/turbin lama di luar rencana akan dihapus (%d sudah di titik rencana tetap). Tekan lagi dalam %d detik untuk menghapus (tidak bisa dibatalkan)."):format(
+    #list, keep, K.CONFIRM_SECONDS)
+  note(st.status)
+end
+
 local function place(i, pass)
   pass = pass or 1
   local total = countOf(stages[i])
@@ -1345,6 +1397,15 @@ task.spawn(function()
         else
           st.busy = true
           local okRun, errRun = pcall(roadsCommand, st.sel)
+          st.busy = false
+          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        end
+      elseif cmd == "hapussolar" then
+        if not DeleteRoad then
+          st.status = "Remote hapus tidak ketemu."
+        else
+          st.busy = true
+          local okRun, errRun = pcall(solarCommand)
           st.busy = false
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
