@@ -1,0 +1,173 @@
+-- Build and Conquer: ukur lebar x panjang (stud) SEMUA bangunan yang bisa dibangun. Tidak memasang apa pun.
+-- Cara (sama seperti game):
+--   1. minta model tiap bangunan lewat BuildTemplateInterestRemotes.RequestTemplate (yang dikirim game saat kamu
+--      memilih bangunan di menu build), tunggu modelnya ter-stream;
+--   2. salin model, buang lantai dasar pulau seperti server (IslandBaseSlabs.Strip), putar ke rotasi 0;
+--   3. ukur seperti hitungan crowding (CityRequirements.GetModelHorizontalBounds): semua part, kotak sumbu X/Z.
+-- Hasil di folder workspace executor: bc_ukuran.json (lengkap) + bc_ukuran.txt (ringkas), status bc_ukuran_status.txt.
+-- Jalankan lagi = hanya mengukur yang belum terukur (hasil lama digabung). getgenv().BCUkurUlang = true = ukur ulang semua.
+local G = getgenv and getgenv() or _G
+local OUT_JSON, OUT_TXT, STATUS = "bc_ukuran.json", "bc_ukuran.txt", "bc_ukuran_status.txt"
+local REPLY_TIMEOUT, STREAM_TIMEOUT = 4, 8
+
+local RS = game:GetService("ReplicatedStorage")
+local Http = game:GetService("HttpService")
+local function status(msg)
+  print("[ukur] " .. msg)
+  pcall(writefile, STATUS, os.date("%H:%M:%S ") .. msg .. "\n")
+end
+
+local function find(parent, name, timeout)
+  local child = parent:FindFirstChild(name)
+  if child or not timeout then return child end
+  return parent:WaitForChild(name, timeout)
+end
+
+local remotes = find(RS, "BuildTemplateInterestRemotes", 10)
+local request = remotes and find(remotes, "RequestTemplate", 10)
+local okCat, Catalog = pcall(require, find(RS, "BuildCatalog", 10))
+local okReq, CityReq = pcall(require, find(RS, "CityRequirements", 10))
+local okSlab, Slabs = pcall(require, find(RS, "IslandBaseSlabs", 10))
+if not request or not okCat or type(Catalog) ~= "table" or type(Catalog.Items) ~= "table" then
+  status("GAGAL: RequestTemplate atau BuildCatalog tidak ditemukan")
+  return
+end
+
+-- hasil lama
+local known = {}
+if not G.BCUkurUlang then
+  pcall(function() known = Http:JSONDecode(readfile(OUT_JSON)) end)
+end
+
+-- daftar template yang bisa dibangun
+local todo, seen = {}, {}
+for id, item in pairs(Catalog.Items) do
+  local t = type(item) == "table" and item.templateName
+  if t and not seen[t] and not item.devOnly then
+    seen[t] = true
+    local buildable = true
+    if Catalog.IsBuildableTemplate then
+      local ok, res = pcall(Catalog.IsBuildableTemplate, t)
+      buildable = ok and res ~= false
+    end
+    if buildable and not known[t] then
+      todo[#todo + 1] = { t = t, id = id, name = item.displayName, kind = item.kind, cat = item.category, sub = item.subcategory }
+    end
+  end
+end
+table.sort(todo, function(a, b) return a.t < b.t end)
+status(("mulai: %d template perlu diukur (%d sudah ada)"):format(#todo, (function() local n = 0 for _ in pairs(known) do n += 1 end return n end)()))
+
+-- jawaban server: (templateName, path dari Workspace)
+local paths = {}
+local conn = request.OnClientEvent:Connect(function(name, path)
+  if typeof(name) == "string" and typeof(path) == "table" then paths[name] = path end
+end)
+
+local function resolve(path)
+  local node = workspace
+  for _, seg in ipairs(path) do
+    node = node and find(node, seg, STREAM_TIMEOUT)
+  end
+  return node
+end
+
+local function partCount(m)
+  local n = 0
+  for _, d in ipairs(m:GetDescendants()) do if d:IsA("BasePart") then n += 1 end end
+  return n
+end
+
+local function bounds(m)
+  -- same corners as CityRequirements.GetModelHorizontalBounds, model already at identity rotation
+  if okReq and type(CityReq) == "table" and CityReq.GetModelHorizontalBounds then
+    local ok, b = pcall(CityReq.GetModelHorizontalBounds, m)
+    if ok and type(b) == "table" and b.minX and b.minX < math.huge then return b end
+  end
+  local b = { minX = math.huge, maxX = -math.huge, minZ = math.huge, maxZ = -math.huge }
+  for _, d in ipairs(m:GetDescendants()) do
+    if d:IsA("BasePart") then
+      local h = d.Size * 0.5
+      for _, sx in ipairs({ -1, 1 }) do for _, sy in ipairs({ -1, 1 }) do for _, sz in ipairs({ -1, 1 }) do
+        local p = d.CFrame:PointToWorldSpace(Vector3.new(h.X * sx, h.Y * sy, h.Z * sz))
+        b.minX, b.maxX = math.min(b.minX, p.X), math.max(b.maxX, p.X)
+        b.minZ, b.maxZ = math.min(b.minZ, p.Z), math.max(b.maxZ, p.Z)
+      end end end
+    end
+  end
+  return b
+end
+
+local function round(x) return math.floor(x * 100 + 0.5) / 100 end
+
+local function measure(entry)
+  paths[entry.t] = nil
+  request:FireServer(entry.t)
+  local t0 = os.clock()
+  while not paths[entry.t] and os.clock() - t0 < REPLY_TIMEOUT do task.wait(0.05) end
+  local path = paths[entry.t]
+  if not path then return nil, "server tidak menjawab" end
+  local model = resolve(path)
+  if not model or not model:IsA("Model") then return nil, "model tidak ter-stream: " .. table.concat(path, "/") end
+  -- tunggu semua part masuk (jumlah part stabil 0.5 detik)
+  local last, stable = -1, os.clock()
+  while os.clock() - t0 < REPLY_TIMEOUT + STREAM_TIMEOUT do
+    local n = partCount(model)
+    if n ~= last then last, stable = n, os.clock() elseif n > 0 and os.clock() - stable > 0.5 then break end
+    task.wait(0.1)
+  end
+  if last <= 0 then return nil, "model tanpa part" end
+  local copy = model:Clone()
+  if not copy then return nil, "tidak bisa disalin (Archivable mati)" end
+  copy:PivotTo(CFrame.new())
+  local slabs = 0
+  if okSlab and type(Slabs) == "table" and Slabs.Strip then
+    local ok, n = pcall(Slabs.Strip, copy, entry.t)
+    slabs = ok and n or 0
+  end
+  local b = bounds(copy)
+  copy:Destroy()
+  local rawCopy = model:Clone() -- before slab removal, for reference
+  rawCopy:PivotTo(CFrame.new())
+  local raw = bounds(rawCopy)
+  rawCopy:Destroy()
+  return {
+    name = entry.name, id = entry.id, kind = entry.kind, cat = entry.cat, sub = entry.sub,
+    w = round(b.maxX - b.minX), d = round(b.maxZ - b.minZ),
+    cx = round((b.maxX + b.minX) / 2), cz = round((b.maxZ + b.minZ) / 2), -- tengah kotak dari pivot (rotasi 0)
+    slabs = slabs, parts = last,
+    raw_w = round(raw.maxX - raw.minX), raw_d = round(raw.maxZ - raw.minZ),
+  }
+end
+
+local function save()
+  pcall(writefile, OUT_JSON, Http:JSONEncode(known))
+  local names, lines = {}, {}
+  for t in pairs(known) do names[#names + 1] = t end
+  table.sort(names)
+  for _, t in ipairs(names) do
+    local k = known[t]
+    lines[#lines + 1] = ("%s | %s | %.2f x %.2f | pusat %.2f,%.2f | slab %d"):format(t, tostring(k.name), k.w, k.d, k.cx, k.cz, k.slabs or 0)
+  end
+  pcall(writefile, OUT_TXT, table.concat(lines, "\n") .. "\n")
+end
+
+local okN, failed = 0, {}
+for i, entry in ipairs(todo) do
+  local ok, res, why = pcall(measure, entry)
+  if ok and res then
+    known[entry.t] = res
+    okN += 1
+  else
+    failed[#failed + 1] = entry.t .. ": " .. tostring(ok and why or res)
+  end
+  if i % 10 == 0 then
+    save()
+    status(("%d/%d diukur, %d gagal"):format(i, #todo, #failed))
+  end
+end
+conn:Disconnect()
+pcall(function() request:FireServer("") end) -- lepas template terakhir, sama seperti menutup menu
+save()
+pcall(writefile, "bc_ukuran_gagal.txt", table.concat(failed, "\n") .. "\n")
+status(("SELESAI: %d diukur, %d gagal (daftar di bc_ukuran_gagal.txt). Jalankan lagi untuk mencoba yang gagal."):format(okN, #failed))
