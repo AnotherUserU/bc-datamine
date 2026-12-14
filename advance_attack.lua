@@ -59,6 +59,7 @@ local K = {
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
   KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya di daftar (langsung dimuat)
   MARK_MAX = 3,            -- rudal maks per bangunan kalau tombol MAKS/BANGUNAN ON
+  ICBM_HITS = 3,           -- rudal pertama ke tiap silo ICBM musuh sebelum sasaran lain
   READY_WAIT = 180,        -- detik maks gelombang menunggu launcher-nya selesai reload (urutan tidak dilompati)
   LOAD_GRACE = 10,         -- detik tunggu launcher yang belum terisi tapi tanpa waktu reload
   IDLE_WAIT = 1,           -- detik tunggu kalau semua launcher reload (cek lagi tiap detik, langsung tembak yang siap)
@@ -527,6 +528,7 @@ local function makeAim()
       end
       local maxPass = st.markOn == false and math.huge or K.MARK_MAX
       st.hits = st.hits or setmetatable({}, { __mode = "k" })
+      st.icbmHits = st.icbmHits or setmetatable({}, { __mode = "k" })
       st.pass = st.pass or 1
       local turn, idx = 0, {}
       -- cari di daftar l mulai dari posisi idx berikutnya; hanya bangunan yang tandanya < putaran sekarang
@@ -540,8 +542,21 @@ local function makeAim()
           end
         end
       end
+      -- ICBM musuh (MissileSilo, health 2500) selalu duluan di semua mode: tiap silo K.ICBM_HITS rudal pertama
+      -- (user 2026-12-14). Sesudah itu silo dianggap sudah penuh tandanya, jadi tidak diincar lagi di putaran biasa.
+      local silos = {}
+      for _, t in ipairs(list) do if t.model:GetAttribute("RoadTemplateName") == "MissileSilo" then silos[#silos + 1] = t end end
+      if #silos > 0 then phase = ("ICBM dulu (%d silo x%d) | "):format(#silos, K.ICBM_HITS) .. phase end
       phase = phase .. (" | tanda ke-%d%s"):format(st.pass, maxPass < math.huge and ("/" .. maxPass) or "")
       return function()
+        for _, t in ipairs(silos) do
+          local n = (st.icbmHits[t.model] or 0)
+          if n < K.ICBM_HITS then
+            st.icbmHits[t.model] = n + 1
+            if n + 1 >= K.ICBM_HITS then st.hits[t.model] = math.max(st.hits[t.model] or 0, K.MARK_MAX) end
+            return t.pos
+          end
+        end
         while st.pass <= maxPass do
           for _ = 1, #slots do
             turn = turn % #slots + 1
@@ -1373,6 +1388,7 @@ local function loadEnemy(uid)
   st.sel, st.enemyUid, st.enemyName, st.targets, st.picking, st.baseMil = e.uid, e.uid, e.name, {}, false, nil
   st.enemyCenter = e.center
   st.hits, st.pass = setmetatable({}, { __mode = "k" }), 1
+  st.icbmHits = setmetatable({}, { __mode = "k" })
   st.scanning = true
   task.spawn(function()
     local ok, err = pcall(scanCity, e)
