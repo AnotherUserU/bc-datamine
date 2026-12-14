@@ -582,41 +582,83 @@ local function sendRoad(r)
   if rep and rep.ok then return true end
   return false, rep and tostring(rep.reason or "ditolak") or "server tidak menjawab"
 end
+-- set further down (they need the PARKIR helpers): clear old industry off a road line
+local roadHooks = { blockers = nil, park = nil }
+local function roadTry(r)
+  local half = plot.Size.X / 2
+  local req = { type = r.type or "Avenue", a = { x = r.from[1] - half, z = r.from[2] - plot.Size.Z / 2 },
+    b = { x = r.to[1] - half, z = r.to[2] - plot.Size.Z / 2 } }
+  roadSerial += 1
+  local id = roadSerial
+  RoadPlace:FireServer(req, id)
+  local t0 = os.clock()
+  while not roadReply[id] and os.clock() - t0 < K.ROAD_WAIT do task.wait(0.05) end
+  local rep = roadReply[id]
+  roadReply[id] = nil
+  task.wait(K.ROAD_GAP)
+  if rep and rep.ok then return true end
+  return false, rep and tostring(rep.reason or "ditolak") or "server tidak menjawab"
+end
+local function layOne(i, n, r)
+  local ok, why = roadTry(r)
+  if ok then return true end
+  local low = why:lower()
+  if low:find("building is in the way") and roadHooks.blockers then
+    -- who stands on the line? park old industry / mines, report the rest, then try once more
+    local names, parkedAny = {}, false
+    for _, m in ipairs(roadHooks.blockers(r)) do
+      names[#names + 1] = tostring(m:GetAttribute("RoadTemplateName"))
+      if roadHooks.park and roadHooks.park(m) then parkedAny = true end
+    end
+    flog(("tahap %d jalan %d terhalang: %s"):format(i, n, table.concat(names, ", ")))
+    if parkedAny then ok, why = roadTry(r) end
+  elseif low:find("degrees") or low:find("junction") or low:find("same road") or low:find("crossing") then
+    -- meets an old road at a bad angle / too close to a junction: try the piece a little shorter
+    local len = r.to[1] - r.from[1]
+    for _, cut in ipairs({ { 6, 0 }, { 0, 6 }, { 12, 0 }, { 0, 12 }, { 8, 8 } }) do
+      if len - cut[1] - cut[2] >= 8 then
+        local v = r.from[2]
+        ok, why = roadTry({ type = r.type, from = { r.from[1] + cut[1], v }, to = { r.to[1] - cut[2], v } })
+        if ok then break end
+      end
+    end
+  end
+  return ok, why
+end
 local function layRoads(i)
   local list = roadsOf(i)
   local key = tostring(i) .. "j"
+  progress[K.PLAN_FILE] = progress[K.PLAN_FILE] or {}
   local p = progress[K.PLAN_FILE]
-  local done = p and tonumber(p[key]) or 0
-  if #list == 0 or done >= #list then return true end
+  local done = tonumber(p[key]) or 0
+  local failed = type(p[key .. "f"]) == "table" and p[key .. "f"] or {}
+  local todo = {}
+  for _, n in ipairs(failed) do todo[#todo + 1] = n end -- pieces that failed before are tried again
+  for n = done + 1, #list do todo[#todo + 1] = n end
+  if #todo == 0 then return true end
   if not RoadPlace then st.status = "Remote jalan (RoadRemotes.Place) tidak ketemu." return false end
-  local okN, failN, reasons = 0, 0, {}
-  note(("JALAN tahap %d: %d potongan, mulai dari %d"):format(i, #list, done + 1))
-  for n = done + 1, #list do
-    if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+  local okN, failN, reasons, stillFailed = 0, 0, {}, {}
+  note(("JALAN tahap %d: %d potongan dicoba (%d ulang)"):format(i, #todo, #failed))
+  for k, n in ipairs(todo) do
+    if not current() or st.cmd == "stop" or st.cmd == "tutup" then
+      for j = k, #todo do if todo[j] <= done then stillFailed[#stillFailed + 1] = todo[j] end end
+      break
+    end
     local r = list[n]
-    local half = plot.Size.X / 2
-    local req = { type = r.type or "Avenue", a = { x = r.from[1] - half, z = r.from[2] - plot.Size.Z / 2 },
-      b = { x = r.to[1] - half, z = r.to[2] - plot.Size.Z / 2 } }
-    roadSerial += 1
-    local id = roadSerial
-    RoadPlace:FireServer(req, id)
-    local t0 = os.clock()
-    while not roadReply[id] and os.clock() - t0 < K.ROAD_WAIT do task.wait(0.05) end
-    local rep = roadReply[id]
-    roadReply[id] = nil
-    if rep and rep.ok then
+    local ok, why = layOne(i, n, r)
+    if ok then
       okN += 1
     else
       failN += 1
-      local why = rep and tostring(rep.reason or "ditolak") or "server tidak menjawab"
+      stillFailed[#stillFailed + 1] = n
       reasons[why] = (reasons[why] or 0) + 1
       flog(("tahap %d jalan %d (%.0f,%.0f)-(%.0f,%.0f): %s"):format(i, n, r.from[1], r.from[2], r.to[1], r.to[2], why))
     end
-    progress[K.PLAN_FILE] = progress[K.PLAN_FILE] or {}
-    progress[K.PLAN_FILE][key] = n
+    if n > done then done = n end
+    p[key] = done
+    p[key .. "f"] = stillFailed
     pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
-    st.status = ("Tahap %d jalan Avenue: %d/%d, berhasil %d, gagal %d"):format(i, n, #list, okN, failN)
-    task.wait(K.ROAD_GAP)
+    st.status = ("Tahap %d jalan Avenue: %d/%d dicoba, berhasil %d, gagal %d"):format(i, k, #todo, okN, failN)
   end
   local top, topN = nil, 0
   for r, n in pairs(reasons) do if n > topN then top, topN = r, n end end
@@ -1002,6 +1044,33 @@ local function parkOne(job, sides, protected, taken)
   end
   return false, tries == 0 and "tidak ada titik kosong di samping jalanmu" or ("ditolak di %d titik"):format(tries)
 end
+-- road hooks: what stands on a road line, and park it when it is old industry / a mine
+roadHooks.blockers = function(r)
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  if not folder then return {} end
+  overlapParams.FilterDescendantsInstances = { folder }
+  local a, b = toWorld(r.from[1], r.from[2]), toWorld(r.to[1], r.to[2])
+  local parts = workspace:GetPartBoundsInBox(CFrame.new((a + b) / 2 + Vector3.new(0, 15, 0)),
+    Vector3.new(math.abs(b.X - a.X) + 4, 40, math.abs(b.Z - a.Z) + 4), overlapParams)
+  local seen, out = {}, {}
+  for _, part in ipairs(parts) do
+    local m = part
+    while m and m.Parent ~= folder do m = m.Parent end
+    if m and not seen[m] and m:GetAttribute("RoadSegment") == nil then
+      seen[m] = true
+      out[#out + 1] = m
+    end
+  end
+  return out
+end
+roadHooks.park = function(m)
+  local t = movable(m)
+  local item = t and BuildCatalog.GetItemByTemplateName(t)
+  if not (item and (item.category == "Industrial" or item.category == "Resources")) then return false end
+  local fp = footprintOf(item, m)
+  local ok = parkOne({ m = m, t = t }, roadSides(math.max(fp.X, fp.Y)), protectedBoxes(), {})
+  return ok == true
+end
 local function parkJobs()
   local wanted = {}
   for i, s in ipairs(stages) do
@@ -1109,6 +1178,7 @@ task.spawn(function()
         else
           setDone(st.sel, 0)
           progress[K.PLAN_FILE][tostring(st.sel) .. "j"] = 0
+          progress[K.PLAN_FILE][tostring(st.sel) .. "jf"] = nil
           pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
           st.status = ("Tahap %d: PASANG berikutnya mulai dari awal lagi (jalan + bangunan)."):format(st.sel)
         end
