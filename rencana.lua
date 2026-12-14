@@ -7,7 +7,8 @@
 --   getgenv().BCPlanMode = "sembunyi" hides the preview.
 --   getgenv().BCPlanMode = "pasang" places them with the game's own PlaceBatch remote (same format as
 --                                   the game's build tool) and logs the server's answer to bc_rencana_log.txt.
--- Placing spends money (shops $1,600, trees $8). Check the preview first.
+-- Stage (set before running): getgenv().BCPlanStage = 1..5 (see STAGES below), or nil for everything.
+-- Placing spends money. Check the preview first.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
 local G = getgenv()
@@ -46,10 +47,24 @@ if not plot then
   return
 end
 
+-- stages: getgenv().BCPlanStage = 1..5 limits preview/placement to one stage; nil = everything
+local STAGES = {
+  { "services", "shops", "trees" },                                  -- 1 happiness: water towers, shops, trees
+  { "buildings" },                                                   -- 2 capped factories + gas power
+  { "factories" },                                                   -- 3 Standard Factory park (draw its roads first)
+  { "houses", "house_shops", "house_trees", "house_towers" },        -- 4 new neighbourhood (draw its roads first)
+  { "power", "parks" },                                              -- 5 wind turbines + park trees
+}
+local stage = tonumber(G.BCPlanStage)
+local groups = {}
+for i, list in ipairs(STAGES) do
+  if not stage or stage == i then for _, g in ipairs(list) do groups[#groups + 1] = g end end
+end
 local entries = {}
-for _, group in ipairs({ "services", "shops", "trees", "buildings", "factories" }) do
+for _, group in ipairs(groups) do
   for _, e in ipairs(plan[group] or {}) do entries[#entries + 1] = e end
 end
+status(("stage %s: %d entries"):format(stage and tostring(stage) or "all", #entries))
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -89,7 +104,8 @@ if MODE == "lihat" then
     part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
     part.Material = Enum.Material.Neon
     local isTree = e.t == "Cypress Tree"
-    local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255), StandardFactory = Color3.fromRGB(200, 120, 255) }
+    local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255), StandardFactory = Color3.fromRGB(200, 120, 255),
+      ResidentialHouse17 = Color3.fromRGB(120, 255, 200), WindTurbine = Color3.fromRGB(220, 220, 255) }
     part.Color = isTree and Color3.fromRGB(90, 230, 120) or colors[e.t] or Color3.fromRGB(255, 140, 40)
     part.Transparency = 0.35
     part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
