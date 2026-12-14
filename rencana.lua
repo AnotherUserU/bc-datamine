@@ -418,6 +418,15 @@ local function modelUV(m)
   if typeof(gx) == "number" and typeof(gz) == "number" then pos = Vector3.new(gx, pos.Y, gz) end
   return plotUV(pos)
 end
+-- spots whose building was placed a little to the side (GESER) count as done: "t:u2:v2" (half-stud keys)
+K.NUDGE_FILE = "bc_rencana_geser.json"
+local nudged = {}
+pcall(function()
+  local d = Http:JSONDecode(readfile(K.NUDGE_FILE))
+  if type(d) == "table" then nudged = d end
+end)
+local function spotKey(e) return ("%s:%d:%d"):format(e.t, math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5)) end
+
 -- stands(e): a building of yours of the same template stands on that plan spot (within ~0.75 stud)
 local function standingCheck()
   local standing = {}
@@ -430,6 +439,7 @@ local function standingCheck()
     end
   end
   return function(e)
+    if nudged[spotKey(e)] then return true end
     local u, v = math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5) -- trees are 0.96 apart
     for du = -1, 1 do
       for dv = -1, 1 do
@@ -1060,6 +1070,40 @@ local function cleanCommand()
   flog("bersihkan rincian: " .. table.concat(parts, ", "))
 end
 
+-- GESER: the server refuses some spots for things no rule here can see ("Too close to a building at another height",
+-- "too steep", a road edge). For small items that need no road, try the same item a little to the side, one at a
+-- time, and remember the spot as done.
+K.NUDGE_KINDS = { SolarPanel = true, WindTurbine = true, ["Cypress Tree"] = true, ["Water Tower"] = true }
+K.NUDGE_OFFSETS = { { 0, 1.3 }, { 0, -1.3 }, { 2.2, 0 }, { -2.2, 0 }, { 0, 2.6 }, { 0, -2.6 }, { 2.2, 1.3 }, { -2.2, -1.3 },
+  { 4.4, 0 }, { -4.4, 0 }, { 0, 3.9 }, { 0, -3.9 } }
+K.NUDGE_MAX = 400          -- items per press (one try = one request)
+local function nudgePass(i)
+  local stands = standingCheck()
+  local todo = {}
+  eachEntry(i, 1, function(e)
+    if K.NUDGE_KINDS[e.t] and not stands(e) and #todo < K.NUDGE_MAX then todo[#todo + 1] = e end
+  end)
+  if #todo == 0 then return 0, 0 end
+  note(("GESER tahap %d: %d titik gagal dicoba digeser sedikit"):format(i, #todo))
+  local okN, serial = 0, 900000 + math.random(0, 9999) * 10
+  for k, e in ipairs(todo) do
+    if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+    for _, o in ipairs(K.NUDGE_OFFSETS) do
+      serial += 1
+      local _, _, n = sendBatch({ { t = e.t, p = toWorld(e.u + o[1], e.v + o[2]), r = e.r or 0 } }, serial, 99)
+      if n > 0 then
+        okN += 1
+        nudged[spotKey(e)] = true
+        break
+      end
+    end
+    st.status = ("GESER tahap %d: %d/%d dicoba, berhasil %d"):format(i, k, #todo, okN)
+  end
+  pcall(writefile, K.NUDGE_FILE, Http:JSONEncode(nudged))
+  note(("GESER tahap %d: %d dari %d berhasil dipasang di samping titik aslinya"):format(i, okN, #todo))
+  return okN, #todo
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
@@ -1069,6 +1113,7 @@ local function placeAll()
       note(("PASANG SEMUA: tahap %d dari %d"):format(i, #stages))
       st.sel = i
       place(i)
+      pcall(nudgePass, i)
       pcall(markFailed, i)
     end
   end
@@ -1591,6 +1636,7 @@ task.spawn(function()
       elseif cmd == "lihat" or cmd == "pasang" then
         st.busy = true
         local okRun, errRun = pcall(cmd == "lihat" and preview or place, st.sel)
+        if okRun and cmd == "pasang" and current() and st.cmd == nil then pcall(nudgePass, st.sel) end
         if okRun and cmd == "pasang" and current() then
           local summary = st.status
           local okM, errM = pcall(markFailed, st.sel)
