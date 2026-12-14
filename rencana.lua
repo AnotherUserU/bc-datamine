@@ -39,6 +39,7 @@ local K = {
   NO_MOVE = { SolarPanel = true, WindTurbine = true }, -- murah & tanpa jalan: selalu pasang baru, jangan di-Move
   MOVE_GAP = 0.3,         -- jeda awal antar Move; naik sendiri kalau server menolak karena terlalu cepat
   MOVE_GAP_MAX = 1.5,
+  MOVE_BURST = 8,         -- Move dikirim berkelompok sampai segini, lalu ditunggu bersamaan
   PASSES = 3,             -- PASANG mengulang tahap selama masih ada kemajuan (maks putaran)
   DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
   ROAD_GAP = 0.4,         -- detik jeda antar potongan jalan (tool jalan game: SEND_GAP 0.2)
@@ -715,7 +716,56 @@ local function place(i, pass)
       c.moved, c.there, c.new, c.fail)
   end
   local function keepGoing() return current() and st.cmd ~= "stop" and st.cmd ~= "tutup" end
+  -- moves go out in groups: fire up to MOVE_BURST (MOVE_GAP apart), then wait for all of them together
+  local pending = {}
+  local function flushMoves()
+    if #pending == 0 then return true end
+    local t0 = os.clock()
+    local left = #pending
+    while left > 0 and os.clock() - t0 < K.MOVE_WAIT do
+      task.wait(0.15)
+      left = 0
+      for _, p in ipairs(pending) do
+        if not p.done then
+          local there
+          if p.rec.m.Parent then
+            local u, v = modelUV(p.rec.m)
+            there = math.abs(u - p.e.u) <= 0.6 and math.abs(v - p.e.v) <= 0.6
+          else
+            there = standsAt(p.e.t, p.e.u, p.e.v)
+          end
+          if there then p.done = true else left += 1 end
+        end
+      end
+    end
+    local fails = 0
+    for _, p in ipairs(pending) do
+      sent += 1
+      if p.done then
+        c.moved += 1
+      else
+        fails += 1
+        c.fail += 1
+        local why = "tidak pindah (terhalang, miring, di air, atau terlalu cepat)"
+        reasons[why] = (reasons[why] or 0) + 1
+        p.rec.fails += 1
+        if p.rec.fails < 3 and p.rec.m.Parent then table.insert(p.list, p.rec) end
+      end
+      flog(("tahap %d #%d pindah %s: %s"):format(i, p.n, p.e.t, p.done and "ok" or "gagal"))
+    end
+    -- many refusals in one group: maybe too fast, so space the next group out a little more
+    if #pending > 1 and fails * 2 >= #pending then
+      moveGap = math.min(K.MOVE_GAP_MAX, moveGap * 1.5 + 0.1)
+    elseif fails == 0 then
+      moveGap = math.max(K.MOVE_GAP, moveGap * 0.9)
+    end
+    pending = {}
+    setDone(i, sent)
+    show()
+    return keepGoing()
+  end
   local function flush()
+    if not flushMoves() then return false end
     if #batch == 0 then return true end
     serial += 1
     local ok, reason, n = sendBatch(batch, serial)
@@ -739,27 +789,20 @@ local function place(i, pass)
     end
     local list = spare[e.t]
     if list and #list > 0 then
-      if not flush() then return false end -- keep the plan order (power, water, safety, rest)
+      if #batch > 0 and not flush() then return false end -- keep the plan order (power, water, safety, rest)
       local rec = table.remove(list, 1)
-      local ok, why = moveTo(rec, e)
-      sent += 1
-      if ok then
-        c.moved += 1
-      else
-        c.fail += 1
-        reasons[why] = (reasons[why] or 0) + 1
-        rec.fails += 1
-        if rec.fails < 3 and rec.m.Parent then table.insert(list, rec) end -- try it again at a later spot
-      end
-      flog(("tahap %d #%d pindah %s: %s"):format(i, n, e.t, ok and "ok" or why))
-      setDone(i, sent)
-      show()
-      if not keepGoing() then return false end
+      local wait = moveGap - (os.clock() - lastMove)
+      if wait > 0 then task.wait(wait) end
+      lastMove = os.clock()
+      Relocate:FireServer(rec.m, toWorld(e.u, e.v), e.r or 0)
+      pending[#pending + 1] = { rec = rec, e = e, n = n, list = list }
+      if #pending >= K.MOVE_BURST and not flushMoves() then return false end
       return -- moved (or tried): never buy a new one for this spot
     end
     batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
     if #batch >= K.BATCH and not flush() then return false end
   end)
+  flushMoves() -- moves already sent still count, even after STOP
   if finished then flush() end
   if st.cmd == "stop" then st.cmd = nil end
   local top, topN = nil, 0
