@@ -789,7 +789,7 @@ task.spawn(function()
         if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
       elseif cmd == "hapusjalan" then
         if st.sel == 0 then
-          st.status = "HAPUS JALAN perlu satu tahap. Pilih tahap 1, 2, atau 3."
+          st.status = "HAPUS JALAN perlu satu tahap. Pilih satu tahap (1, 2, 3, atau 4)."
         elseif not (DeleteRoad and RoadNetwork) then
           st.status = "Remote hapus jalan tidak ketemu."
         else
@@ -799,7 +799,7 @@ task.spawn(function()
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "pasang" and st.sel == 0 then
-        st.status = "PASANG perlu satu tahap (memakai uang). Pilih tahap 1, 2, atau 3."
+        st.status = "PASANG perlu satu tahap (memakai uang). Pilih satu tahap (1, 2, 3, atau 4)."
       elseif cmd == "lihat" or cmd == "pasang" then
         st.busy = true
         local okRun, errRun = pcall(cmd == "lihat" and preview or place, st.sel)
