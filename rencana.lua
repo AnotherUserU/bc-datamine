@@ -973,6 +973,7 @@ end
 -- and ports too: the user's choice). Trees are kept when they stand on the plan's tree grid. Count + value first,
 -- delete on a second press within CONFIRM_SECONDS.
 local pendingClean = nil
+local pendingCleanRoads = setmetatable({}, { __mode = "k" })   -- road models in the last BERSIHKAN count
 local TREE_STEP_U, TREE_STEP_V = 0.96, 0.88       -- Cypress Tree fill grid (tree size + SEAM), like the planner
 local function onTreeGrid(u, v)
   local fu = (u - TREE_STEP_U / 2) / TREE_STEP_U
@@ -1008,6 +1009,7 @@ local function notInPlan()
       local drop, label = false, t
       if type(m:GetAttribute("RoadSegment")) == "string" then
         label = "Jalan"
+        pendingCleanRoads[m] = true
         local ok, _, _, smp = pcall(roadSamples, m)
         if ok and smp and smp.N > 0 then
           for k = 1, smp.N do
@@ -1047,6 +1049,20 @@ local function cleanCommand()
     pendingClean = nil
     note(("BERSIHKAN: %d"):format(#list))
     local gone, left = deleteRoads(list, "di luar rencana")
+    -- old roads may have covered plan pieces that were then counted as laid ("same road"): lay every piece again
+    local roadsGone = false
+    for _, m in ipairs(list) do
+      if m.Parent == nil and pendingCleanRoads[m] then roadsGone = true end
+    end
+    if roadsGone then
+      progress[K.PLAN_FILE] = progress[K.PLAN_FILE] or {}
+      for i = 1, #stages do
+        progress[K.PLAN_FILE][tostring(i) .. "j"] = 0
+        progress[K.PLAN_FILE][tostring(i) .. "jf"] = nil
+      end
+      pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
+      note("jalan lama terhapus: semua potongan jalan rencana dipasang ulang di PASANG berikutnya")
+    end
     st.status = ("Dibersihkan: %d%s. Lanjut PASANG SEMUA."):format(gone, left > 0 and (", %d tidak terhapus (tekan lagi)"):format(left) or "")
     note(st.status)
     return
