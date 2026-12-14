@@ -50,7 +50,7 @@ local K = {
   QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
   QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
   PARALLEL = 3,            -- kiriman drone/cruise dipecah jadi 3 kiriman serentak (3 antrean peluncuran di server)
-  DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers",
+  DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers\nsemua icbm",
   BARRAGE_LIMIT = 99,      -- SASARAN per FireServer (launcher 2 tembakan dihitung 2)
   VOLLEY_MAX = 100,        -- batas server: proyektil per jendela
   VOLLEY_WINDOW = 20,      -- detik (pesan "wait Ns" paling besar 20)
@@ -90,6 +90,7 @@ local GROUP = {
   heavymrbm = { "HeavyMRBMLauncher", "Typhon Launcher" },
   cluster = { "ClusterBMLauncher", "ATACMS Cluster Launcher" },
   hyper = { "Hypersonic BM Launcher", "B-STRIKE Hypersonic launcher", "Dark Eagle Launcher", "Zircon Launcher" },
+  icbm = { "MissileSilo" },   -- Silo ICBM: 1 tembakan = MirvWarheads hulu ledak (default 4), perang harus sudah tier 3
 }
 -- nama di rencana -> template launcher. Kunci dicocokkan (awalan) setelah huruf kecil & tanpa spasi/strip/titik.
 -- Urutan penting: yang lebih spesifik dulu (shahed236 sebelum shahed, heavymrbm sebelum mrbm).
@@ -101,7 +102,7 @@ local ALIASES = {
   { "cruise", GROUP.cruise }, { "glcm", GROUP.cruise },
   { "heavymrbm", GROUP.heavymrbm }, { "hvmrbm", GROUP.heavymrbm },
   { "mrbm", GROUP.mrbm }, { "srbm", GROUP.srbm },
-  { "cluster", GROUP.cluster }, { "hyper", GROUP.hyper },
+  { "cluster", GROUP.cluster }, { "hyper", GROUP.hyper }, { "icbm", GROUP.icbm }, { "silo", GROUP.icbm },
   { "asbm", { "ASBMLauncher" } },                      -- anti-kapal: target harus kapal musuh
   { "coastal", { "CoastalLauncher" } }, { "yakhont", { "CoastalLauncher" } },
   -- France
@@ -346,6 +347,9 @@ local function waitReady(index, wave, used)
   end
 end
 
+-- berat entri = jumlah sasaran: MIRV silo = #points, launcher 2 tembakan = 2
+local function entryWeight(e) return e.points and #e.points or (e.point2 and 2 or 1) end
+local function mirvOf(l) return math.max(tonumber(l:GetAttribute("MirvWarheads")) or 4, 1) end
 -- entri untuk satu bagian: { {launcher, point[, point2]} ... }, jumlah misil yang didapat.
 -- aim() memberi titik sasaran berikutnya (tiap misil bisa beda bangunan).
 local function buildPart(part, aim, used, entries)
@@ -357,7 +361,17 @@ local function buildPart(part, aim, used, entries)
     local first = aim()
     if not first then break end        -- semua sasaran sudah kena batas maks per bangunan
     used[l] = true
-    if SEPARATE[l:GetAttribute("RoadTemplateName")] then
+    if l:GetAttribute("RoadTemplateName") == "MissileSilo" then
+      -- silo: satu entri, hulu ledak MIRV ke sasaran berbeda (sama dengan fireBarrage game: points = {...})
+      local e = { launcher = l, point = first, points = { first } }
+      for _ = 2, mirvOf(l) do
+        local p = aim()
+        if not p then break end
+        e.points[#e.points + 1] = p
+      end
+      entries[#entries + 1] = e
+      shots = 1
+    elseif SEPARATE[l:GetAttribute("RoadTemplateName")] then
       entries[#entries + 1] = { launcher = l, point = first }
       local n = 1
       for _ = 2, shots do
@@ -558,7 +572,7 @@ local function volleyUsed()
 end
 local function weightOf(list)
   local n = 0
-  for _, e in ipairs(list) do n = n + (e.point2 and 2 or 1) end
+  for _, e in ipairs(list) do n = n + entryWeight(e) end
   return n
 end
 local function launcherReady(l)
@@ -646,7 +660,7 @@ local function splitChunk(chunk, k)
     local best = 1
     for i = 2, #parts do if load[i] < load[best] then best = i end end
     parts[best][#parts[best] + 1] = e
-    load[best] = load[best] + (e.point2 and 2 or 1)
+    load[best] = load[best] + entryWeight(e)
   end
   return parts
 end
@@ -693,8 +707,8 @@ local function fireTail()
   local sent, i = 0, 1
   while i <= #list and current() and running do
     local j, sum = i, 0
-    while j <= #list and sum + (list[j].point2 and 2 or 1) <= K.BARRAGE_LIMIT do
-      sum, j = sum + (list[j].point2 and 2 or 1), j + 1
+    while j <= #list and sum + entryWeight(list[j]) <= K.BARRAGE_LIMIT do
+      sum, j = sum + entryWeight(list[j]), j + 1
     end
     sent = sent + sendBarrage(list, i, j - 1, true)
     i = j
@@ -921,7 +935,7 @@ local function fireWave(index, wave, aim, used, carry, isLast)
     local got = buildPart(part, aim, used, entries)
     if part.sisa then
       local n = 0
-      for _, e in ipairs(carry) do n = n + (e.point2 and 2 or 1) end
+      for _, e in ipairs(carry) do n = n + entryWeight(e) end
       summary[#summary + 1] = ("sisa %d proyektil"):format(n)
     elseif part.all then
       summary[#summary + 1] = ("%s %d (semua)"):format(part.name, got)
@@ -932,7 +946,7 @@ local function fireWave(index, wave, aim, used, carry, isLast)
     end
   end
   -- batas game = 99 SASARAN per kiriman (launcher 2 tembakan = 2 sasaran)
-  local function weight(e) return e.point2 and 2 or 1 end
+  local weight = entryWeight
   local limit, sent, i, total = K.BARRAGE_LIMIT, 0, 1, 0
   for _, e in ipairs(entries) do total = total + weight(e) end
   local overflow = total > limit
@@ -1082,6 +1096,51 @@ task.spawn(function()
     task.wait(K.REPAIR_EVERY)
   end
 end)
+
+-- ===== menyerah otomatis =====
+-- Sama dengan tombol Surrender di War Room (WarRemotes.Action "surrender"): musuh langsung menang, tidak bisa dibatalkan.
+-- Dipicu kalau skor perang musuh - skor kita >= st.surrenderGap. Hanya pemimpin pihakmu yang bisa menyerah (aturan game).
+K.SURRENDER_FILE = "bc_attack_surrender.txt"
+st.surrender, st.surrenderGap, st.surrenderMsg, st.surrenderSent = false, 60, "", {}
+pcall(function()
+  if not isfile(K.SURRENDER_FILE) then return end
+  local on, g = readfile(K.SURRENDER_FILE):match("^(%d)%s+(%d+)")
+  st.surrender, st.surrenderGap = on == "1", tonumber(g) or 60
+end)
+do
+  local war = RS:FindFirstChild("WarRemotes")
+  local action, state = war and war:FindFirstChild("Action"), war and war:FindFirstChild("State")
+  if action and state then
+    table.insert(conns, state.OnClientEvent:Connect(function(data)
+      if type(data) ~= "table" then return end
+      local r = data.result
+      if type(r) == "table" and r.op == "surrender" then
+        st.surrenderMsg = os.date("%H:%M:%S ") .. (r.ok and "MENYERAH diterima, perang selesai" or ("menyerah ditolak: " .. tostring(r.message)))
+        note("auto surrender: " .. st.surrenderMsg)
+      end
+      if not st.surrender or type(data.wars) ~= "table" then return end
+      for _, w in ipairs(data.wars) do
+        local side = w.side
+        local other = side == "attacker" and "defender" or "attacker"
+        local sc = type(w.score) == "table" and w.score or {}
+        local mine, theirs = tonumber(sc[side]) or 0, tonumber(sc[other]) or 0
+        if w.id and side and theirs - mine >= st.surrenderGap and not st.surrenderSent[w.id] then
+          st.surrenderSent[w.id] = true
+          st.surrenderMsg = os.date("%H:%M:%S ") .. ("skor %d - %d, menyerah..."):format(mine, theirs)
+          note("auto surrender: " .. st.surrenderMsg)
+          pcall(action.FireServer, action, "surrender", { warId = w.id })
+          st.stopReason, running = "menyerah otomatis", false
+        end
+      end
+    end))
+    task.spawn(function()
+      while current() do
+        if st.surrender then pcall(action.FireServer, action, "requestState") end
+        task.wait(5)
+      end
+    end)
+  end
+end
 
 -- ===== pilih target: klik berikutnya di dunia (bukan di panel) =====
 local function groundAt(pos)
@@ -1421,6 +1480,9 @@ local logLbl = label(160, 186, 11, C.dim, Enum.Font.Code, P1)
 label(4, 14, 11, C.dim, nil, P2).Text = "Rencana: 1 baris = 1 gelombang, dari atas ke bawah"
 local savedPlan
 pcall(function() savedPlan = readfile(K.PLAN_FILE) end)
+if type(savedPlan) == "string" and savedPlan:match("%S") and not savedPlan:lower():find("icbm") and not savedPlan:lower():find("silo") then
+  savedPlan = savedPlan:gsub("%s+$", "") .. "\nsemua icbm"
+end
 local planBox = make("TextBox", {
   Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -20, 0, 176), BackgroundColor3 = C.field,
   BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
@@ -1438,7 +1500,7 @@ local loopBtn = button(150, 202, 160, 30, "ULANG: ON", nil, P2)
 -- ON = tiap bangunan paling banyak diincar K.MARK_MAX rudal sejak LOAD, sesudah itu rudal pindah ke sasaran lain
 local markBtn = button(10, 238, 300, 30, "MAKS 3/BANGUNAN: ON", nil, P2)
 st.markOn = true
-label(276, 70, 11, C.dim, nil, P2).Text = "Kata: shahed136, shahed236, karrar, srbm, mrbm, heavymrbm, glcm, cluster, hyper "
+label(276, 70, 11, C.dim, nil, P2).Text = "Kata: shahed136, shahed236, karrar, srbm, mrbm, heavymrbm, glcm, cluster, hyper, icbm "
   .. "(+SLBM kapal). Contoh: 99 shahed136 / semua mrbm + semua srbm / sisa (lanjutan baris sebelumnya)"
 
 -- ----- OTOMATIS -----
@@ -1456,6 +1518,13 @@ local navyBtn = button(10, 144, 300, 30, "KAPAL CADANGAN", nil, P3)
 local camBtn = button(10, 178, 300, 30, "KAMERA KUNCI", nil, P3)
 label(218, 14, 11, C.dim, nil, P3).Text = "TAMPILAN (hanya di layarmu)"
 local smokeBtn = button(10, 234, 300, 30, "ASAP", nil, P3)
+label(270, 14, 11, C.dim, nil, P3).Text = "PERANG: menyerah kalau musuh unggul >= poin"
+local surBtn = button(10, 286, 210, 30, "MENYERAH OTOMATIS", nil, P3)
+local surBox = make("TextBox", {
+  Position = UDim2.fromOffset(226, 286), Size = UDim2.fromOffset(84, 30), BackgroundColor3 = C.field,
+  BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false,
+  Text = tostring(st.surrenderGap), PlaceholderText = "selisih poin",
+}, P3)
 
 -- status selalu terlihat (di bawah semua tab)
 local statusLbl = label(424, 46, 12)
@@ -1527,6 +1596,9 @@ table.insert(conns, camBtn.MouseButton1Click:Connect(clicked(function()
   if not st.camLock and st.releaseCam then pcall(st.releaseCam) end
 end)))
 table.insert(conns, repairBtn.MouseButton1Click:Connect(clicked(function() st.repair = not st.repair end)))
+table.insert(conns, surBtn.MouseButton1Click:Connect(clicked(function()
+  st.surrender, st.surrenderDirty, st.surrenderSent = not st.surrender, true, {}
+end)))
 table.insert(conns, loopBtn.MouseButton1Click:Connect(clicked(function()
   st.loop = not st.loop   -- boleh diubah saat jalan: OFF = berhenti setelah putaran ini selesai
 end)))
@@ -1760,6 +1832,14 @@ task.spawn(function()
       end
       camBtn.BackgroundColor3 = st.camLock and C.go or C.btn
       navyBtn.BackgroundColor3 = (st.navyMode or "cadangan") ~= "off" and C.go or C.btn
+      surBtn.Text = "MENYERAH OTOMATIS: " .. (st.surrender and "ON" or "OFF")
+      surBtn.BackgroundColor3 = st.surrender and C.stop or C.btn
+      local g = tonumber(surBox.Text)
+      if g and g >= 1 and math.floor(g) ~= st.surrenderGap then st.surrenderGap, st.surrenderDirty = math.floor(g), true end
+      if st.surrenderDirty then
+        st.surrenderDirty = false
+        pcall(writefile, K.SURRENDER_FILE, (st.surrender and "1 " or "0 ") .. st.surrenderGap)
+      end
       repairBtn.Text = "AUTO REPAIR: " .. (st.repair and "ON" or "OFF")
       repairBtn.BackgroundColor3 = st.repair and C.go or C.btn
       loopBtn.Text = st.loop and "ULANG: ON" or "ULANG: OFF"
@@ -1774,6 +1854,7 @@ task.spawn(function()
       local tgt = st.target and ("Target: %.0f, %.0f"):format(st.target.X, st.target.Z) or "Target: belum ada"
       statusLbl.Text = tgt .. "\n" .. st.status .. (st.serverMsg ~= "" and ("\nServer: " .. st.serverMsg) or "")
         .. (st.repairMsg ~= "" and ("\nRepair: " .. st.repairMsg) or "")
+        .. (st.surrenderMsg ~= "" and ("\nMenyerah: " .. st.surrenderMsg) or "")
       logLbl.Text = table.concat(st.log, "\n")
     end)
     task.wait(0.3)

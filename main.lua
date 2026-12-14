@@ -16,7 +16,7 @@ local UIS = game:GetService("UserInputService")
 
 local K = {
   -- versi script yang dimuat (commit), supaya tidak kena cache 5 menit GitHub. "main" = selalu yang terbaru.
-  REF = "43cc6a833341ea8427ff0a90b1961253cfc4afab",
+  REF = "main",
   BASE = "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/",
   PICK_FILE = "bc_main_pick.txt",
   TIMEOUT = 25,            -- detik sampai script dianggap gagal muncul
@@ -26,6 +26,7 @@ local SCRIPTS = {
   { file = "advance_attack.lua", key = "BC_ATTACK", name = "Advance Attack", info = "serangan drone & rudal bergelombang" },
   { file = "automatic_building.lua", key = "BC_BPBUILD", name = "Automatic Building", info = "bangun kota dari blueprint" },
   { file = "order.lua", key = "BC_ORDER", name = "Auto Order", info = "produksi sampai stok + antrean = target" },
+  { file = "stoporder.lua", key = "BC_STOPORDER", name = "Stop Order Industri", info = "hentikan produksi pabrik: pilih / semua" },
 }
 local alive, conns = true, {}
 local function current() return alive and G.BCMainRun == RUN_ID end
@@ -73,7 +74,7 @@ end
 local C = { bg = Color3.fromRGB(22, 24, 30), card = Color3.fromRGB(32, 35, 44), text = Color3.fromRGB(225, 228, 235),
   dim = Color3.fromRGB(150, 155, 165), btn = Color3.fromRGB(55, 60, 75), go = Color3.fromRGB(40, 150, 80),
   stop = Color3.fromRGB(170, 60, 60), bad = Color3.fromRGB(255, 110, 110), ok = Color3.fromRGB(120, 220, 140) }
-local W, H = 340, 356
+local W, H = 340, 36 + #SCRIPTS * 60 + 80
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCMain", false, 70
 local frame = Instance.new("Frame")
@@ -118,9 +119,9 @@ for i, s in ipairs(SCRIPTS) do
   onClick(s.check, function() s.pick = not s.pick V.save = true end)
   onClick(s.run, function() s.want = loaded(s) and "stop" or "load" end)
 end
-local allBtn = button(10, 280, W - 20, 32, "MUAT YANG DIPILIH", C.go)
+local allBtn = button(10, 36 + #SCRIPTS * 60 + 4, W - 20, 32, "MUAT YANG DIPILIH", C.go)
 onClick(allBtn, function() V.loadAll = true end)
-local msgLbl = label(12, 316, W - 24, 34, 11, C.dim, Enum.Font.GothamMedium, "")
+local msgLbl = label(12, 36 + #SCRIPTS * 60 + 40, W - 24, 34, 11, C.dim, Enum.Font.GothamMedium, "")
 local tab = make("TextButton", { Position = UDim2.new(0.5, -40, 0, 8), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
   BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "MAIN", Visible = false }, gui)
 onClick(tab, function() V.visible = true end)

@@ -125,6 +125,7 @@ addKind("rudal", { "SRBMLauncher", "IskanderLauncher", "FP-5 Flamingo Launcher",
 addKind("drone", { "LUCAS Launcher", "Switchblade Launcher", "Shahed Launcher", "Rodeur 330 Rail", "Veloce 330 Rail",
   "Shahed-236 Launcher", "Red Wolf Launcher", "Barracuda Launcher", "One Way Effector Rail", "Karrar Launcher",
   "Geran-5 Launcher" })
+addKind("icbm", { "MissileSilo" })   -- Silo ICBM (MIRV)
 addKind("wh", { "Medium Military Warehouse" })
 addKind("fac", { "LargeMilitaryFactory" })
 
@@ -141,6 +142,7 @@ local CATS = {
   { id = "ad",    label = "Air Defense",        color = Color3.fromRGB(255, 70, 70),   on = true },
   { id = "ew",    label = "Early Warning (EW)", color = Color3.fromRGB(255, 140, 200), on = true },
   { id = "rudal", label = "Missile Launcher",   color = Color3.fromRGB(220, 90, 255),  on = true },
+  { id = "icbm",  label = "ICBM Silo",          color = Color3.fromRGB(255, 40, 40),   on = true },
   { id = "drone", label = "Drone Launcher",     color = Color3.fromRGB(60, 210, 255),  on = false },
   { id = "fac",   label = "Large Mil Factory",  color = Color3.fromRGB(255, 230, 60),  on = false },
   { id = "ship",  label = "Ship",               color = Color3.fromRGB(90, 160, 255),  on = true },
@@ -283,6 +285,14 @@ local function extraInfo(e)
     local hp, mx = attr(e.model, "ShipHealth"), attr(e.model, "ShipHealthMax")
     local s = (type(hp) == "number" and type(mx) == "number" and mx > 0) and (" %d%%"):format(hp / mx * 100) or ""
     if e.kind == "sub" and submerged(e) then s = s .. " SELAM" end
+    return s
+  end
+  if e.kind == "icbm" then
+    local left = (tonumber(attr(e.model, "ReloadingUntil")) or 0) - workspace:GetServerTimeNow()
+    local s = (" MIRV %d"):format(tonumber(attr(e.model, "MirvWarheads")) or 4)
+    if left > 0 then s = s .. (" RELOAD %ds"):format(math.ceil(left))
+    elseif attr(e.model, "MissileLoaded") == false or attr(e.model, "AwaitingMissileStock") == true then s = s .. " KOSONG"
+    else s = s .. " SIAP" end
     return s
   end
   if e.kind == "ad" then
