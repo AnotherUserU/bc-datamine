@@ -783,6 +783,61 @@ local function roadTry(r)
   if rep and rep.ok then return true end
   return false, rep and tostring(rep.reason or "ditolak") or "server tidak menjawab"
 end
+-- road samples of all your roads near a plan row (plot-local x, z), built once per JALAN run
+local roadCover = nil
+local function coveredXs(v)
+  if not roadCover then
+    roadCover = {}
+    local folder = workspace:FindFirstChild("PlacedRoads")
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+      if m:GetAttribute("PlacementOwnerUserId") == lp.UserId and type(m:GetAttribute("RoadSegment")) == "string" then
+        local ok, _, _, smp = pcall(roadSamples, m)
+        if ok and smp then
+          for k = 1, smp.N do roadCover[#roadCover + 1] = { smp.x[k], smp.z[k] } end
+        end
+      end
+    end
+  end
+  local z, xs = v - plot.Size.Z / 2, {}
+  for _, p in ipairs(roadCover) do
+    if math.abs(p[2] - z) <= 2.5 then xs[#xs + 1] = p[1] + plot.Size.X / 2 end
+  end
+  return xs
+end
+-- a plan piece that runs along roads you already have ("25 degrees", "too close to another road"): lay only the
+-- stretches no road covers yet, each joined end-to-end to the road beside it
+local function fillGaps(r)
+  roadCover = nil
+  local xs = coveredXs(r.from[2])
+  local a, z = math.min(r.from[1], r.to[1]), math.max(r.from[1], r.to[1])
+  local covered = {}
+  for _, x in ipairs(xs) do
+    for k = math.floor(x - 2.5), math.ceil(x + 2.5) do covered[k] = true end
+  end
+  local runs, start = {}, nil
+  for x = math.floor(a), math.ceil(z) do
+    if not covered[x] then start = start or x
+    elseif start then runs[#runs + 1] = { start, x - 1 } start = nil end
+  end
+  if start then runs[#runs + 1] = { start, math.ceil(z) } end
+  local laid, left, why = 0, 0, ""
+  for _, run in ipairs(runs) do
+    if run[2] - run[1] >= 3 then
+      local ok = false
+      for _, pad in ipairs({ 0, 2, -1.5, 4 }) do
+        local x0 = run[1] > a + 0.5 and run[1] - pad or run[1]
+        local x1 = run[2] < z - 0.5 and run[2] + pad or run[2]
+        local w
+        ok, w = roadTry({ type = r.type, from = { x0, r.from[2] }, to = { x1, r.from[2] } })
+        if ok or tostring(w):find("same road", 1, true) then ok = true break end
+        why = w
+      end
+      if ok then laid += 1 else left += 1 end
+    end
+  end
+  return left == 0, left == 0 and ("isi celah: %d bagian"):format(laid) or why, laid
+end
+
 local function layOne(i, n, r)
   local ok, why = roadTry(r)
   if ok then return true end
@@ -796,7 +851,8 @@ local function layOne(i, n, r)
     end
     flog(("tahap %d jalan %d terhalang: %s"):format(i, n, table.concat(names, ", ")))
     if parkedAny then ok, why = roadTry(r) end
-  elseif low:find("degrees") or low:find("junction") or low:find("same road") or low:find("crossing") then
+  elseif low:find("degrees") or low:find("junction") or low:find("same road") or low:find("crossing")
+    or low:find("too close to another road") then
     -- meets an old road at a bad angle / too close to a junction: try the piece a little shorter
     local len = r.to[1] - r.from[1]
     for _, cut in ipairs({ { 6, 0 }, { 0, 6 }, { 12, 0 }, { 0, 12 }, { 8, 8 } }) do
@@ -805,6 +861,11 @@ local function layOne(i, n, r)
         ok, why = roadTry({ type = r.type, from = { r.from[1] + cut[1], v }, to = { r.to[1] - cut[2], v } })
         if ok then break end
       end
+    end
+    if not ok and math.abs(r.from[2] - r.to[2]) < 0.01 then
+      local okF, whyF, laid = fillGaps(r)
+      flog(("tahap %d jalan %d isi celah: %s"):format(i, n, okF and ("selesai, %d bagian baru"):format(laid) or tostring(whyF)))
+      if okF then ok, why = true, "" end
     end
   end
   return ok, why
