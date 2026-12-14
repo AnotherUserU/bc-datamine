@@ -314,7 +314,7 @@ local function preview()
         local line = Instance.new("Part")
         line.Anchored, line.CanCollide, line.CanQuery, line.CanTouch = true, false, false, false
         line.Material, line.Color, line.Transparency = Enum.Material.Neon, Color3.new(1, 1, 1), 0.2
-        line.Size = Vector3.new(2, 0.4, length)
+        line.Size = Vector3.new(4, 0.4, length) -- jalan 4 stud
         line.CFrame = CFrame.lookAt((a + b) / 2 + Vector3.new(0, 0.5, 0), b + Vector3.new(0, 0.5, 0))
         line.Parent = folder
         roads += 1
