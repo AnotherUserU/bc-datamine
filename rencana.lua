@@ -343,9 +343,24 @@ local function preview()
   note(st.status)
 end
 
-local function sendBatch(batch, serial)
+local sendBatchRaw
+local function sendBatch(batch, serial, depth)
+  depth = depth or 0
+  local ok, reason, n = sendBatchRaw(batch, serial)
+  if n == 0 and #batch > 1 and depth < 7 and reason ~= "server tidak menjawab" then
+    -- the server refused the whole batch for one bad spot: try each half on its own
+    local half = math.floor(#batch / 2)
+    local a, b = {}, {}
+    for k, it in ipairs(batch) do if k <= half then a[#a + 1] = it else b[#b + 1] = it end end
+    local _, ra, na = sendBatch(a, serial * 2, depth + 1)
+    local _, rb, nb = sendBatch(b, serial * 2 + 1, depth + 1)
+    return na + nb > 0, (na + nb < #batch) and (rb ~= "" and rb or ra) or "", na + nb
+  end
+  return ok, reason, n
+end
+function sendBatchRaw(batch, serial)
   for attempt = 1, K.RETRIES do
-    local id = ("bc_rencana:%s:%d:%d"):format(RUN_ID, serial, attempt)
+    local id = ("bc_rencana:%s:%s:%d:%d"):format(RUN_ID, tostring(serial), attempt, math.random(0, 1e6))
     PlaceBatch:FireServer(batch, id)
     local deadline = os.clock() + K.REPLY_WAIT
     while not reply[id] and os.clock() < deadline do task.wait(0.05) end
@@ -542,6 +557,19 @@ local function roadsOf(i)
   return list
 end
 local roadSerial = 700000 + math.random(0, 99999) * 10
+local function sendRoad(r)
+  local req = { type = r.type or "Avenue", a = { x = r.from[1] - plot.Size.X / 2, z = r.from[2] - plot.Size.Z / 2 },
+    b = { x = r.to[1] - plot.Size.X / 2, z = r.to[2] - plot.Size.Z / 2 } }
+  roadSerial += 1
+  local id = roadSerial
+  RoadPlace:FireServer(req, id)
+  local t0 = os.clock()
+  while not roadReply[id] and os.clock() - t0 < K.ROAD_WAIT do task.wait(0.05) end
+  local rep = roadReply[id]
+  roadReply[id] = nil
+  if rep and rep.ok then return true end
+  return false, rep and tostring(rep.reason or "ditolak") or "server tidak menjawab"
+end
 local function layRoads(i)
   local list = roadsOf(i)
   local key = tostring(i) .. "j"
@@ -767,6 +795,23 @@ local function parkJobs()
   end
   return jobs, spots
 end
+-- power (Solar Panel), water (Water Tower) and a short road for a parking spot, each once
+local function prepareSpot(spot)
+  for _, key in ipairs({ "solar", "tower" }) do
+    local h = spot[key]
+    if h and not h.done and not standsAt(h.t, h.u, h.v) then
+      local _, why, n = sendBatch({ { t = h.t, p = toWorld(h.u, h.v), r = h.r or 0 } }, "park" .. key)
+      if n == 0 then flog(("parkir %s %s gagal: %s"):format(spot.t, key, tostring(why))) end
+    end
+    if h then h.done = true end
+  end
+  if spot.road and not spot.road.done and RoadPlace then
+    local ok, why = sendRoad(spot.road)
+    if not ok then flog(("parkir %s jalan: %s"):format(spot.t, tostring(why))) end
+    spot.road.done = true
+    task.wait(K.ROAD_GAP)
+  end
+end
 local function parkCommand()
   if pendingPark and os.clock() - pendingPark.at <= K.CONFIRM_SECONDS then
     local jobs, spots = pendingPark.jobs, pendingPark.spots
@@ -778,6 +823,7 @@ local function parkCommand()
       for _, spot in ipairs(spots[job.t] or {}) do
         if not spot.used and not standsAt(job.t, spot.u, spot.v) then
           spot.used = true
+          prepareSpot(spot)
           if moveTo({ m = job.m, fails = 0 }, spot) then done = true break end
         end
       end
