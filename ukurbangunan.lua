@@ -10,6 +10,7 @@
 local G = getgenv and getgenv() or _G
 local OUT_JSON, OUT_TXT, STATUS = "bc_ukuran.json", "bc_ukuran.txt", "bc_ukuran_status.txt"
 local REPLY_TIMEOUT, STREAM_TIMEOUT = 4, 8
+local VERSION = 2 -- v2: ukuran pada rotasi 0 seperti saat dipasang (rotasi bawaan template ikut) + contoh nyata
 local lp = game:GetService("Players").LocalPlayer
 
 local RS = game:GetService("ReplicatedStorage")
@@ -52,8 +53,9 @@ for id, item in pairs(Catalog.Items) do
       local ok, res = pcall(Catalog.IsBuildableTemplate, t)
       buildable = ok and res ~= false
     end
-    if buildable and not known[t] then
-      todo[#todo + 1] = { t = t, id = id, name = item.displayName, kind = item.kind, cat = item.category, sub = item.subcategory }
+    if buildable and not (known[t] and known[t].v == VERSION) then
+      todo[#todo + 1] = { t = t, id = id, name = item.displayName, kind = item.kind, cat = item.category, sub = item.subcategory,
+                          worldAligned = item.worldAlignedRotation == true }
     end
   end
 end
@@ -141,9 +143,12 @@ local function measure(entry)
     task.wait(0.1)
   end
   if last <= 0 then return nil, "model tanpa part" end
+  -- rotasi 0 saat dipasang = CFrame.Angles(0, 0, 0) * rotasi pivot template (RoadPlacement), kecuali worldAlignedRotation
+  local rot0 = entry.worldAligned and CFrame.new() or model:GetPivot().Rotation
+  local _, yaw = model:GetPivot():ToOrientation()
   local copy = model:Clone()
   if not copy then return nil, "tidak bisa disalin (Archivable mati)" end
-  copy:PivotTo(CFrame.new())
+  copy:PivotTo(rot0)
   local slabs = 0
   if okSlab and type(Slabs) == "table" and Slabs.Strip then
     local ok, n = pcall(Slabs.Strip, copy, entry.t)
@@ -152,16 +157,36 @@ local function measure(entry)
   local b = bounds(copy)
   copy:Destroy()
   local rawCopy = model:Clone() -- before slab removal, for reference
-  rawCopy:PivotTo(CFrame.new())
+  rawCopy:PivotTo(rot0)
   local raw = bounds(rawCopy)
   rawCopy:Destroy()
   return {
     name = entry.name, id = entry.id, kind = entry.kind, cat = entry.cat, sub = entry.sub,
     w = round(b.maxX - b.minX), d = round(b.maxZ - b.minZ),
     cx = round((b.maxX + b.minX) / 2), cz = round((b.maxZ + b.minZ) / 2), -- tengah kotak dari pivot (rotasi 0)
-    slabs = slabs, parts = last,
+    slabs = slabs, parts = last, yaw = round(math.deg(yaw)), v = VERSION,
     raw_w = round(raw.maxX - raw.minX), raw_d = round(raw.maxZ - raw.minZ),
+    raw_cx = round((raw.maxX + raw.minX) / 2), raw_cz = round((raw.maxZ + raw.minZ) / 2),
   }
+end
+
+-- contoh nyata: satu bangunan terpasang per jenis (punya siapa saja yang ter-stream), ukuran dunia + rotasinya
+local function placedSamples()
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  if not folder then return end
+  for _, m in ipairs(folder:GetChildren()) do
+    local t = m:IsA("Model") and m:GetAttribute("RoadTemplateName")
+    local k = t and known[t]
+    if k and not k.placed_w and m:GetAttribute("RoadSegment") == nil then
+      local rot = tonumber(m:GetAttribute("RoadRotationDegrees"))
+      local b = rot and bounds(m)
+      if b and b.minX < math.huge then
+        k.placed_w, k.placed_d, k.placed_rot = round(b.maxX - b.minX), round(b.maxZ - b.minZ), rot
+        local piv = m:GetPivot().Position
+        k.placed_cx, k.placed_cz = round((b.maxX + b.minX) / 2 - piv.X), round((b.maxZ + b.minZ) / 2 - piv.Z)
+      end
+    end
+  end
 end
 
 local function save()
@@ -171,7 +196,9 @@ local function save()
   table.sort(names)
   for _, t in ipairs(names) do
     local k = known[t]
-    lines[#lines + 1] = ("%s | %s | %.2f x %.2f | pusat %.2f,%.2f | slab %d"):format(t, tostring(k.name), k.w, k.d, k.cx, k.cz, k.slabs or 0)
+    lines[#lines + 1] = ("%s | %s | %.2f x %.2f | pusat %.2f,%.2f | slab %d | tanpa buang slab %s x %s | terpasang %s x %s rot %s"):format(
+      t, tostring(k.name), k.w, k.d, k.cx, k.cz, k.slabs or 0, tostring(k.raw_w), tostring(k.raw_d),
+      tostring(k.placed_w or "-"), tostring(k.placed_d or "-"), tostring(k.placed_rot or "-"))
   end
   pcall(writefile, OUT_TXT, table.concat(lines, "\n") .. "\n")
 end
@@ -192,6 +219,7 @@ for i, entry in ipairs(todo) do
 end
 conn:Disconnect()
 pickBuilding(nil) -- lepas pilihan terakhir
+pcall(placedSamples)
 if menuRequest then pcall(menuRequest.Fire, menuRequest, false) end
 save()
 pcall(writefile, "bc_ukuran_gagal.txt", table.concat(failed, "\n") .. "\n")
