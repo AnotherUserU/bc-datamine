@@ -35,9 +35,9 @@ local K = {
   STAGE_FULL = 60000,     -- preview satu tahap: pohon maksimal kalau POHON 100% mati
   NEAR = tonumber(G.BCPlanNear) or 60, -- preview: pohon dalam jarak ini dari karaktermu selalu digambar
   GROUND_RAY = 300,
-  MOVE_WAIT = 2.5,        -- detik menunggu bangunan pindah sesudah RelocateBuilding
+  MOVE_WAIT = 2.0,        -- detik menunggu bangunan pindah sesudah RelocateBuilding
   NO_MOVE = { SolarPanel = true, WindTurbine = true }, -- murah & tanpa jalan: selalu pasang baru, jangan di-Move
-  MOVE_GAP = 1.5,         -- detik jeda antar Move (server: "That move came too soon after the last one")
+  MOVE_GAP = 1.0,         -- detik jeda antar Move (server: "That move came too soon after the last one")
   PASSES = 3,             -- PASANG mengulang tahap selama masih ada kemajuan (maks putaran)
   DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
   ROAD_GAP = 0.4,         -- detik jeda antar potongan jalan (tool jalan game: SEND_GAP 0.2)
