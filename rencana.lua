@@ -775,6 +775,18 @@ local IslandPads = nil
 local overlapParams = OverlapParams.new()
 overlapParams.FilterType = Enum.RaycastFilterType.Include
 local pendingPark = nil
+local PARKED_FILE = "bc_rencana_parkir.json"
+local function loadParked()
+  local ok, data = pcall(function() return Http:JSONDecode(readfile(PARKED_FILE)) end)
+  return (ok and type(data) == "table") and data or {}
+end
+local function isParked(parked, t, m)
+  local u, v = modelUV(m)
+  for _, p in ipairs(parked) do
+    if p.t == t and math.abs(p.u - u) <= 1 and math.abs(p.v - v) <= 1 then return true end
+  end
+  return false
+end
 local PARK_GAP = 6        -- studs between parked buildings and anything planned for stages 1-2
 local function protectedBoxes()
   -- building spots and roads of the stages that must stay free (power, mines, industry: stages 1 and 2)
@@ -869,7 +881,11 @@ local function covered(u, v, kind)
       local item = BuildCatalog.GetItemByTemplateName(m:GetAttribute("RoadTemplateName") or "")
       if item then
         local mu, mv = modelUV(m)
-        if kind == "power" and (item.energySupply or 0) > 0 then
+        local running = m:GetAttribute("UnderConstruction") ~= true
+          and (not item.coalFuelRequired or m:GetAttribute("CoalFuelAvailable") == true)
+          and (not item.gasFuelRequired or m:GetAttribute("GasFuelAvailable") == true)
+          and (not item.uraniumFuelRequired or m:GetAttribute("UraniumFuelAvailable") == true)
+        if kind == "power" and (item.energySupply or 0) > 0 and running then
           local r = item.energyRange or 0
           if math.abs(mu - u) <= r - 5 and math.abs(mv - v) <= r - 5 then return true end
         elseif kind == "water" and (item.waterGlobalSupply or ((item.waterSupplyRange or 0) > 0
@@ -922,6 +938,9 @@ local function parkOne(job, sides, protected, taken)
       end
       if moveTo({ m = job.m, fails = 0 }, { t = job.t, u = c[1], v = c[2], r = rot }) then
         flog(("parkir ok %s -> (%.0f, %.0f)"):format(job.t, c[1], c[2]))
+        local parked = loadParked()
+        parked[#parked + 1] = { t = job.t, u = c[1], v = c[2] }
+        pcall(writefile, PARKED_FILE, Http:JSONEncode(parked))
         return true
       end
       if not job.m.Parent then return false, "bangunan hilang" end
@@ -937,11 +956,12 @@ local function parkJobs()
     end
   end
   local planned = planSpots()
+  local parked = loadParked()
   local jobs = {}
   local folder = workspace:FindFirstChild("PlacedRoads")
   for _, m in ipairs(folder and folder:GetChildren() or {}) do
     local t = movable(m)
-    if t and wanted[t] and not onPlanSpot(planned, t, m) then
+    if t and wanted[t] and not onPlanSpot(planned, t, m) and not isParked(parked, t, m) then
       local item = BuildCatalog.GetItemByTemplateName(t)
       if item and (item.category == "Industrial" or item.category == "Resources") then jobs[#jobs + 1] = { m = m, t = t } end
     end
