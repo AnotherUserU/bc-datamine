@@ -124,9 +124,19 @@ if MODE == "lihat" then
   local folder = Instance.new("Folder")
   folder.Name = FOLDER_NAME
   local cost = 0
+  -- a tree fill can be hundreds of thousands of trees: draw at most TREE_PREVIEW_MAX of them (evenly spread)
+  local TREE_PREVIEW_MAX = 25000
+  local treeTotal, treeSeen, treeShown = 0, 0, 0
+  for _, e in ipairs(entries) do if e.t == "Cypress Tree" then treeTotal += 1 end end
+  local treeStride = math.max(1, math.ceil(treeTotal / TREE_PREVIEW_MAX))
   for _, e in ipairs(entries) do
     local item = BuildCatalog.GetItemByTemplateName(e.t)
     cost += item and item.cost or 0
+    if e.t == "Cypress Tree" then
+      treeSeen += 1
+      if (treeSeen - 1) % treeStride ~= 0 then continue end
+      treeShown += 1
+    end
     local pos = toWorld(e.u, e.v)
     local part = Instance.new("Part")
     part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
@@ -212,8 +222,9 @@ if MODE == "lihat" then
   end
   folder.Parent = workspace
   G.BCPlanShown = true
-  status(("preview of %d buildings + %d port markers + %d road guides, total cost $%d. BCPlanMode = \"pasang\" builds them.")
-    :format(#entries, #(plan.markers or {}), roadCount, cost))
+  status(("preview of %d buildings + %d port markers + %d road guides, total cost $%d%s. BCPlanMode = \"pasang\" builds them.")
+    :format(#entries, #(plan.markers or {}), roadCount, cost,
+      treeStride > 1 and (" (trees: drawing 1 in %d, %d of %d)"):format(treeStride, treeShown, treeTotal) or ""))
   end)
   if not okPreview then status("preview error: " .. tostring(errPreview)) end
   return
@@ -259,6 +270,9 @@ local function flush()
   placedOk += placed
   failed += #batch - placed
   batch = {}
+  if #log % 10 == 0 then -- long stages (tree fill): progress in bc_rencana_status.txt
+    status(("placing: %d of %d sent, %d accepted, %d failed"):format(placedOk + failed, #entries, placedOk, failed))
+  end
 end
 for _, e in ipairs(entries) do
   batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
