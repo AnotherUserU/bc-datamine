@@ -146,7 +146,7 @@ local delRoadBtn = button(10, y, W - 20, "HAPUS JALAN LAMA yang menghalangi taha
 y += 32
 local delOldBtn = button(10, y, W - 20, "HAPUS BANGUNAN LAMA (kecuali industri, tambang, listrik, militer)", Color3.fromRGB(120, 50, 50))
 y += 32
-local parkBtn = button(10, y, W - 20, "PARKIR industri & tambang lama ke lahan kosong (hitung dulu)", Color3.fromRGB(90, 70, 140))
+local parkBtn = button(10, y, W - 20, "PARKIR industri & tambang lama ke titik kosong sementara (hitung dulu)", Color3.fromRGB(90, 70, 140))
 y += 32
 local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
@@ -770,82 +770,192 @@ local function place(i, pass)
   end
 end
 
--- ===== PARKIR: old industry / mines that are not on their plan spot go to a free parking spot first =====
+-- ===== PARKIR: old industry / mines not on their plan spot move to a temporary spot found in the game =====
+local IslandPads = nil
+local overlapParams = OverlapParams.new()
+overlapParams.FilterType = Enum.RaycastFilterType.Include
 local pendingPark = nil
+local PARK_GAP = 6        -- studs between parked buildings and anything planned for stages 1-2
+local function protectedBoxes()
+  -- building spots and roads of the stages that must stay free (power, mines, industry: stages 1 and 2)
+  local boxes = {}
+  for i, s in ipairs(stages) do
+    if i <= 2 and not s.files then
+      eachEntry(i, 1, function(e)
+        local w, d = e.w or 1, e.d or 1
+        if (e.r or 0) % 180 == 90 then w, d = d, w end
+        boxes[#boxes + 1] = { e.u - w / 2, e.v - d / 2, e.u + w / 2, e.v + d / 2 }
+      end)
+    end
+  end
+  for _, r in ipairs(plan.roads_new or {}) do
+    if (r.stage or 99) <= 2 then boxes[#boxes + 1] = { r.from[1], r.from[2] - 2, r.to[1], r.to[2] + 2 } end
+  end
+  return boxes
+end
+local function boxHits(b, list, gap)
+  for _, o in ipairs(list) do
+    if b[1] < o[3] + gap and o[1] < b[3] + gap and b[2] < o[4] + gap and o[2] < b[4] + gap then return true end
+  end
+  return false
+end
+local function partsIn(b, pad)
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  if not folder then return false end
+  overlapParams.FilterDescendantsInstances = { folder }
+  local c = toWorld((b[1] + b[3]) / 2, (b[2] + b[4]) / 2)
+  local parts = workspace:GetPartBoundsInBox(CFrame.new(c + Vector3.new(0, 15, 0)),
+    Vector3.new(b[3] - b[1] + pad * 2, 40, b[4] - b[2] + pad * 2), overlapParams)
+  return #parts > 0
+end
+local function solveOk(item, u, v, footprint, rot)
+  if not IslandPads then return true end
+  local w = toWorld(u, v)
+  local ok, res = pcall(IslandPads.Solve, plot, item, Vector3.new(w.X, 0, w.Z), footprint, rot, nil)
+  return ok and res ~= nil and res ~= false
+end
+-- candidate centres beside your own roads (Move needs a road within 4 studs), both sides, every 6 studs
+local function roadSides(depth)
+  local out = {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    if m:GetAttribute("PlacementOwnerUserId") == lp.UserId and type(m:GetAttribute("RoadSegment")) == "string" then
+      local ok, net, _, smp = pcall(roadSamples, m)
+      if ok and net and smp and smp.N >= 2 then
+        for k = 1, smp.N - 1 do
+          local x0, z0, x1, z1 = smp.x[k], smp.z[k], smp.x[k + 1], smp.z[k + 1]
+          local len = math.sqrt((x1 - x0) ^ 2 + (z1 - z0) ^ 2)
+          if len > 0.01 then
+            local dx, dz = (x1 - x0) / len, (z1 - z0) / len
+            if math.abs(dx) > 0.99 or math.abs(dz) > 0.99 then -- straight along an axis: boxes stay axis-aligned
+              for t = 0, len, 6 do
+                local px, pz = x0 + dx * t + plot.Size.X / 2, z0 + dz * t + plot.Size.Z / 2
+                for _, side in ipairs({ 1, -1 }) do
+                  local off = 2.5 + depth / 2 + 0.5
+                  out[#out + 1] = { px - dz * off * side, pz + dx * off * side, alongX = math.abs(dx) > 0.99 }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+local function covered(u, v, kind)
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    if m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local item = BuildCatalog.GetItemByTemplateName(m:GetAttribute("RoadTemplateName") or "")
+      if item then
+        local mu, mv = modelUV(m)
+        if kind == "power" and (item.energySupply or 0) > 0 then
+          local r = item.energyRange or 0
+          if math.abs(mu - u) <= r - 5 and math.abs(mv - v) <= r - 5 then return true end
+        elseif kind == "water" and (item.waterGlobalSupply or ((item.waterSupplyRange or 0) > 0
+          and math.sqrt((mu - u) ^ 2 + (mv - v) ^ 2) <= item.waterSupplyRange - 10)) then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+local function placeHelper(t, nearU, nearV, taken)
+  local item = BuildCatalog.GetItemByTemplateName(t)
+  if not item then return false end
+  local fp = IslandPads and IslandPads.Footprint(item, nil) or Vector2.new(2, 2)
+  for radius = 6, 40, 3 do
+    for a = 0, 330, 30 do
+      local u, v = nearU + radius * math.cos(math.rad(a)), nearV + radius * math.sin(math.rad(a))
+      local b = { u - fp.X / 2, v - fp.Y / 2, u + fp.X / 2, v + fp.Y / 2 }
+      if not boxHits(b, taken, 1.5) and not partsIn(b, 1.5) and solveOk(item, u, v, fp, 0) then
+        local _, _, n = sendBatch({ { t = t, p = toWorld(u, v), r = 0 } }, "parkhelper")
+        if n > 0 then taken[#taken + 1] = b return true end
+      end
+    end
+  end
+  return false
+end
+local function parkOne(job, sides, protected, taken)
+  local item = BuildCatalog.GetItemByTemplateName(job.t)
+  local rot = math.floor(((tonumber(job.m:GetAttribute("RoadRotationDegrees")) or 0) % 360) / 90 + 0.5) * 90 % 360
+  local fp = IslandPads and IslandPads.Footprint(item, job.m) or Vector2.new(8, 8)
+  local w, d = fp.X, fp.Y
+  if rot % 180 == 90 then w, d = d, w end
+  for _, c in ipairs(sides) do
+    local bw, bd = w, d
+    if not c.alongX then bw, bd = d, w end
+    local b = { c[1] - bw / 2, c[2] - bd / 2, c[1] + bw / 2, c[2] + bd / 2 }
+    if not boxHits(b, protected, PARK_GAP) and not boxHits(b, taken, PARK_GAP) and not partsIn(b, 1.0)
+      and solveOk(item, c[1], c[2], fp, rot) then
+      taken[#taken + 1] = b
+      if item.energyDemand and item.energyDemand > 0 and not covered(c[1], c[2], "power") then
+        placeHelper("SolarPanel", c[1], c[2], taken)
+      end
+      if item.waterRequired and not covered(c[1], c[2], "water") then
+        placeHelper("Water Tower", c[1], c[2], taken)
+      end
+      return moveTo({ m = job.m, fails = 0 }, { t = job.t, u = c[1], v = c[2], r = rot })
+    end
+  end
+  return false, "tidak ada titik kosong yang lolos"
+end
 local function parkJobs()
-  local spots = {}
-  for _, p in ipairs(plan.parking or {}) do
-    spots[p.t] = spots[p.t] or {}
-    table.insert(spots[p.t], p)
+  local wanted = {}
+  for i, s in ipairs(stages) do
+    if i <= 2 and not s.files then
+      eachEntry(i, 1, function(e) wanted[e.t] = true end)
+    end
   end
   local planned = planSpots()
   local jobs = {}
   local folder = workspace:FindFirstChild("PlacedRoads")
   for _, m in ipairs(folder and folder:GetChildren() or {}) do
     local t = movable(m)
-    local list = t and spots[t]
-    if list and not onPlanSpot(planned, t, m) then
-      local u, v = modelUV(m)
-      local parked = false
-      for _, p in ipairs(list) do
-        if math.abs(p.u - u) <= 0.6 and math.abs(p.v - v) <= 0.6 then parked = true break end
-      end
-      if not parked then jobs[#jobs + 1] = { m = m, t = t } end
+    if t and wanted[t] and not onPlanSpot(planned, t, m) then
+      local item = BuildCatalog.GetItemByTemplateName(t)
+      if item and (item.category == "Industrial" or item.category == "Resources") then jobs[#jobs + 1] = { m = m, t = t } end
     end
   end
-  return jobs, spots
-end
--- power (Solar Panel), water (Water Tower) and a short road for a parking spot, each once
-local function prepareSpot(spot)
-  for _, key in ipairs({ "solar", "tower" }) do
-    local h = spot[key]
-    if h and not h.done and not standsAt(h.t, h.u, h.v) then
-      local _, why, n = sendBatch({ { t = h.t, p = toWorld(h.u, h.v), r = h.r or 0 } }, "park" .. key)
-      if n == 0 then flog(("parkir %s %s gagal: %s"):format(spot.t, key, tostring(why))) end
-    end
-    if h then h.done = true end
-  end
-  if spot.road and not spot.road.done and RoadPlace then
-    local ok, why = sendRoad(spot.road)
-    if not ok then flog(("parkir %s jalan: %s"):format(spot.t, tostring(why))) end
-    spot.road.done = true
-    task.wait(K.ROAD_GAP)
-  end
+  return jobs
 end
 local function parkCommand()
   if pendingPark and os.clock() - pendingPark.at <= K.CONFIRM_SECONDS then
-    local jobs, spots = pendingPark.jobs, pendingPark.spots
+    local jobs = pendingPark.jobs
     pendingPark = nil
+    if not IslandPads then
+      local ok, mod = pcall(require, game:GetService("ReplicatedStorage"):WaitForChild("IslandPads", 10))
+      IslandPads = ok and mod or nil
+    end
+    st.status = "Mencari titik kosong di samping jalanmu..."
+    local protected = protectedBoxes()
+    local taken = {}
     local okN, failN = 0, 0
     for n, job in ipairs(jobs) do
       if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
-      local done = false
-      for _, spot in ipairs(spots[job.t] or {}) do
-        if not spot.used and not standsAt(job.t, spot.u, spot.v) then
-          spot.used = true
-          prepareSpot(spot)
-          if moveTo({ m = job.m, fails = 0 }, spot) then done = true break end
-        end
+      if job.m.Parent then
+        local item = BuildCatalog.GetItemByTemplateName(job.t)
+        local fp = IslandPads and IslandPads.Footprint(item, job.m) or Vector2.new(8, 8)
+        local sides = roadSides(math.max(fp.X, fp.Y))
+        local ok, why = parkOne(job, sides, protected, taken)
+        if ok then okN += 1 else failN += 1 flog(("parkir gagal %s: %s"):format(job.t, tostring(why))) end
       end
-      if done then okN += 1 else failN += 1 flog("parkir gagal: " .. job.t) end
       st.status = ("Parkir: %d/%d, berhasil %d, gagal %d"):format(n, #jobs, okN, failN)
     end
     if st.cmd == "stop" then st.cmd = nil end
-    st.status = ("Parkir selesai: %d dipindah ke lahan kosong, %d gagal. Lanjut PASANG tahap 1 dan 2."):format(okN, failN)
+    st.status = ("Parkir selesai: %d dipindah sementara, %d gagal. Lanjut PASANG tahap 1, lalu tahap 2."):format(okN, failN)
     note(st.status)
     return
   end
-  if not plan.parking or #plan.parking == 0 then
-    st.status = "Rencana ini tidak punya titik parkir."
-    return
-  end
-  local jobs, spots = parkJobs()
+  local jobs = parkJobs()
   if #jobs == 0 then
     st.status = "Tidak ada industri/tambang lama yang perlu diparkir."
     return
   end
-  pendingPark = { jobs = jobs, spots = spots, at = os.clock() }
-  st.status = ("%d industri/tambang lama belum di titik rencana. Tekan PARKIR lagi dalam %d detik untuk memindahkannya ke lahan kosong."):format(
+  pendingPark = { jobs = jobs, at = os.clock() }
+  st.status = ("%d industri/tambang lama belum di titik rencana. Tekan PARKIR lagi dalam %d detik: panel mencari titik kosong sementara sendiri."):format(
     #jobs, K.CONFIRM_SECONDS)
   note(st.status)
 end
