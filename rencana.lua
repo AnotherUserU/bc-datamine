@@ -155,6 +155,8 @@ local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
 local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
 y += 32
+local failBtn = button(10, y, W - 20, "TANDAI GAGAL (merah) untuk tahap ini", Color3.fromRGB(150, 40, 40))
+y += 32
 local statusLbl = label(y, 58, 12)
 y += 60
 local logLbl = label(y, 92, 11, Color3.fromRGB(160, 165, 175))
@@ -173,6 +175,7 @@ table.insert(conns, ulangBtn.MouseButton1Click:Connect(clicked("ulang")))
 table.insert(conns, delRoadBtn.MouseButton1Click:Connect(clicked("hapusjalan")))
 table.insert(conns, delOldBtn.MouseButton1Click:Connect(clicked("hapusbangunan")))
 table.insert(conns, parkBtn.MouseButton1Click:Connect(clicked("parkir")))
+table.insert(conns, failBtn.MouseButton1Click:Connect(clicked("gagal")))
 table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
 table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
 table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
@@ -392,6 +395,28 @@ local function modelUV(m)
   if typeof(gx) == "number" and typeof(gz) == "number" then pos = Vector3.new(gx, pos.Y, gz) end
   return plotUV(pos)
 end
+-- stands(e): a building of yours of the same template stands on that plan spot (within ~0.75 stud)
+local function standingCheck()
+  local standing = {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = m:GetAttribute("RoadTemplateName")
+    if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId and m:GetAttribute("RoadSegment") == nil then
+      local u, v = modelUV(m)
+      standing[("%s:%d:%d"):format(t, math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5))] = true -- half-stud grid
+    end
+  end
+  return function(e)
+    local u, v = math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5) -- trees are 0.96 apart
+    for du = -1, 1 do
+      for dv = -1, 1 do
+        if standing[("%s:%d:%d"):format(e.t, u + du, v + dv)] then return true end
+      end
+    end
+    return false
+  end
+end
+
 local function movable(m)
   local t = m:GetAttribute("RoadTemplateName")
   if not t or BLOCKED_MOVE[t] or m:GetAttribute("PlacementOwnerUserId") ~= lp.UserId then return nil end
@@ -568,6 +593,64 @@ local function roadsOf(i)
   for _, r in ipairs(plan.roads_new or {}) do if r.stage == i then list[#list + 1] = r end end
   return list
 end
+-- TANDAI GAGAL: every plan spot of the stage with nothing of yours standing on it = red box (+ name), and the
+-- road pieces that failed = red lines. List written to bc_rencana_gagal.txt (template, u, v).
+K.FAIL_FILE = "bc_rencana_gagal.txt"
+K.FAIL_DRAW_MAX = 4000
+local function markFailed(i)
+  clearMarks()
+  local stands = standingCheck()
+  local folder = Instance.new("Folder")
+  folder.Name = K.FOLDER
+  local missing, kinds, lines, drawn = 0, {}, {}, 0
+  eachEntry(i, 1, function(e)
+    if stands(e) then return end
+    missing += 1
+    kinds[e.t] = (kinds[e.t] or 0) + 1
+    lines[#lines + 1] = ("%s\t%.1f\t%.1f"):format(e.t, e.u, e.v)
+    if drawn >= K.FAIL_DRAW_MAX then return end
+    local isTree = e.t == "Cypress Tree"
+    local part = Instance.new("Part")
+    part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+    part.Material, part.Transparency, part.Color = Enum.Material.Neon, 0.25, Color3.fromRGB(255, 30, 30)
+    part.Size = isTree and Vector3.new(0.9, 4, 0.9) or Vector3.new(e.w or 3, 6, e.d or 5)
+    part.CFrame = CFrame.new(toWorld(e.u, e.v) + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
+    -- no BillboardGui: this thread has called game modules, Potassium refuses GUI made here (names: status + file)
+    part.Parent = folder
+    drawn += 1
+    if drawn % 1000 == 0 then task.wait() end
+  end)
+  local p = progress[K.PLAN_FILE] or {}
+  local failedRoads = type(p[tostring(i) .. "jf"]) == "table" and p[tostring(i) .. "jf"] or {}
+  local list = roadsOf(i)
+  for _, n in ipairs(failedRoads) do
+    local r = list[n]
+    if r then
+      local a, b = toWorld(r.from[1], r.from[2]), toWorld(r.to[1], r.to[2])
+      local length = (b - a).Magnitude
+      if length > 0.1 then
+        local line = Instance.new("Part")
+        line.Anchored, line.CanCollide, line.CanQuery, line.CanTouch = true, false, false, false
+        line.Material, line.Color, line.Transparency = Enum.Material.Neon, Color3.fromRGB(255, 30, 30), 0.1
+        line.Size = Vector3.new(4, 1, length)
+        line.CFrame = CFrame.lookAt((a + b) / 2 + Vector3.new(0, 0.8, 0), b + Vector3.new(0, 0.8, 0))
+        line.Parent = folder
+        lines[#lines + 1] = ("JALAN %d\t%.0f,%.0f\t%.0f,%.0f"):format(n, r.from[1], r.from[2], r.to[1], r.to[2])
+      end
+    end
+  end
+  folder.Parent = workspace
+  local top = {}
+  for t, n in pairs(kinds) do top[#top + 1] = { t, n } end
+  table.sort(top, function(a, b) return a[2] > b[2] end)
+  local parts = {}
+  for k = 1, math.min(#top, 6) do parts[#parts + 1] = ("%s %d"):format(top[k][1], top[k][2]) end
+  pcall(writefile, K.FAIL_FILE, ("tahap %d: %d bangunan, %d jalan gagal\n"):format(i, missing, #failedRoads) .. table.concat(lines, "\n"))
+  st.status = ("Tahap %d GAGAL (merah): %d bangunan, %d jalan%s\n%s"):format(i, missing, #failedRoads,
+    drawn < missing and (" (digambar %d)"):format(drawn) or "", table.concat(parts, ", "))
+  note(st.status)
+end
+
 local roadSerial = 700000 + math.random(0, 99999) * 10
 local function sendRoad(r)
   local req = { type = r.type or "Avenue", a = { x = r.from[1] - plot.Size.X / 2, z = r.from[2] - plot.Size.Z / 2 },
@@ -752,26 +835,7 @@ local function place(i, pass)
     spare, already, own = collectSpare(i, start)
   end
   -- everything of yours that already stands (any template, incl. solar/trees): those spots are skipped, not re-sent
-  local standing = {}
-  do
-    local folder = workspace:FindFirstChild("PlacedRoads")
-    for _, m in ipairs(folder and folder:GetChildren() or {}) do
-      local t = m:GetAttribute("RoadTemplateName")
-      if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId and m:GetAttribute("RoadSegment") == nil then
-        local u, v = modelUV(m)
-        standing[("%s:%d:%d"):format(t, math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5))] = true -- half-stud grid
-      end
-    end
-  end
-  local function stands(e)
-    local u, v = math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5) -- within ~0.75 stud (trees are 0.96 apart)
-    for du = -1, 1 do
-      for dv = -1, 1 do
-        if standing[("%s:%d:%d"):format(e.t, u + du, v + dv)] then return true end
-      end
-    end
-    return false
-  end
+  local stands = standingCheck()
   note(("PASANG tahap %d mulai dari %d dari %d (bangunan lama bisa dipindah: %d)"):format(i, start, total, own))
   local batch, sent, serial = {}, start - 1, 0
   local c = { new = 0, moved = 0, there = 0, fail = 0 }
@@ -1226,11 +1290,26 @@ task.spawn(function()
           st.busy = false
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
+      elseif cmd == "gagal" then
+        if st.sel == 0 then
+          st.status = "TANDAI GAGAL perlu satu tahap."
+        else
+          st.busy = true
+          local okRun, errRun = pcall(markFailed, st.sel)
+          st.busy = false
+          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        end
       elseif cmd == "pasang" and st.sel == 0 then
         st.status = "PASANG perlu satu tahap (memakai uang). Pilih satu tahap (1, 2, 3, atau 4)."
       elseif cmd == "lihat" or cmd == "pasang" then
         st.busy = true
         local okRun, errRun = pcall(cmd == "lihat" and preview or place, st.sel)
+        if okRun and cmd == "pasang" and current() then
+          local summary = st.status
+          local okM, errM = pcall(markFailed, st.sel)
+          if okM then st.status = summary .. "\n" .. st.status:match("^[^\n]*")
+          else st.status = summary note("TANDAI GAGAL error: " .. tostring(errM)) end
+        end
         st.busy = false
         if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
       end
