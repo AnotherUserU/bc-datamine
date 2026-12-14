@@ -6,7 +6,7 @@
 -- Output: bc_plotmap.json in the executor workspace.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 
-local CELL = 4
+local CELL = 2   -- 2 studs: narrow river channels of Delta islands were missed at 4
 local OUT = "bc_plotmap.json"
 local HEIGHT_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 local YIELD_EVERY_ROWS = 8
@@ -35,8 +35,12 @@ for r = 0, rowsCount - 1 do
     local x = -halfX + (c + 0.5) * CELL
     local h = IslandGen.HeightAt(ground, x, z)
     local ch
-    if h < 0 then
-      if IslandGen.WaterAt(ground.island, x, z) ~= nil then ch = "w"; counts.lake += 1 else ch = "~"; counts.sea += 1 end
+    -- same rule as the game's build check (IslandGen pad solve): water = height < 0.25 OR WaterAt (rivers above 0 too)
+    local river = IslandGen.WaterAt(ground.island, x, z) ~= nil
+    if river then
+      ch = "w"; counts.lake += 1
+    elseif h < 0.25 then
+      ch = "~"; counts.sea += 1
     else
       local i = math.clamp(math.floor(h + 0.5), 0, #HEIGHT_CHARS - 1) + 1
       ch = HEIGHT_CHARS:sub(i, i)
@@ -45,7 +49,10 @@ for r = 0, rowsCount - 1 do
     chars[c + 1] = ch
   end
   rows[r + 1] = table.concat(chars)
-  if r % YIELD_EVERY_ROWS == 0 then task.wait() end
+  if r % YIELD_EVERY_ROWS == 0 then
+    task.wait()
+    if r % 128 == 0 then print(("bc_plotmap: %d%%"):format(math.floor(r / rowsCount * 100))) end
+  end
 end
 
 local cf = plot.CFrame
