@@ -1,6 +1,6 @@
 -- Build and Conquer: STOP ORDER industri. INTERNAL (Potassium).
 -- Daftar semua pesanan produksi yang sedang jalan di pabrik milikmu (atribut ActiveFactoryOrder), dikelompokkan per
--- produk. Centang produk lalu STOP DIPILIH, atau STOP SEMUA (klik 2x). Stop = sama dengan tombol "Stop order" di
+-- produk. Centang produk lalu STOP DIPILIH, atau STOP SEMUA (klik 2x). HIDUPKAN LAGI = jalankan lagi yang dihentikan. Stop = sama dengan tombol "Stop order" di
 -- jendela pabrik: FactoryRemotes.FactoryAction("SetOrder", pabrik, ""). Pesanan bisa dijalankan lagi dari game.
 -- Thread tombol Potassium tidak boleh menyentuh panel: tombol hanya menulis permintaan, thread utama yang bekerja.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
@@ -36,7 +36,7 @@ local C = { bg = Color3.fromRGB(22, 24, 30), card = Color3.fromRGB(32, 35, 44), 
   stop = Color3.fromRGB(170, 60, 60), bad = Color3.fromRGB(255, 110, 110), ok = Color3.fromRGB(120, 220, 140) }
 local W, ROW_H = 340, 30
 local LIST_Y = 36
-local H = LIST_Y + K.ROWS * ROW_H + 132
+local H = LIST_Y + K.ROWS * ROW_H + 166
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCStopOrder", false, 69
 local frame = Instance.new("Frame")
@@ -106,7 +106,10 @@ onClick(allBtn, function()
   if os.clock() - V.confirmAt <= K.CONFIRM then V.stopAll, V.confirmAt = true, -math.huge
   else V.confirmAt = os.clock() end
 end)
-local msgLbl = label(12, y + 34, W - 24, 52, 11, C.dim, Enum.Font.GothamMedium, "")
+-- HIDUPKAN LAGI = jalankan lagi pesanan yang dihentikan lewat panel ini (disimpan di file, tetap ada sesudah rejoin)
+local onBtn = button(10, y + 34, W - 20, 30, "HIDUPKAN LAGI", C.go)
+onClick(onBtn, function() V.restart = true end)
+local msgLbl = label(12, y + 68, W - 24, 52, 11, C.dim, Enum.Font.GothamMedium, "")
 local tab = make("TextButton", { Position = UDim2.new(0.5, 50, 0, 8), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
   BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "STOP ORD", Visible = false }, gui)
 onClick(tab, function() V.visible = true end)
@@ -158,6 +161,57 @@ local function scan()
   for id in pairs(picked) do if not by[id] then picked[id] = nil end end
 end
 
+-- pabrik yang dihentikan panel: "x,z" (posisi dibulatkan) -> order id. Posisi dipakai karena model bisa dibuat ulang.
+K.STOPPED_FILE = "bc_stoporder_stopped.txt"
+local stopped = {}
+pcall(function()
+  for line in readfile(K.STOPPED_FILE):gmatch("[^\n]+") do
+    local key, id = line:match("^(%-?%d+,%-?%d+)|(.+)$")
+    if key then stopped[key] = id end
+  end
+end)
+local function posKey(m)
+  local ok, cf = pcall(m.GetPivot, m)
+  if not ok then return nil end
+  return ("%d,%d"):format(math.floor(cf.Position.X + 0.5), math.floor(cf.Position.Z + 0.5))
+end
+local function saveStopped()
+  local lines = {}
+  for key, id in pairs(stopped) do lines[#lines + 1] = key .. "|" .. id end
+  pcall(writefile, K.STOPPED_FILE, table.concat(lines, "\n"))
+end
+local function stoppedCount() local n = 0 for _ in pairs(stopped) do n = n + 1 end return n end
+
+local function restartAll()
+  local sent, gone = 0, 0
+  for _, m in ipairs(Placed:GetChildren()) do
+    if not current() then return end
+    local key = m:GetAttribute("PlacementOwnerUserId") == lp.UserId and posKey(m)
+    local id = key and stopped[key]
+    if id then
+      if (m:GetAttribute("ActiveFactoryOrder") or "") == "" then
+        pcall(Action.FireServer, Action, "SetOrder", m, id)
+        sent = sent + 1
+        V.msg = ("Menghidupkan %d pabrik..."):format(sent)
+        msgLbl.Text = V.msg
+        task.wait(K.SEND_GAP)
+      end
+    end
+  end
+  task.wait(1)
+  local left = {}
+  for _, m in ipairs(Placed:GetChildren()) do
+    local key = m:GetAttribute("PlacementOwnerUserId") == lp.UserId and posKey(m)
+    if key and stopped[key] and (m:GetAttribute("ActiveFactoryOrder") or "") == "" then left[key] = stopped[key] end
+  end
+  for key in pairs(stopped) do if not left[key] then gone = gone + 1 end end
+  stopped = left
+  saveStopped()
+  local n = stoppedCount()
+  V.msg = n == 0 and ("Selesai: %d pabrik jalan lagi."):format(gone)
+    or ("%d jalan lagi, %d belum (bahan/uang kurang? ditolak server). Tekan lagi untuk mencoba ulang."):format(gone, n)
+end
+
 -- hentikan semua pabrik di grup yang diminta; dicek lagi dari atribut sesudahnya
 local function stopGroups(list)
   local sent, total = 0, 0
@@ -166,6 +220,8 @@ local function stopGroups(list)
     for _, m in ipairs(g.list) do
       if not current() then return end
       if m.Parent and m:GetAttribute("ActiveFactoryOrder") == g.id then
+        local key = posKey(m)
+        if key then stopped[key] = g.id end
         pcall(Action.FireServer, Action, "SetOrder", m, "")
         sent = sent + 1
         V.msg = ("Menghentikan %d/%d pabrik..."):format(sent, total)
@@ -174,6 +230,7 @@ local function stopGroups(list)
       end
     end
   end
+  saveStopped()
   task.wait(1)
   local still = 0
   for _, g in ipairs(list) do
@@ -196,6 +253,12 @@ task.spawn(function()
         V.stopAll, V.stopPicked = false, false
         if #list == 0 then V.msg = "Centang produk dulu (atau PILIH untuk semua)."
         else stopGroups(list) picked = {} end
+        V.rescan = true
+      end
+      if V.restart then
+        V.restart = false
+        if stoppedCount() == 0 then V.msg = "Belum ada pabrik yang dihentikan lewat panel ini."
+        else restartAll() end
         V.rescan = true
       end
       if V.rescan or os.clock() - lastScan > K.SCAN_EVERY then
@@ -221,6 +284,9 @@ task.spawn(function()
       allPick.Text = next(picked) and "KOSONG" or "PILIH"
       local confirming = os.clock() - V.confirmAt <= K.CONFIRM
       allBtn.Text = confirming and "YAKIN? KLIK LAGI" or "STOP SEMUA"
+      local ns = stoppedCount()
+      onBtn.Text = ns > 0 and ("HIDUPKAN LAGI (%d pabrik)"):format(ns) or "HIDUPKAN LAGI"
+      onBtn.BackgroundColor3 = ns > 0 and C.go or C.btn
       msgLbl.Text = (#groups == 0 and "Tidak ada pesanan produksi yang jalan. " or ("%d pabrik sedang produksi. "):format(factories))
         .. V.msg
     end)
