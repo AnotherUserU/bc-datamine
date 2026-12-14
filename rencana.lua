@@ -84,6 +84,19 @@ for i, s in ipairs(plan.stages or {}) do
   if s.file and (not stage or stage == i) then fileTotal += tonumber(s.count) or 0 end
 end
 local fileStride = (not stage and fileTotal > 25000) and math.ceil(fileTotal / 25000) or 1
+-- around your character every tree is drawn, so the real density is visible where you stand
+local NEAR = tonumber(G.BCPlanNear) or 60
+local nearU, nearV
+do
+  local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+  if root and fileStride > 1 then
+    local plotPart = PlotUtil.GetOwnedPlot(lp.UserId)
+    if plotPart then
+      local p = plotPart.CFrame:PointToObjectSpace(root.Position)
+      nearU, nearV = p.X + plotPart.Size.X / 2, p.Z + plotPart.Size.Z / 2
+    end
+  end
+end
 for i, list in ipairs(STAGES) do
   if not stage or stage == i then
     local info = plan.stages and plan.stages[i]
@@ -94,7 +107,8 @@ for i, list in ipairs(STAGES) do
         return
       end
       for n, e in ipairs(rows) do
-        if (n - 1) % fileStride == 0 then
+        local near = nearU and math.abs(e.u - nearU) <= NEAR and math.abs(e.v - nearV) <= NEAR
+        if near or (n - 1) % fileStride == 0 then
           entries[#entries + 1] = e
           entryStage[e] = i
         end
@@ -150,7 +164,8 @@ if MODE == "lihat" then
   folder.Name = FOLDER_NAME
   local cost = 0
   -- a tree fill can be hundreds of thousands of trees: draw at most TREE_PREVIEW_MAX of them (evenly spread)
-  local TREE_PREVIEW_MAX = stage and 40000 or 25000 -- one tree stage (30k) is drawn in full
+  -- one tree stage (30k) is drawn in full; tree files are already sampled (plus full density near you)
+  local TREE_PREVIEW_MAX = (stage or fileStride > 1) and 60000 or 25000
   local treeTotal, treeSeen, treeShown = 0, 0, 0
   for _, e in ipairs(entries) do if e.t == "Cypress Tree" then treeTotal += 1 end end
   local treeStride = math.max(1, math.ceil(treeTotal / TREE_PREVIEW_MAX))
