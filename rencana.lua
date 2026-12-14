@@ -83,7 +83,9 @@ local fileTotal = 0
 for i, s in ipairs(plan.stages or {}) do
   if s.file and (not stage or stage == i) then fileTotal += tonumber(s.count) or 0 end
 end
-local fileStride = (not stage and fileTotal > 25000) and math.ceil(fileTotal / 25000) or 1
+-- getgenv().BCPlanTreeAll = true draws 100% of the trees, no sampling (over a million parts: may freeze or crash)
+local TREE_ALL = G.BCPlanTreeAll == true
+local fileStride = (not TREE_ALL and not stage and fileTotal > 25000) and math.ceil(fileTotal / 25000) or 1
 -- around your character every tree is drawn, so the real density is visible where you stand
 local NEAR = tonumber(G.BCPlanNear) or 60
 local nearU, nearV
@@ -165,7 +167,7 @@ if MODE == "lihat" then
   local cost = 0
   -- a tree fill can be hundreds of thousands of trees: draw at most TREE_PREVIEW_MAX of them (evenly spread)
   -- one tree stage (30k) is drawn in full; tree files are already sampled (plus full density near you)
-  local TREE_PREVIEW_MAX = (stage or fileStride > 1) and 60000 or 25000
+  local TREE_PREVIEW_MAX = TREE_ALL and math.huge or ((stage or fileStride > 1) and 60000 or 25000)
   local treeTotal, treeSeen, treeShown = 0, 0, 0
   for _, e in ipairs(entries) do if e.t == "Cypress Tree" then treeTotal += 1 end end
   local treeStride = math.max(1, math.ceil(treeTotal / TREE_PREVIEW_MAX))
