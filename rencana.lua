@@ -350,7 +350,7 @@ local sendBatchRaw
 local function sendBatch(batch, serial, depth)
   depth = depth or 0
   local ok, reason, n = sendBatchRaw(batch, serial)
-  if n == 0 and #batch > 1 and depth < 7 and reason ~= "server tidak menjawab" then
+  if n == 0 and #batch > 1 and depth < 7 and reason ~= "server tidak menjawab" and not tostring(reason):find("occupied") then
     -- the server refused the whole batch for one bad spot: try each half on its own
     local half = math.floor(#batch / 2)
     local a, b = {}, {}
@@ -751,6 +751,27 @@ local function place(i, pass)
     st.status = "Mencari bangunan lamamu yang bisa dipindah..."
     spare, already, own = collectSpare(i, start)
   end
+  -- everything of yours that already stands (any template, incl. solar/trees): those spots are skipped, not re-sent
+  local standing = {}
+  do
+    local folder = workspace:FindFirstChild("PlacedRoads")
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+      local t = m:GetAttribute("RoadTemplateName")
+      if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId and m:GetAttribute("RoadSegment") == nil then
+        local u, v = modelUV(m)
+        standing[("%s:%d:%d"):format(t, math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5))] = true -- half-stud grid
+      end
+    end
+  end
+  local function stands(e)
+    local u, v = math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5) -- within ~0.75 stud (trees are 0.96 apart)
+    for du = -1, 1 do
+      for dv = -1, 1 do
+        if standing[("%s:%d:%d"):format(e.t, u + du, v + dv)] then return true end
+      end
+    end
+    return false
+  end
   note(("PASANG tahap %d mulai dari %d dari %d (bangunan lama bisa dipindah: %d)"):format(i, start, total, own))
   local batch, sent, serial = {}, start - 1, 0
   local c = { new = 0, moved = 0, there = 0, fail = 0 }
@@ -824,7 +845,7 @@ local function place(i, pass)
     return keepGoing()
   end
   local finished = eachEntry(i, start, function(e, n)
-    if already[n] then
+    if already[n] or (not (spare[e.t] and #spare[e.t] > 0) and stands(e)) then
       if not flush() then return false end
       c.there += 1
       sent += 1
