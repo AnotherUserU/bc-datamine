@@ -150,7 +150,7 @@ if MODE == "lihat" then
   folder.Name = FOLDER_NAME
   local cost = 0
   -- a tree fill can be hundreds of thousands of trees: draw at most TREE_PREVIEW_MAX of them (evenly spread)
-  local TREE_PREVIEW_MAX = 25000
+  local TREE_PREVIEW_MAX = stage and 40000 or 25000 -- one tree stage (30k) is drawn in full
   local treeTotal, treeSeen, treeShown = 0, 0, 0
   for _, e in ipairs(entries) do if e.t == "Cypress Tree" then treeTotal += 1 end end
   local treeStride = math.max(1, math.ceil(treeTotal / TREE_PREVIEW_MAX))
