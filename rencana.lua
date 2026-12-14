@@ -41,7 +41,10 @@ local K = {
   MOVE_GAP_MAX = 1.5,
   MOVE_BURST = 8,         -- Move dikirim berkelompok sampai segini, lalu ditunggu bersamaan
   PASSES = 3,             -- PASANG mengulang tahap selama masih ada kemajuan (maks putaran)
-  DELETE_GAP = 0.6,       -- detik jeda antar hapus jalan
+  DELETE_GAP = 0.05,      -- detik jeda awal antar hapus (dinamis)
+  DELETE_BURST = 8,       -- hapus sekaligus di awal, naik sampai DELETE_BURST_MAX kalau server lancar
+  DELETE_BURST_MAX = 40,
+  DELETE_WAIT = 3,        -- detik menunggu satu kelompok hilang
   ROAD_GAP = 0.4,         -- detik jeda antar potongan jalan (tool jalan game: SEND_GAP 0.2)
   ROAD_WAIT = 12,         -- detik menunggu jawaban server per potongan jalan
   KEEP_CATEGORIES = { Industrial = true, Resources = true, Military = true }, -- HAPUS BANGUNAN LAMA tidak menyentuh ini
@@ -159,6 +162,10 @@ local failBtn = button(10, y, W - 20, "TANDAI GAGAL (merah) untuk tahap ini", Co
 y += 32
 local solarBtn = button(10, y, W - 20, "HAPUS SOLAR LAMA di luar rencana (hitung dulu)", Color3.fromRGB(120, 50, 50))
 y += 32
+local cleanBtn = button(10, y, W - 20, "BERSIHKAN: hapus SEMUA yang tidak ada di rencana (hitung dulu)", Color3.fromRGB(160, 30, 30))
+y += 32
+local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (1 sampai 5)", Color3.fromRGB(40, 130, 70))
+y += 32
 local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
 y += 32
 local statusLbl = label(y, 58, 12)
@@ -181,6 +188,8 @@ table.insert(conns, delOldBtn.MouseButton1Click:Connect(clicked("hapusbangunan")
 table.insert(conns, parkBtn.MouseButton1Click:Connect(clicked("parkir")))
 table.insert(conns, failBtn.MouseButton1Click:Connect(clicked("gagal")))
 table.insert(conns, solarBtn.MouseButton1Click:Connect(clicked("hapussolar")))
+table.insert(conns, cleanBtn.MouseButton1Click:Connect(clicked("bersihkan")))
+table.insert(conns, allBtn.MouseButton1Click:Connect(clicked("pasangsemua")))
 -- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
 table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
 table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
@@ -561,20 +570,51 @@ local function blockingRoads(i)
   for r in pairs(hit) do list[#list + 1] = r.m end
   return list, #roads
 end
-local function deleteRoads(list)
-  local gone, left = 0, 0
-  for n, m in ipairs(list) do
-    if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
-    if m.Parent then
-      DeleteRoad:FireServer(m)
+-- delete in bursts: fire a group, wait for all of them together, then grow the group while the server keeps up
+-- and shrink it (with a longer gap) when deletes stop landing. Anything left is tried once more at the end.
+local function deleteRoads(list, what)
+  what = what or "jalan lama"
+  local burst, gap = K.DELETE_BURST, K.DELETE_GAP
+  local gone, todo = 0, {}
+  for _, m in ipairs(list) do todo[#todo + 1] = m end
+  for round = 1, 2 do
+    local retry, n = {}, 0
+    while n < #todo do
+      if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+      local group = {}
+      while #group < burst and n < #todo do
+        n += 1
+        local m = todo[n]
+        if m.Parent then
+          pcall(DeleteRoad.FireServer, DeleteRoad, m)
+          group[#group + 1] = m
+          if gap > 0 then task.wait(gap) end
+        end
+      end
       local t0 = os.clock()
-      while m.Parent and os.clock() - t0 < 3 do task.wait(0.1) end
-      if m.Parent then left += 1 else gone += 1 end
+      local function pending()
+        for _, m in ipairs(group) do if m.Parent then return true end end
+        return false
+      end
+      while pending() and os.clock() - t0 < K.DELETE_WAIT do task.wait(0.1) end
+      local miss = 0
+      for _, m in ipairs(group) do
+        if m.Parent then miss += 1 retry[#retry + 1] = m else gone += 1 end
+      end
+      if #group > 0 and miss == 0 then
+        burst, gap = math.min(K.DELETE_BURST_MAX, burst + 4), math.max(0, gap * 0.7)
+      elseif miss * 2 >= #group then
+        burst, gap = math.max(2, math.floor(burst / 2)), math.min(0.5, gap * 1.5 + 0.05)
+      end
+      st.status = ("Menghapus %s: %d/%d, terhapus %d (kelompok %d, jeda %.2f dtk)"):format(what, n, #todo, gone, burst, gap)
     end
-    st.status = ("Menghapus jalan lama: %d/%d, terhapus %d"):format(n, #list, gone)
-    task.wait(K.DELETE_GAP)
+    todo = retry
+    if #todo == 0 or not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+    task.wait(1)
   end
   if st.cmd == "stop" then st.cmd = nil end
+  local left = 0
+  for _, m in ipairs(todo) do if m.Parent then left += 1 end end
   return gone, left
 end
 local function roadsCommand(i)
@@ -917,7 +957,122 @@ local function solarCommand()
   note(st.status)
 end
 
-local function place(i, pass)
+-- BERSIHKAN: every building / road / decoration of yours that is not part of the plan (all categories, military
+-- and ports too: the user's choice). Trees are kept when they stand on the plan's tree grid. Count + value first,
+-- delete on a second press within CONFIRM_SECONDS.
+local pendingClean = nil
+local TREE_STEP_U, TREE_STEP_V = 0.96, 0.88       -- Cypress Tree fill grid (tree size + SEAM), like the planner
+local function onTreeGrid(u, v)
+  local fu = (u - TREE_STEP_U / 2) / TREE_STEP_U
+  local fv = (v - TREE_STEP_V / 2) / TREE_STEP_V
+  return math.abs(fu - math.floor(fu + 0.5)) * TREE_STEP_U <= 0.2 and math.abs(fv - math.floor(fv + 0.5)) * TREE_STEP_V <= 0.2
+end
+local function planRoadNear(x, z)
+  for _, r in ipairs(plan.roads_new or {}) do
+    local ax, az = r.from[1] - plot.Size.X / 2, r.from[2] - plot.Size.Z / 2
+    local bx, bz = r.to[1] - plot.Size.X / 2, r.to[2] - plot.Size.Z / 2
+    local dx, dz = bx - ax, bz - az
+    local len2 = dx * dx + dz * dz
+    local t = len2 > 0 and math.clamp(((x - ax) * dx + (z - az) * dz) / len2, 0, 1) or 0
+    local px, pz = ax + dx * t - x, az + dz * t - z
+    if px * px + pz * pz <= 2.5 * 2.5 then return true end
+  end
+  return false
+end
+local function notInPlan()
+  local spots = {}
+  for i, s in ipairs(stages) do
+    if not s.files then
+      eachEntry(i, 1, function(e)
+        spots[("%s:%d:%d"):format(e.t, math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5))] = true
+      end)
+    end
+  end
+  local list, kinds, value, checked = {}, {}, 0, 0
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = m:GetAttribute("RoadTemplateName")
+    if m:GetAttribute("PlacementOwnerUserId") == lp.UserId and (t or type(m:GetAttribute("RoadSegment")) == "string") then
+      local drop, label = false, t
+      if type(m:GetAttribute("RoadSegment")) == "string" then
+        label = "Jalan"
+        local ok, _, _, smp = pcall(roadSamples, m)
+        if ok and smp and smp.N > 0 then
+          for k = 1, smp.N do
+            if not planRoadNear(smp.x[k], smp.z[k]) then drop = true break end
+          end
+        end
+      elseif t == "Cypress Tree" then
+        local u, v = modelUV(m)
+        drop = not onTreeGrid(u, v)
+      else
+        local u, v = modelUV(m)
+        local hu, hv = math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5)
+        drop = true
+        for du = -1, 1 do
+          for dv = -1, 1 do
+            if spots[("%s:%d:%d"):format(t, hu + du, hv + dv)] then drop = false end
+          end
+        end
+      end
+      if drop then
+        list[#list + 1] = m
+        kinds[label] = (kinds[label] or 0) + 1
+        local item = t and BuildCatalog.GetItemByTemplateName(t)
+        value += tonumber(item and item.cost) or 0
+      end
+    end
+    checked += 1
+    if checked % 300 == 0 then task.wait() end
+  end
+  return list, kinds, value
+end
+local function cleanCommand()
+  if pendingClean and os.clock() - pendingClean.at <= K.CONFIRM_SECONDS then
+    local list = pendingClean.list
+    pendingClean = nil
+    note(("BERSIHKAN: %d"):format(#list))
+    local gone, left = deleteRoads(list, "di luar rencana")
+    st.status = ("Dibersihkan: %d%s. Lanjut PASANG SEMUA."):format(gone, left > 0 and (", %d tidak terhapus (tekan lagi)"):format(left) or "")
+    note(st.status)
+    return
+  end
+  st.status = "Menghitung semua yang tidak ada di rencana..."
+  local list, kinds, value = notInPlan()
+  if #list == 0 then
+    pendingClean = nil
+    st.status = "Semua bangunan dan jalanmu sudah sesuai rencana."
+    return
+  end
+  local top = {}
+  for k, n in pairs(kinds) do top[#top + 1] = { k, n } end
+  table.sort(top, function(a, b) return a[2] > b[2] end)
+  local parts = {}
+  for k = 1, #top do parts[#parts + 1] = ("%s %d"):format(top[k][1], top[k][2]) end
+  pendingClean = { list = list, at = os.clock() }
+  st.status = ("%d di luar rencana akan dihapus (nilai beli ~$%s), termasuk militer & port. Tekan lagi dalam %d detik untuk menghapus (tidak bisa dibatalkan).\n%s"):format(
+    #list, tostring(math.floor(value)), K.CONFIRM_SECONDS, table.concat(parts, ", ", 1, math.min(#parts, 8)))
+  note(st.status)
+  flog("bersihkan rincian: " .. table.concat(parts, ", "))
+end
+
+local place
+-- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
+local function placeAll()
+  for i = 1, #stages do
+    if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
+    if doneOf(i) < countOf(stages[i]) then
+      note(("PASANG SEMUA: tahap %d dari %d"):format(i, #stages))
+      st.sel = i
+      place(i)
+      pcall(markFailed, i)
+    end
+  end
+  if st.cmd == "stop" then st.cmd = nil end
+  note("PASANG SEMUA selesai (yang gagal: TANDAI GAGAL per tahap)")
+end
+
+function place(i, pass)
   pass = pass or 1
   local total = countOf(stages[i])
   local start = doneOf(i) + 1
@@ -1397,6 +1552,15 @@ task.spawn(function()
         else
           st.busy = true
           local okRun, errRun = pcall(roadsCommand, st.sel)
+          st.busy = false
+          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        end
+      elseif cmd == "bersihkan" or cmd == "pasangsemua" then
+        if not DeleteRoad and cmd == "bersihkan" then
+          st.status = "Remote hapus tidak ketemu."
+        else
+          st.busy = true
+          local okRun, errRun = pcall(cmd == "bersihkan" and cleanCommand or placeAll)
           st.busy = false
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
