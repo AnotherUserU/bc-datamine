@@ -820,6 +820,8 @@ local function layRoads(i)
     end
     local r = list[n]
     local ok, why = layOne(i, n, r)
+    -- "Both ends lie on the same road": that stretch is already one road of yours, so the piece is there
+    if not ok and tostring(why):find("same road", 1, true) then ok = true end
     if ok then
       okN += 1
     else
@@ -1015,6 +1017,8 @@ local function notInPlan()
           end
         end
       end
+      local item0 = t and BuildCatalog.GetItemByTemplateName(t)
+      if item0 and item0.serverPlaced == true then drop = false end   -- game default (e.g. StarterDock): "cannot be deleted"
       if drop then
         list[#list + 1] = m
         kinds[label] = (kinds[label] or 0) + 1
