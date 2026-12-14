@@ -739,8 +739,10 @@ local function place(i, pass)
   local total = countOf(stages[i])
   local start = doneOf(i) + 1
   if start > total then
-    st.status = ("Tahap %d sudah terkirim semua (%d). Tekan ULANG untuk mengirim dari awal."):format(i, total)
-    return
+    -- already sent once: a new PASANG is a new round (failed roads again, every spot again, standing ones skipped)
+    setDone(i, 0)
+    start = 1
+    note(("Tahap %d sudah pernah terkirim semua: putaran baru, yang sudah berdiri dilewati"):format(i))
   end
   clearMarks()
   if not layRoads(i) then return end
