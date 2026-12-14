@@ -1,326 +1,421 @@
--- Build and Conquer: show or build a plan file (bc_rencana.json in the executor workspace).
--- New roads (roads_new) are shown as white guide lines: draw them by hand first, the factories next to them need a road.
--- Plan format: { services/shops/trees/buildings/factories = { {t, u, v, r, w, d}, ... }, markers = { {t, u, v, facing}, ... } }
--- u = x + 1024, v = z + 1024 in plot space. Markers (ports) are only shown, never placed: use the game's coast snap.
--- Mode (set before running):
---   getgenv().BCPlanMode = "lihat"  (default) draws every planned building as a box + label (redraws each run).
---   getgenv().BCPlanMode = "sembunyi" hides the preview.
---   getgenv().BCPlanMode = "pasang" places them with the game's own PlaceBatch remote (same format as
---                                   the game's build tool) and logs the server's answer to bc_rencana_log.txt.
--- Stage (set before running): getgenv().BCPlanStage = 1..5 (see STAGES below), or nil for everything.
--- Other plan file: getgenv().BCPlanFile = "bc_rencana_penuh.json". A plan with its own "stages" list must be
--- placed one stage at a time (BCPlanStage = 1, 2, ...); BCPlanStage = nil with "lihat" shows every stage at once,
--- one colour per stage. Road guides follow the chosen stage.
--- Placing spends money. Check the preview first.
+-- Build and Conquer: RENCANA (panel). Lihat dan pasang rencana bangunan per tahap dari file di workspace executor.
+-- File: getgenv().BCPlanFile (default "bc_rencana_penuh.json", kalau tidak ada "bc_rencana.json").
+-- Format: { stages = { {name, cost, count, groups = {...}} atau {files = {...}, file_counts = {...}} }, <group> = {entri},
+--           roads_new = { {from = {u,v}, to = {u,v}, stage} } }; entri = {t, u, v, r, w, d}, u = x + 1024, v = z + 1024.
+-- Tombol: pilih tahap (atau SEMUA), LIHAT = preview kotak + garis jalan putih (tarik jalan itu manual dulu),
+--   PASANG = pasang tahap terpilih lewat remote game PlaceBatch (memakai uang), STOP = berhenti sesudah paket ini.
+--   PASANG melanjutkan dari posisi terakhir (bc_rencana_progress.json); ULANG = tahap itu mulai dari awal lagi.
+--   POHON 100% = preview menggambar semua pohon (berat). Jawaban server: bc_rencana_log.txt.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
+local G = (getgenv and getgenv()) or _G
+if G.BC_RENCANA then pcall(G.BC_RENCANA.stop) G.BC_RENCANA = nil end
+local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
+local RUN_ID = ("%04x"):format(math.random(0, 0xffff))
+G.BCRencanaRun = RUN_ID
+for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCRencana" then old:Destroy() end end
+if not game:IsLoaded() then game.Loaded:Wait() end
 
-local G = getgenv()
-local MODE = (G.BCPlanMode == "pasang" or G.BCPlanMode == "sembunyi") and G.BCPlanMode or "lihat"
-local PLAN_FILE = type(G.BCPlanFile) == "string" and G.BCPlanFile ~= "" and G.BCPlanFile or "bc_rencana.json"
-local LOG_FILE, STATUS_FILE = "bc_rencana_log.txt", "bc_rencana_status.txt"
-local function status(text)
-  print("bc_rencana: " .. text)
-  pcall(writefile, STATUS_FILE, os.date("%Y-%m-%d %H:%M:%S ") .. text .. "\n")
-end
-status("started, mode " .. MODE)
-local FOLDER_NAME = "BCRencanaMarks"
-local BATCH_LIMIT = 64          -- entries per PlaceBatch, same as the game
-local REPLY_TIMEOUT = 20        -- seconds to wait for the server's answer per batch
-local RETRY_LIMIT = 8           -- "placing too fast" retries, same as the game
-local GROUND_RAY = 300
-
-local RS = game:GetService("ReplicatedStorage")
 local Http = game:GetService("HttpService")
-local lp = game:GetService("Players").LocalPlayer
-local PlotUtil = require(RS:WaitForChild("PlotUtil"))
-local BuildCatalog = require(RS:WaitForChild("BuildCatalog"))
-
-local function clearMarks()
-  local old = workspace:FindFirstChild(FOLDER_NAME)
-  if old then old:Destroy() end
-end
-
-local okRead, plan = pcall(function() return Http:JSONDecode(readfile(PLAN_FILE)) end)
-if not okRead or type(plan) ~= "table" then
-  status("cannot read " .. PLAN_FILE .. ": " .. tostring(plan))
-  return
-end
-local plot = PlotUtil.GetOwnedPlot(lp.UserId)
-if not plot then
-  status("you have no plot on this server")
-  return
-end
-
--- stages: getgenv().BCPlanStage = 1..5 limits preview/placement to one stage; nil = everything
-local STAGES = {
-  { "services", "shops", "trees" },                                  -- 1 happiness: water towers, shops, trees
-  { "buildings" },                                                   -- 2 capped factories + gas power
-  { "factories" },                                                   -- 3 Standard Factory park (draw its roads first)
-  { "houses", "house_shops", "house_trees", "house_towers" },        -- 4 new neighbourhood (draw its roads first)
-  { "power", "parks" },                                              -- 5 wind turbines + park trees
+local K = {
+  LOG_FILE = "bc_rencana_log.txt",
+  PROGRESS_FILE = "bc_rencana_progress.json",
+  FOLDER = "BCRencanaMarks",
+  BATCH = 64,             -- entri per PlaceBatch, sama seperti game
+  REPLY_WAIT = 20,        -- detik menunggu jawaban server per paket
+  RETRIES = 8,            -- "placing too fast": coba lagi, sama seperti game
+  TREE_SAMPLE = 25000,    -- preview semua tahap: pohon maksimal (tersebar rata) kalau POHON 100% mati
+  STAGE_FULL = 60000,     -- preview satu tahap: pohon maksimal kalau POHON 100% mati
+  NEAR = tonumber(G.BCPlanNear) or 60, -- preview: pohon dalam jarak ini dari karaktermu selalu digambar
+  GROUND_RAY = 300,
 }
-local stage = tonumber(G.BCPlanStage)
-if type(plan.stages) == "table" and #plan.stages > 0 then
-  STAGES = {}
-  local names = {}
-  for i, s in ipairs(plan.stages) do
-    STAGES[i] = s.groups or {}
-    names[#names + 1] = ("%d = %s ($%s)"):format(i, tostring(s.name), tostring(s.cost))
-  end
-  if stage and not STAGES[stage] then
-    status("no stage " .. stage .. ": getgenv().BCPlanStage = 1.." .. #STAGES .. " | " .. table.concat(names, " | "))
-    return
-  end
-  -- preview without a stage = every stage at once; placing always needs one stage (it spends money)
-  if MODE == "pasang" and not stage then
-    status("pasang needs one stage: getgenv().BCPlanStage = 1.." .. #STAGES .. " | " .. table.concat(names, " | "))
-    return
-  end
+local function pickFile()
+  if type(G.BCPlanFile) == "string" and G.BCPlanFile ~= "" then return G.BCPlanFile end
+  local ok, has = pcall(isfile, "bc_rencana_penuh.json")
+  return (ok and has) and "bc_rencana_penuh.json" or "bc_rencana.json"
 end
-local entries, entryStage = {}, {}
--- stages with their own file (big tree fills): read that file; when every stage is previewed only a sample is kept
-local fileTotal = 0
-for i, s in ipairs(plan.stages or {}) do
-  if s.file and (not stage or stage == i) then fileTotal += tonumber(s.count) or 0 end
-end
--- getgenv().BCPlanTreeAll = true draws 100% of the trees, no sampling (over a million parts: may freeze or crash)
-local TREE_ALL = G.BCPlanTreeAll == true
-local fileStride = (not TREE_ALL and not stage and fileTotal > 25000) and math.ceil(fileTotal / 25000) or 1
--- around your character every tree is drawn, so the real density is visible where you stand
-local NEAR = tonumber(G.BCPlanNear) or 60
-local nearU, nearV
-do
-  local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-  if root and fileStride > 1 then
-    local plotPart = PlotUtil.GetOwnedPlot(lp.UserId)
-    if plotPart then
-      local p = plotPart.CFrame:PointToObjectSpace(root.Position)
-      nearU, nearV = p.X + plotPart.Size.X / 2, p.Z + plotPart.Size.Z / 2
-    end
-  end
-end
-for i, list in ipairs(STAGES) do
-  if not stage or stage == i then
-    local info = plan.stages and plan.stages[i]
-    if info and info.file then
-      local okFile, rows = pcall(function() return Http:JSONDecode(readfile(info.file)) end)
-      if not okFile or type(rows) ~= "table" then
-        status("cannot read " .. tostring(info.file) .. " (copy it next to " .. PLAN_FILE .. "): " .. tostring(rows))
-        return
-      end
-      for n, e in ipairs(rows) do
-        local near = nearU and math.abs(e.u - nearU) <= NEAR and math.abs(e.v - nearV) <= NEAR
-        if near or (n - 1) % fileStride == 0 then
-          entries[#entries + 1] = e
-          entryStage[e] = i
-        end
-      end
-      task.wait() -- let the game breathe between big files
-    else
-      for _, group in ipairs(list) do
-        for _, e in ipairs(plan[group] or {}) do
-          entries[#entries + 1] = e
-          entryStage[e] = i
-        end
-      end
-    end
-  end
-end
-if fileStride > 1 then
-  status(("preview: tree stages sampled 1 in %d (%d trees in those files)"):format(fileStride, fileTotal))
-end
--- colour per stage when every stage is shown, so you can tell them apart
-local STAGE_COLOURS = { Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 160, 40), Color3.fromRGB(255, 230, 60),
-  Color3.fromRGB(120, 230, 80), Color3.fromRGB(60, 220, 200), Color3.fromRGB(70, 150, 255), Color3.fromRGB(150, 100, 255),
-  Color3.fromRGB(240, 90, 220), Color3.fromRGB(200, 200, 200), Color3.fromRGB(90, 230, 120) }
-status(("stage %s: %d entries"):format(stage and tostring(stage) or "all", #entries))
+K.PLAN_FILE = pickFile()
 
+local alive = true
+local conns = {}
+local st = { status = "Memuat...", sel = 1, cmd = nil, busy = false, treeAll = G.BCPlanTreeAll == true, log = {} }
+local function current() return alive and G.BCRencanaRun == RUN_ID end
+local function flog(msg) pcall(appendfile, K.LOG_FILE, os.date("%Y-%m-%d %H:%M:%S ") .. msg .. "\n") end
+local function note(msg)
+  table.insert(st.log, 1, os.date("%H:%M:%S ") .. msg)
+  while #st.log > 6 do table.remove(st.log) end
+  flog(msg)
+end
+
+-- ===== rencana (dibaca sebelum panel, tanpa modul game) =====
+local okPlan, plan = pcall(function() return Http:JSONDecode(readfile(K.PLAN_FILE)) end)
+if not okPlan or type(plan) ~= "table" then plan = nil end
+local stages = {}
+if plan and type(plan.stages) == "table" then
+  stages = plan.stages
+elseif plan then -- rencana lama tanpa daftar tahap: satu tahap berisi semua grup
+  local groups = {}
+  for k, v in pairs(plan) do if type(v) == "table" and v[1] and v[1].t then groups[#groups + 1] = k end end
+  stages = { { name = "semua isi " .. K.PLAN_FILE, groups = groups } }
+end
+
+local function loadProgress()
+  local ok, data = pcall(function() return Http:JSONDecode(readfile(K.PROGRESS_FILE)) end)
+  return (ok and type(data) == "table") and data or {}
+end
+local progress = loadProgress()
+local function doneOf(i)
+  local p = progress[K.PLAN_FILE]
+  return p and tonumber(p[tostring(i)]) or 0
+end
+local function setDone(i, n)
+  progress[K.PLAN_FILE] = progress[K.PLAN_FILE] or {}
+  progress[K.PLAN_FILE][tostring(i)] = n
+  pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
+end
+local function countOf(s)
+  if s.count then return tonumber(s.count) or 0 end
+  local n = 0
+  for _, g in ipairs(s.groups or {}) do n += #(plan[g] or {}) end
+  return n
+end
+
+-- ===== panel (dibuat sebelum modul game di-require) =====
+local W = 380
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn, gui.ZIndexBehavior = "BCRencana", false, Enum.ZIndexBehavior.Sibling
+local frame = Instance.new("Frame")
+frame.Size, frame.Position = UDim2.fromOffset(W, 120), UDim2.new(0, 40, 0, 120)
+frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(22, 24, 30), 0, true, true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+local function label(y, h, size, color)
+  local l = Instance.new("TextLabel")
+  l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(10, y), UDim2.fromOffset(W - 20, h)
+  l.Font, l.TextSize, l.TextColor3 = Enum.Font.Gotham, size, color or Color3.fromRGB(230, 232, 238)
+  l.TextXAlignment, l.TextYAlignment, l.TextWrapped, l.Text = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true, ""
+  l.Parent = frame
+  return l
+end
+local function button(x, y, w, text, color)
+  local b = Instance.new("TextButton")
+  b.Position, b.Size, b.Text = UDim2.fromOffset(x, y), UDim2.fromOffset(w, 26), text
+  b.BackgroundColor3, b.TextColor3, b.Font, b.TextSize = color, Color3.new(1, 1, 1), Enum.Font.GothamBold, 12
+  b.BorderSizePixel, b.AutoButtonColor, b.TextWrapped = 0, true, true
+  Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+  b.Parent = frame
+  return b
+end
+local titleLbl = label(8, 18, 14)
+titleLbl.Text = "Rencana: " .. K.PLAN_FILE
+local closeBtn = button(W - 36, 6, 28, "X", Color3.fromRGB(70, 72, 80))
+local y = 32
+local stageBtns = {}
+local SEL_ON, SEL_OFF = Color3.fromRGB(60, 120, 200), Color3.fromRGB(48, 52, 62)
+for i in ipairs(stages) do
+  stageBtns[i] = button(10, y, W - 20, "", SEL_OFF)
+  stageBtns[i].TextXAlignment = Enum.TextXAlignment.Left
+  y += 30
+end
+stageBtns[0] = button(10, y, W - 20, "SEMUA TAHAP (preview saja)", SEL_OFF)
+y += 34
+local bw = math.floor((W - 20 - 4 * 6) / 5)
+local lihatBtn = button(10, y, bw, "LIHAT", Color3.fromRGB(60, 120, 200))
+local hideBtn = button(10 + (bw + 6), y, bw, "SEMBUNYI", Color3.fromRGB(80, 84, 96))
+local pasangBtn = button(10 + 2 * (bw + 6), y, bw, "PASANG", Color3.fromRGB(50, 150, 90))
+local stopBtn = button(10 + 3 * (bw + 6), y, bw, "STOP", Color3.fromRGB(170, 60, 60))
+local ulangBtn = button(10 + 4 * (bw + 6), y, bw, "ULANG", Color3.fromRGB(150, 110, 40))
+y += 32
+local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
+y += 32
+local statusLbl = label(y, 58, 12)
+y += 60
+local logLbl = label(y, 92, 11, Color3.fromRGB(160, 165, 175))
+logLbl.Font = Enum.Font.Code
+frame.Size = UDim2.fromOffset(W, y + 98)
+
+local function clicked(cmd) return function() if current() then st.cmd = cmd end end end
+for i, b in pairs(stageBtns) do
+  table.insert(conns, b.MouseButton1Click:Connect(function() if current() and not st.busy then st.sel = i end end))
+end
+table.insert(conns, lihatBtn.MouseButton1Click:Connect(clicked("lihat")))
+table.insert(conns, hideBtn.MouseButton1Click:Connect(clicked("sembunyi")))
+table.insert(conns, pasangBtn.MouseButton1Click:Connect(clicked("pasang")))
+table.insert(conns, stopBtn.MouseButton1Click:Connect(clicked("stop")))
+table.insert(conns, ulangBtn.MouseButton1Click:Connect(clicked("ulang")))
+table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
+table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
+gui.Parent = GUI_PARENT
+
+local function stopAll()
+  alive = false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+  pcall(function() gui:Destroy() end)
+end
+G.BC_RENCANA = { stop = stopAll }
+
+-- panel loop: only reads st
+task.spawn(function()
+  while current() and gui.Parent do
+    for i, b in pairs(stageBtns) do
+      if i == 0 then
+        b.BackgroundColor3 = st.sel == 0 and SEL_ON or SEL_OFF
+      else
+        local s = stages[i]
+        local total, done = countOf(s), doneOf(i)
+        b.Text = ("  %d. %s  |  %d bangunan, %s jalan, $%s  |  terkirim %d"):format(i, tostring(s.name), total,
+          tostring(s.roads or "?"), tostring(s.cost or "?"), math.min(done, total))
+        b.BackgroundColor3 = st.sel == i and SEL_ON or SEL_OFF
+      end
+    end
+    treeBtn.Text = st.treeAll and "POHON 100%: NYALA (preview berat)" or "POHON 100%: MATI (preview pohon disampel)"
+    statusLbl.Text = st.status
+    logLbl.Text = table.concat(st.log, "\n")
+    task.wait(0.25)
+  end
+end)
+
+-- ===== pekerja: semua modul game dan pekerjaan di sini (tombol hanya menyetel st.cmd) =====
+local lp = game:GetService("Players").LocalPlayer
+local PlotUtil, BuildCatalog, PlaceBatch, RoadPlaced, plot
+local reply = {}
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
 local function groundAt(pos)
-  local exclude = { workspace:WaitForChild("PlacedRoads") }
+  local exclude = { workspace:FindFirstChild("PlacedRoads") }
   if lp.Character then exclude[#exclude + 1] = lp.Character end
-  local marks = workspace:FindFirstChild(FOLDER_NAME)
+  local marks = workspace:FindFirstChild(K.FOLDER)
   if marks then exclude[#exclude + 1] = marks end
   rayParams.FilterDescendantsInstances = exclude
-  local hit = workspace:Raycast(pos + Vector3.new(0, GROUND_RAY / 2, 0), Vector3.new(0, -GROUND_RAY, 0), rayParams)
+  local hit = workspace:Raycast(pos + Vector3.new(0, K.GROUND_RAY / 2, 0), Vector3.new(0, -K.GROUND_RAY, 0), rayParams)
   return hit and hit.Position.Y or (plot.Position.Y + plot.Size.Y / 2)
 end
-
 local function toWorld(u, v)
   local p = plot.CFrame:PointToWorldSpace(Vector3.new(u - plot.Size.X / 2, 0, v - plot.Size.Z / 2))
   return Vector3.new(p.X, groundAt(p), p.Z)
 end
 
-if MODE == "sembunyi" then
-  G.BCPlanShown = nil
-  clearMarks()
-  status("preview hidden")
-  return
+-- entries of stage i, from `start` (1-based), calling fn(entry, index); files are read one at a time
+local function eachEntry(i, start, fn)
+  local s = stages[i]
+  local n = 0
+  if s.files then
+    for f, name in ipairs(s.files) do
+      local size = s.file_counts and tonumber(s.file_counts[f]) or nil
+      if size and n + size < start then
+        n += size
+      else
+        local ok, rows = pcall(function() return Http:JSONDecode(readfile(name)) end)
+        if not ok or type(rows) ~= "table" then error("tidak bisa membaca " .. tostring(name) .. ": " .. tostring(rows)) end
+        for _, e in ipairs(rows) do
+          n += 1
+          if n >= start and fn(e, n) == false then return false end
+        end
+        task.wait()
+      end
+    end
+  else
+    for _, g in ipairs(s.groups or {}) do
+      for _, e in ipairs(plan[g] or {}) do
+        n += 1
+        if n >= start and fn(e, n) == false then return false end
+      end
+    end
+  end
+  return true
 end
 
-if MODE == "lihat" then
-  local okPreview, errPreview = pcall(function()
-  clearMarks() -- always redraw from the current bc_rencana.json (no rejoin needed)
+local STAGE_COLOURS = { Color3.fromRGB(255, 80, 80), Color3.fromRGB(255, 170, 40), Color3.fromRGB(90, 230, 120),
+  Color3.fromRGB(70, 150, 255), Color3.fromRGB(200, 120, 255), Color3.fromRGB(200, 200, 200) }
+
+local function clearMarks()
+  local old = workspace:FindFirstChild(K.FOLDER)
+  if old then old:Destroy() end
+end
+
+local function preview()
+  clearMarks()
   local folder = Instance.new("Folder")
-  folder.Name = FOLDER_NAME
-  local cost = 0
-  -- a tree fill can be hundreds of thousands of trees: draw at most TREE_PREVIEW_MAX of them (evenly spread)
-  -- one tree stage (30k) is drawn in full; tree files are already sampled (plus full density near you)
-  local TREE_PREVIEW_MAX = TREE_ALL and math.huge or ((stage or fileStride > 1) and 60000 or 25000)
-  local treeTotal, treeSeen, treeShown = 0, 0, 0
-  for _, e in ipairs(entries) do if e.t == "Cypress Tree" then treeTotal += 1 end end
-  local treeStride = math.max(1, math.ceil(treeTotal / TREE_PREVIEW_MAX))
-  for _, e in ipairs(entries) do
-    local item = BuildCatalog.GetItemByTemplateName(e.t)
-    cost += item and item.cost or 0
-    if e.t == "Cypress Tree" then
-      treeSeen += 1
-      if (treeSeen - 1) % treeStride ~= 0 then continue end
-      treeShown += 1
-    end
-    local pos = toWorld(e.u, e.v)
-    local part = Instance.new("Part")
-    part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
-    part.Material = Enum.Material.Neon
-    local isTree = e.t == "Cypress Tree"
-    local colors = { StripMall = Color3.fromRGB(255, 210, 60), ["Water Tower"] = Color3.fromRGB(80, 170, 255), StandardFactory = Color3.fromRGB(200, 120, 255),
-      ResidentialHouse17 = Color3.fromRGB(120, 255, 200), WindTurbine = Color3.fromRGB(220, 220, 255) }
-    part.Color = isTree and Color3.fromRGB(90, 230, 120) or colors[e.t] or Color3.fromRGB(255, 140, 40)
-    local showAll = not stage and plan.stages ~= nil
-    if showAll and not isTree then
-      part.Color = STAGE_COLOURS[(entryStage[e] - 1) % #STAGE_COLOURS + 1]
-    end
-    -- all stages at once: only big buildings get a label (industry, resources, services), the rest stays light
-    local category = item and item.category
-    -- (not Water Towers / Solar / Wind: there are hundreds of them and their labels hid everything else)
-    local small = item and (item.subcategory == "Water" or e.t == "SolarPanel" or e.t == "WindTurbine")
-    local labelled = not showAll or ((category == "Industrial" or category == "Resources" or category == "Services") and not small)
-    part.Transparency = 0.35
-    part.Size = isTree and Vector3.new(1, 4, 1) or Vector3.new(e.w or 3, isTree and 4 or 3, e.d or 5)
-    part.CFrame = CFrame.new(pos + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
-    if labelled and not isTree and e.t ~= "SolarPanel" then -- thousands of trees/panels: no label, keeps the preview light
-      local gui = Instance.new("BillboardGui")
-      gui.Size = UDim2.fromOffset(120, 22)
-      gui.StudsOffset = Vector3.new(0, 4, 0)
-      gui.AlwaysOnTop = true
-      gui.MaxDistance = 300
-      local label = Instance.new("TextLabel")
-      label.Size = UDim2.fromScale(1, 1)
-      label.BackgroundTransparency = 0.3
-      label.BackgroundColor3 = Color3.new(0, 0, 0)
-      label.TextColor3 = part.Color
-      label.Font = Enum.Font.GothamBold
-      label.TextScaled = true
-      label.Text = (item and item.displayName or e.t)
-      label.Parent = gui
-      gui.Parent = part
-    end
-    part.Parent = folder
+  folder.Name = K.FOLDER
+  local list = {}
+  for i = 1, #stages do if st.sel == 0 or st.sel == i then list[#list + 1] = i end end
+  -- trees are sampled unless POHON 100%; trees near you are always drawn
+  local trees = 0
+  for _, i in ipairs(list) do
+    if stages[i].files then trees += countOf(stages[i]) end
   end
-  -- new road guide lines: draw these roads by hand in the game first (the script cannot place island roads)
-  local roadCount = 0
+  local limit = st.sel == 0 and K.TREE_SAMPLE or K.STAGE_FULL
+  local stride = (st.treeAll or trees <= limit) and 1 or math.ceil(trees / limit)
+  local nu, nv
+  local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+  if root then
+    local p = plot.CFrame:PointToObjectSpace(root.Position)
+    nu, nv = p.X + plot.Size.X / 2, p.Z + plot.Size.Z / 2
+  end
+  local drawn, seenTrees = 0, 0
+  for _, i in ipairs(list) do
+    local colour = STAGE_COLOURS[(i - 1) % #STAGE_COLOURS + 1]
+    st.status = ("Menggambar tahap %d..."):format(i)
+    eachEntry(i, 1, function(e)
+      if not current() then return false end
+      local isTree = e.t == "Cypress Tree"
+      if isTree then
+        seenTrees += 1
+        local near = nu and math.abs(e.u - nu) <= K.NEAR and math.abs(e.v - nv) <= K.NEAR
+        if not near and (seenTrees - 1) % stride ~= 0 then return end
+      end
+      local item = BuildCatalog.GetItemByTemplateName(e.t)
+      local part = Instance.new("Part")
+      part.Anchored, part.CanCollide, part.CanQuery, part.CanTouch = true, false, false, false
+      part.Material, part.Transparency = Enum.Material.Neon, 0.35
+      part.Color = isTree and Color3.fromRGB(90, 230, 120) or colour
+      part.Size = isTree and Vector3.new(0.9, 4, 0.9) or Vector3.new(e.w or 3, 3, e.d or 5)
+      part.CFrame = CFrame.new(toWorld(e.u, e.v) + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
+      local category = item and item.category
+      local big = category == "Industrial" or category == "Resources"
+        or (category == "Services" and item.subcategory ~= "Water" and e.t ~= "SolarPanel" and e.t ~= "WindTurbine")
+      if not isTree and big then -- hundreds of water towers / apartments: no label, keeps the preview light
+        local bb = Instance.new("BillboardGui")
+        bb.Size, bb.StudsOffset, bb.AlwaysOnTop, bb.MaxDistance = UDim2.fromOffset(120, 20), Vector3.new(0, 4, 0), true, 250
+        local t = Instance.new("TextLabel")
+        t.Size, t.BackgroundTransparency, t.BackgroundColor3 = UDim2.fromScale(1, 1), 0.3, Color3.new(0, 0, 0)
+        t.TextColor3, t.Font, t.TextScaled = part.Color, Enum.Font.GothamBold, true
+        t.Text = item and item.displayName or e.t
+        t.Parent = bb
+        bb.Parent = part
+      end
+      part.Parent = folder
+      drawn += 1
+      if drawn % 2000 == 0 then task.wait() end
+    end)
+  end
+  local roads = 0
   for _, r in ipairs(plan.roads_new or {}) do
-    local a, b = toWorld(r.from[1], r.from[2]), toWorld(r.to[1], r.to[2])
-    local mid, length = (a + b) / 2, (b - a).Magnitude
-    if length > 0.1 and (r.stage == nil or stage == nil or r.stage == stage) then
-      roadCount += 1
-      local line = Instance.new("Part")
-      line.Anchored, line.CanCollide, line.CanQuery, line.CanTouch = true, false, false, false
-      line.Material = Enum.Material.Neon
-      line.Color = Color3.new(1, 1, 1)
-      line.Transparency = 0.2
-      line.Size = Vector3.new(2, 0.4, length)
-      line.CFrame = CFrame.lookAt(mid + Vector3.new(0, 0.5, 0), b + Vector3.new(0, 0.5, 0))
-      line.Parent = folder
+    if st.sel == 0 or r.stage == nil or r.stage == st.sel then
+      local a, b = toWorld(r.from[1], r.from[2]), toWorld(r.to[1], r.to[2])
+      local length = (b - a).Magnitude
+      if length > 0.1 then
+        local line = Instance.new("Part")
+        line.Anchored, line.CanCollide, line.CanQuery, line.CanTouch = true, false, false, false
+        line.Material, line.Color, line.Transparency = Enum.Material.Neon, Color3.new(1, 1, 1), 0.2
+        line.Size = Vector3.new(2, 0.4, length)
+        line.CFrame = CFrame.lookAt((a + b) / 2 + Vector3.new(0, 0.5, 0), b + Vector3.new(0, 0.5, 0))
+        line.Parent = folder
+        roads += 1
+      end
     end
-  end
-  -- port markers: tall column at the coast point, placed by hand with the game's coast snap
-  for _, m in ipairs(plan.markers or {}) do
-    local pos = toWorld(m.u, m.v)
-    local pole = Instance.new("Part")
-    pole.Anchored, pole.CanCollide, pole.CanQuery, pole.CanTouch = true, false, false, false
-    pole.Material = Enum.Material.Neon
-    pole.Color = m.t == "ContainerTerminal" and Color3.fromRGB(0, 230, 255) or Color3.fromRGB(255, 60, 255)
-    pole.Transparency = 0.3
-    pole.Size = Vector3.new(3, 40, 3)
-    pole.CFrame = CFrame.new(pos + Vector3.new(0, 20, 0))
-    local gui = Instance.new("BillboardGui")
-    gui.Size = UDim2.fromOffset(210, 40)
-    gui.StudsOffset = Vector3.new(0, 24, 0)
-    gui.AlwaysOnTop = true
-    gui.MaxDistance = 3000
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.fromScale(1, 1)
-    label.BackgroundTransparency = 0.3
-    label.BackgroundColor3 = Color3.new(0, 0, 0)
-    label.TextColor3 = pole.Color
-    label.Font = Enum.Font.GothamBold
-    label.TextScaled = true
-    label.Text = ("%s here\nface %s (place by hand)"):format(m.t == "ContainerTerminal" and "Container Port" or "Shipyard Drydock", tostring(m.facing))
-    label.Parent = gui
-    gui.Parent = pole
-    pole.Parent = folder
   end
   folder.Parent = workspace
-  G.BCPlanShown = true
-  status(("preview of %d buildings + %d port markers + %d road guides, total cost $%d%s. BCPlanMode = \"pasang\" builds them.")
-    :format(#entries, #(plan.markers or {}), roadCount, cost,
-      treeStride > 1 and (" (trees: drawing 1 in %d, %d of %d)"):format(treeStride, treeShown, treeTotal) or ""))
-  end)
-  if not okPreview then status("preview error: " .. tostring(errPreview)) end
-  return
+  st.status = ("Preview %s: %d kotak%s, %d garis jalan (putih = tarik manual dulu).")
+    :format(st.sel == 0 and "semua tahap" or ("tahap " .. st.sel), drawn,
+      stride > 1 and (" (pohon 1 dari %d, penuh dalam %d stud dari kamu)"):format(stride, K.NEAR) or "", roads)
+  note(st.status)
 end
 
--- ===== pasang =====
-clearMarks()
-G.BCPlanShown = nil
-local Remotes = RS:WaitForChild("BuildPlacementRemotes")
-local PlaceBatch, RoadPlaced = Remotes:WaitForChild("PlaceBatch"), Remotes:WaitForChild("RoadPlaced")
-local log = { "bc_rencana " .. os.date("%Y-%m-%d %H:%M:%S") .. " | " .. #entries .. " entries" }
-local reply = {}
-local conn = RoadPlaced.OnClientEvent:Connect(function(template, count, _, batchId, ok, reason)
-  if batchId then reply[batchId] = { template = template, count = count, ok = ok, reason = reason } end
-end)
-
-local serial = 0
-local function sendBatch(batch)
-  for attempt = 1, RETRY_LIMIT do
-    serial += 1
-    local id = "bc_rencana:" .. serial
+local function sendBatch(batch, serial)
+  for attempt = 1, K.RETRIES do
+    local id = ("bc_rencana:%s:%d:%d"):format(RUN_ID, serial, attempt)
     PlaceBatch:FireServer(batch, id)
-    local deadline = os.clock() + REPLY_TIMEOUT
+    local deadline = os.clock() + K.REPLY_WAIT
     while not reply[id] and os.clock() < deadline do task.wait(0.05) end
     local r = reply[id]
-    if not r then return false, "no answer from server" end
+    reply[id] = nil
+    if not r then return false, "server tidak menjawab", 0 end
     if r.reason == "Placing too fast, wait a moment" or r.reason == "Still placing the last batch" then
       task.wait(1 + attempt)
     else
-      return r.ok ~= false, tostring(r.reason or ""), r.count
+      local n = r.ok == false and 0 or math.clamp(tonumber(r.count) or #batch, 0, #batch)
+      return r.ok ~= false, tostring(r.reason or ""), n
     end
   end
-  return false, "still too fast after retries"
+  return false, "masih terlalu cepat sesudah coba ulang", 0
 end
 
-local batch, placedOk, failed = {}, 0, 0
-local function flush()
-  if #batch == 0 then return end
-  local ok, reason, count = sendBatch(batch)
-  log[#log + 1] = ("batch of %d: ok=%s count=%s reason=%s"):format(#batch, tostring(ok), tostring(count), reason)
-  -- the server answers e.g. "Placed 12 of 14: This space is occupied": count = how many really went in
-  local placed = ok and math.clamp(tonumber(count) or #batch, 0, #batch) or 0
-  placedOk += placed
-  failed += #batch - placed
-  batch = {}
-  if #log % 10 == 0 then -- long stages (tree fill): progress in bc_rencana_status.txt
-    status(("placing: %d of %d sent, %d accepted, %d failed"):format(placedOk + failed, #entries, placedOk, failed))
+local function place(i)
+  local total = countOf(stages[i])
+  local start = doneOf(i) + 1
+  if start > total then
+    st.status = ("Tahap %d sudah terkirim semua (%d). Tekan ULANG untuk mengirim dari awal."):format(i, total)
+    return
   end
+  clearMarks()
+  note(("PASANG tahap %d mulai dari %d dari %d"):format(i, start, total))
+  local batch, sent, okCount, failCount, serial = {}, start - 1, 0, 0, 0
+  local reasons = {}
+  local function flush()
+    if #batch == 0 then return true end
+    serial += 1
+    local ok, reason, n = sendBatch(batch, serial)
+    okCount += n
+    failCount += #batch - n
+    sent += #batch
+    if #batch - n > 0 and reason ~= "" then reasons[reason] = (reasons[reason] or 0) + (#batch - n) end
+    flog(("tahap %d paket %d: %d entri, diterima %d, ok=%s, %s"):format(i, serial, #batch, n, tostring(ok), reason))
+    setDone(i, sent)
+    batch = {}
+    st.status = ("Tahap %d: terkirim %d/%d, diterima %d, gagal %d"):format(i, sent, total, okCount, failCount)
+    return current() and st.cmd ~= "stop" and st.cmd ~= "tutup"
+  end
+  local finished = eachEntry(i, start, function(e)
+    batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
+    if #batch >= K.BATCH and not flush() then return false end
+  end)
+  if finished then flush() end
+  if st.cmd == "stop" then st.cmd = nil end
+  local top, topN = nil, 0
+  for r, n in pairs(reasons) do if n > topN then top, topN = r, n end end
+  st.status = ("%s tahap %d: terkirim %d/%d, diterima %d, gagal %d%s"):format(sent >= total and "SELESAI" or "BERHENTI",
+    i, sent, total, okCount, failCount, top and ("\nalasan gagal terbanyak: " .. top) or "")
+  note(st.status)
 end
-for _, e in ipairs(entries) do
-  batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
-  if #batch >= BATCH_LIMIT then flush() end
+
+local function init()
+  local RS = game:GetService("ReplicatedStorage")
+  PlotUtil = require(RS:WaitForChild("PlotUtil", 15))
+  BuildCatalog = require(RS:WaitForChild("BuildCatalog", 15))
+  local remotes = RS:WaitForChild("BuildPlacementRemotes", 15)
+  PlaceBatch, RoadPlaced = remotes:WaitForChild("PlaceBatch", 15), remotes:WaitForChild("RoadPlaced", 15)
+  table.insert(conns, RoadPlaced.OnClientEvent:Connect(function(_, count, _, batchId, ok, reason)
+    if batchId then reply[batchId] = { count = count, ok = ok, reason = reason } end
+  end))
+  plot = PlotUtil.GetOwnedPlot(lp.UserId)
+  if not plot then error("plot milikmu tidak ketemu, klaim plot dulu") end
 end
-flush()
-conn:Disconnect()
-pcall(writefile, LOG_FILE, table.concat(log, "\n") .. "\n")
-status(("sent %d, accepted %d, failed %d (details in %s)"):format(#entries, placedOk, failed, LOG_FILE))
+
+task.spawn(function()
+  if not plan then
+    st.status = "Tidak bisa membaca " .. K.PLAN_FILE .. " di workspace executor."
+    return
+  end
+  local ok, err = pcall(init)
+  if not ok then st.status = "GAGAL mulai: " .. tostring(err) return end
+  st.status = ("Siap. %d tahap. Pilih tahap, LIHAT dulu, tarik jalan putihnya, lalu PASANG."):format(#stages)
+  while current() do
+    local cmd = st.cmd
+    if cmd == "tutup" then stopAll() break end
+    if cmd and cmd ~= "stop" and not st.busy then
+      st.cmd = nil
+      if cmd == "sembunyi" then
+        clearMarks()
+        st.status = "Preview disembunyikan."
+      elseif cmd == "ulang" then
+        if st.sel == 0 then
+          st.status = "Pilih satu tahap dulu."
+        else
+          setDone(st.sel, 0)
+          st.status = ("Tahap %d: PASANG berikutnya mulai dari awal lagi."):format(st.sel)
+        end
+      elseif cmd == "pasang" and st.sel == 0 then
+        st.status = "PASANG perlu satu tahap (memakai uang). Pilih tahap 1, 2, atau 3."
+      elseif cmd == "lihat" or cmd == "pasang" then
+        st.busy = true
+        local okRun, errRun = pcall(cmd == "lihat" and preview or place, st.sel)
+        st.busy = false
+        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+      end
+    elseif cmd == "stop" and not st.busy then
+      st.cmd = nil
+    end
+    task.wait(0.2)
+  end
+end)
