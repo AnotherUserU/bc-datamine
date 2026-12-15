@@ -39,6 +39,7 @@ local STATION = {
   ["Municipal Precinct"] = { "polisi", 432, 72 },
   VolunteerFireDepartment = { "pemadam", 216, 36 }, ["Professional Fire Station"] = { "pemadam", 432, 72 },
 }
+local K_NO_TRUCK = 30   -- seconds after a fire starts with no truck sent to it = "PEMADAM TIDAK DATANG"
 local function flat(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2) end
 local function posOf(m)
   local ok, cf = pcall(m.GetPivot, m)
@@ -85,6 +86,20 @@ local function onRoadCount(pts)
   return n
 end
 
+-- recent fire / police dispatches: { pos = targetPosition, at = clock, kind, returnAt }
+local sentTo = {}
+local function busyTrucks(kind)
+  local now, n = workspace:GetServerTimeNow(), 0
+  for _, d in ipairs(sentTo) do if d.kind == kind and (d.returnAt or 0) > now then n += 1 end end
+  return n
+end
+local function dispatchedTo(kind, p, since)
+  for _, d in ipairs(sentTo) do
+    if d.kind == kind and d.at >= since - 1 and d.pos and flat(d.pos, p) <= 15 then return true end
+  end
+  return false
+end
+
 -- 1. every vehicle the server sends
 local Dispatch = RS:WaitForChild("EmergencyRemotes"):WaitForChild("Dispatch")
 table.insert(conns, Dispatch.OnClientEvent:Connect(function(...)
@@ -97,6 +112,9 @@ table.insert(conns, Dispatch.OnClientEvent:Connect(function(...)
       end
       local straight = (#pts >= 2 and typeof(pts[1]) == "Vector3" and typeof(pts[#pts]) == "Vector3") and flat(pts[1], pts[#pts]) or -1
       local travel = (tonumber(payload.returnAt) or 0) - (tonumber(payload.startTime) or 0)
+      sentTo[#sentTo + 1] = { kind = tostring(payload.kind), at = os.clock(), returnAt = tonumber(payload.returnAt),
+        pos = typeof(payload.targetPosition) == "Vector3" and payload.targetPosition or (typeof(pts[#pts]) == "Vector3" and pts[#pts] or nil) }
+      if #sentTo > 200 then table.remove(sentTo, 1) end
       out(("KIRIM %s: mobil %s, target %s, onRoads=%s, rute %d titik panjang %.0f (lurus %.0f), di jalan %d/%d, kecepatan %s, kerja %ss, pulang setelah %.0fs, milik %s"):format(
         tostring(payload.kind), tostring(payload.vehicle), tostring(payload.target), tostring(payload.onRoads), #pts, len, straight,
         onRoadCount(pts), #pts, tostring(payload.speed), tostring(payload.workSeconds), travel,
@@ -116,9 +134,23 @@ local function check(m)
   local fire = m:GetAttribute("OnFire") == true and m:GetAttribute("Destroyed") ~= true
   if fire and not s.fire then
     s.fire = os.clock()
-    out(("API mulai: %s di (%.0f, %.0f) | pemadam terdekat: %s"):format(t, p and p.X or 0, p and p.Z or 0, p and nearestStation("pemadam", p) or "?"))
+    local near = p and nearestStation("pemadam", p) or "?"
+    out(("API mulai: %s di (%.0f, %.0f) | pemadam terdekat: %s"):format(t, p and p.X or 0, p and p.Z or 0, near))
+    if near:find("DI LUAR", 1, true) or near == "tidak ada stasiun" then
+      out(("PEMADAM TIDAK TERJANGKAU: %s di (%.0f, %.0f): %s"):format(t, p and p.X or 0, p and p.Z or 0, near))
+    end
+    local started = s.fire
+    task.delay(K_NO_TRUCK, function()
+      if not alive or s.fire ~= started or not p then return end
+      if not dispatchedTo("fire", p, started) and m:GetAttribute("Firefighting") == nil then
+        out(("PEMADAM TIDAK DATANG: %s di (%.0f, %.0f), %d dtk sejak api, truk pemadam sedang bertugas %d | %s"):format(
+          t, p.X, p.Z, K_NO_TRUCK, busyTrucks("fire"), nearestStation("pemadam", p)))
+      end
+    end)
   elseif not fire and s.fire then
-    out(("API %s: %s setelah %.0f dtk"):format(m:GetAttribute("Destroyed") == true and "HANCUR" or "PADAM", t, os.clock() - s.fire))
+    local gone = m:GetAttribute("Destroyed") == true
+    out(("API %s: %s setelah %.0f dtk%s"):format(gone and "HANCUR" or "PADAM", t, os.clock() - s.fire,
+      gone and not s.fighting and " (HANCUR tanpa dipadamkan: pemadam tidak sampai)" or ""))
     s.fire = nil
   end
   if m:GetAttribute("Firefighting") ~= nil and s.fire and not s.fighting then
