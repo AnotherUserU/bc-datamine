@@ -217,6 +217,12 @@ local function stopAll()
   pcall(function() gui:Destroy() end)
 end
 G.BC_RENCANA = { stop = stopAll }
+-- diagnosa pemadam & polisi ikut jalan (read only, log bc_dispatch_log.txt; auto-reload sesudah rejoin)
+if not G.BC_DISPATCHPROBE then
+  task.spawn(function()
+    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/dispatchprobe.lua"))() end)
+  end)
+end
 
 -- panel loop: only reads st
 task.spawn(function()

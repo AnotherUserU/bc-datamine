@@ -1,60 +1,147 @@
--- Build and Conquer: DISPATCH PROBE (READ ONLY). Logs every fire/police vehicle the server sends
--- (EmergencyRemotes.Dispatch): vehicle, kind, number of route points, route length vs straight distance, and
--- whether every route point lies on a road. Answers: do fire trucks drive along roads, or straight?
--- Log: bc_dispatch_log.txt (Potassium workspace). Run once; it keeps listening until you rejoin.
+-- Build and Conquer: DIAGNOSA PEMADAM & POLISI (READ ONLY). INTERNAL (Potassium). Ikut auto-reload sesudah rejoin.
+-- Log bc_dispatch_log.txt (workspace):
+--   KIRIM   : tiap mobil yang dikirim server (EmergencyRemotes.Dispatch): jenis, mobil, target, onRoads, rute
+--             (titik, panjang vs garis lurus, berapa titik di atas jalan), kecepatan, waktu kerja
+--   API     : bangunanmu mulai terbakar (atribut OnFire), stasiun pemadam terdekat (jarak, radius dengan level,
+--             level funding), lalu PADAM / HANCUR dan berapa detik
+--   KRIMINAL: kejadian polisi (CrimeIncident) dengan kantor polisi terdekat, lalu SELESAI
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
-if G.BC_DISPATCHPROBE then pcall(function() G.BC_DISPATCHPROBE:Disconnect() end) end
+-- auto rejoin: daftar + util.lua (sama dengan script BC lain)
+G.BC_RELOAD = G.BC_RELOAD or {}
+G.BC_RELOAD["dispatchprobe.lua"] = true
+if not G.BC_UTIL and not G.BC_UTIL_LOADING then
+  G.BC_UTIL_LOADING = true
+  task.spawn(function()
+    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/util.lua"))() end)
+    G.BC_UTIL_LOADING = nil
+  end)
+end
+if G.BC_DISPATCHPROBE then pcall(G.BC_DISPATCHPROBE.stop) G.BC_DISPATCHPROBE = nil end
+local alive, conns = true, {}
+G.BC_DISPATCHPROBE = { stop = function()
+  alive = false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+end }
+
 local RS = game:GetService("ReplicatedStorage")
+local lp = game:GetService("Players").LocalPlayer
 local OUT = "bc_dispatch_log.txt"
 local function out(line)
-  local text = os.date("%H:%M:%S ") .. line .. "\n"
+  local text = os.date("%m-%d %H:%M:%S ") .. line .. "\n"
   if not pcall(appendfile, OUT, text) then pcall(writefile, OUT, text) end
 end
+local Placed = workspace:WaitForChild("PlacedRoads")
 
--- road strips of every placed road segment (any owner), from the model bounds
-local function roadBoxes()
-  local list = {}
-  for _, m in ipairs(workspace:WaitForChild("PlacedRoads"):GetChildren()) do
+-- stations: template -> kind, base radius, radius per funding level (BuildCatalog)
+local STATION = {
+  ["Sheriff's Office"] = { "polisi", 180, 30 }, ["Sheriff's Office2"] = { "polisi", 180, 30 },
+  ["Municipal Precinct"] = { "polisi", 432, 72 },
+  VolunteerFireDepartment = { "pemadam", 216, 36 }, ["Professional Fire Station"] = { "pemadam", 432, 72 },
+}
+local function flat(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2) end
+local function posOf(m)
+  local ok, cf = pcall(m.GetPivot, m)
+  return ok and cf.Position or nil
+end
+local function nearestStation(kind, p)
+  local best, bestD = nil, math.huge
+  for _, m in ipairs(Placed:GetChildren()) do
+    local s = STATION[m:GetAttribute("RoadTemplateName") or ""]
+    if s and s[1] == kind and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local q = posOf(m)
+      if q then
+        local d = flat(p, q)
+        if d < bestD then best, bestD = m, d end
+      end
+    end
+  end
+  if not best then return "tidak ada stasiun" end
+  local s = STATION[best:GetAttribute("RoadTemplateName")]
+  local lvl = math.floor(tonumber(best:GetAttribute("FundingLevel")) or 0)
+  local radius = s[2] + lvl * s[3]
+  return ("%s level %d, jarak %.0f, radius %d (%s)"):format(best:GetAttribute("RoadTemplateName"), lvl, bestD, radius,
+    bestD <= radius and "DALAM jangkauan" or "DI LUAR jangkauan")
+end
+
+-- road strips (any owner) to see whether a route runs on roads
+local function onRoadCount(pts)
+  local boxes = {}
+  for _, m in ipairs(Placed:GetChildren()) do
     if m:IsA("Model") and m:GetAttribute("RoadSegment") ~= nil then
       local ok, cf, size = pcall(function() return m:GetBoundingBox() end)
-      if ok then list[#list + 1] = { cf = cf, half = size / 2 + Vector3.new(1.5, 50, 1.5) } end
+      if ok then boxes[#boxes + 1] = { cf = cf, half = size / 2 + Vector3.new(1.5, 50, 1.5) } end
     end
   end
-  return list
-end
-local function onRoad(boxes, p)
-  for _, b in ipairs(boxes) do
-    local l = b.cf:PointToObjectSpace(p)
-    if math.abs(l.X) <= b.half.X and math.abs(l.Z) <= b.half.Z then return true end
+  local n = 0
+  for _, p in ipairs(pts) do
+    if typeof(p) == "Vector3" then
+      for _, b in ipairs(boxes) do
+        local l = b.cf:PointToObjectSpace(p)
+        if math.abs(l.X) <= b.half.X and math.abs(l.Z) <= b.half.Z then n += 1 break end
+      end
+    end
   end
-  return false
+  return n
 end
 
+-- 1. every vehicle the server sends
 local Dispatch = RS:WaitForChild("EmergencyRemotes"):WaitForChild("Dispatch")
-out("probe aktif, menunggu kiriman mobil pemadam/polisi")
-G.BC_DISPATCHPROBE = Dispatch.OnClientEvent:Connect(function(...)
-  local args = { ... }
-  for ai, payload in ipairs(args) do
-    if type(payload) == "table" then
-      local keys = {}
-      for k, v in pairs(payload) do
-        if type(v) ~= "table" then keys[#keys + 1] = tostring(k) .. "=" .. tostring(v) else keys[#keys + 1] = tostring(k) .. "=[tabel]" end
+table.insert(conns, Dispatch.OnClientEvent:Connect(function(...)
+  for _, payload in ipairs({ ... }) do
+    if type(payload) == "table" and payload.kind then
+      local pts = type(payload.points) == "table" and payload.points or {}
+      local len = 0
+      for k = 2, #pts do
+        if typeof(pts[k]) == "Vector3" and typeof(pts[k - 1]) == "Vector3" then len += (pts[k] - pts[k - 1]).Magnitude end
       end
-      out(("arg%d: %s"):format(ai, table.concat(keys, " ")))
-      local pts = payload.points
-      if type(pts) == "table" and #pts >= 2 then
-        local boxes, len, on = roadBoxes(), 0, 0
-        for i, p in ipairs(pts) do
-          if typeof(p) == "Vector3" then
-            if i > 1 and typeof(pts[i - 1]) == "Vector3" then len += (p - pts[i - 1]).Magnitude end
-            if onRoad(boxes, p) then on += 1 end
-          end
-        end
-        local a, z = pts[1], pts[#pts]
-        local straight = (typeof(a) == "Vector3" and typeof(z) == "Vector3") and (Vector3.new(z.X, 0, z.Z) - Vector3.new(a.X, 0, a.Z)).Magnitude or -1
-        out(("  rute: %d titik, panjang %.0f, garis lurus %.0f, titik di jalan %d/%d"):format(#pts, len, straight, on, #pts))
-      end
+      local straight = (#pts >= 2 and typeof(pts[1]) == "Vector3" and typeof(pts[#pts]) == "Vector3") and flat(pts[1], pts[#pts]) or -1
+      local travel = (tonumber(payload.returnAt) or 0) - (tonumber(payload.startTime) or 0)
+      out(("KIRIM %s: mobil %s, target %s, onRoads=%s, rute %d titik panjang %.0f (lurus %.0f), di jalan %d/%d, kecepatan %s, kerja %ss, pulang setelah %.0fs, milik %s"):format(
+        tostring(payload.kind), tostring(payload.vehicle), tostring(payload.target), tostring(payload.onRoads), #pts, len, straight,
+        onRoadCount(pts), #pts, tostring(payload.speed), tostring(payload.workSeconds), travel,
+        tostring(payload.ownerUserId) == tostring(lp.UserId) and "kamu" or tostring(payload.ownerUserId)))
     end
   end
-end)
+end))
+
+-- 2. fires and crime on your own buildings
+local state = setmetatable({}, { __mode = "k" })   -- model -> { fire = startClock, crime = startClock }
+local function check(m)
+  if not alive or m:GetAttribute("PlacementOwnerUserId") ~= lp.UserId then return end
+  local s = state[m] or {}
+  state[m] = s
+  local t = m:GetAttribute("RoadTemplateName") or m.Name
+  local p = posOf(m)
+  local fire = m:GetAttribute("OnFire") == true and m:GetAttribute("Destroyed") ~= true
+  if fire and not s.fire then
+    s.fire = os.clock()
+    out(("API mulai: %s di (%.0f, %.0f) | pemadam terdekat: %s"):format(t, p and p.X or 0, p and p.Z or 0, p and nearestStation("pemadam", p) or "?"))
+  elseif not fire and s.fire then
+    out(("API %s: %s setelah %.0f dtk"):format(m:GetAttribute("Destroyed") == true and "HANCUR" or "PADAM", t, os.clock() - s.fire))
+    s.fire = nil
+  end
+  if m:GetAttribute("Firefighting") ~= nil and s.fire and not s.fighting then
+    s.fighting = true
+    out(("API dipadamkan mulai: %s, %.0f dtk sejak api (Firefighting=%s)"):format(t, os.clock() - s.fire, tostring(m:GetAttribute("Firefighting"))))
+  elseif not s.fire then
+    s.fighting = nil
+  end
+  local crime = m:GetAttribute("CrimeIncident")
+  if type(crime) == "string" and not s.crime then
+    s.crime = os.clock()
+    out(("KRIMINAL mulai: %s di %s | polisi terdekat: %s"):format(crime, t, p and nearestStation("polisi", p) or "?"))
+  elseif type(crime) ~= "string" and s.crime then
+    out(("KRIMINAL selesai: %s setelah %.0f dtk"):format(t, os.clock() - s.crime))
+    s.crime = nil
+  end
+end
+local WATCH = { OnFire = true, CrimeIncident = true, Destroyed = true, Firefighting = true }
+local function watch(m)
+  if not m:IsA("Model") then return end
+  table.insert(conns, m.AttributeChanged:Connect(function(name) if WATCH[name] then pcall(check, m) end end))
+  pcall(check, m)
+end
+for _, m in ipairs(Placed:GetChildren()) do watch(m) end
+table.insert(conns, Placed.ChildAdded:Connect(watch))
+out("diagnosa pemadam & polisi aktif")
