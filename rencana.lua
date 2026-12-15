@@ -379,6 +379,9 @@ local sendBatchRaw
 local function sendBatch(batch, serial, depth)
   depth = depth or 0
   local ok, reason, n = sendBatchRaw(batch, serial)
+  if n < #batch then
+    for _, it in ipairs(batch) do it.why = (reason ~= "" and reason) or "ditolak tanpa alasan" end
+  end
   if n == 0 and #batch > 1 and depth < 7 and reason ~= "server tidak menjawab" and not tostring(reason):find("occupied") then
     -- the server refused the whole batch for one bad spot: try each half on its own
     local half = math.floor(#batch / 2)
@@ -423,6 +426,7 @@ local function modelUV(m)
 end
 -- spots whose building was placed a little to the side (GESER) count as done: "t:u2:v2" (half-stud keys)
 K.NUDGE_FILE = "bc_rencana_geser.json"
+local failWhy = {}   -- spot key -> last refusal reason the server gave for the batch that held it
 local nudged = {}
 pcall(function()
   local d = Http:JSONDecode(readfile(K.NUDGE_FILE))
@@ -701,6 +705,7 @@ end
 -- road pieces that failed = red lines. List written to bc_rencana_gagal.txt (template, u, v).
 K.FAIL_FILE = "bc_rencana_gagal.txt"
 K.FAIL_DRAW_MAX = 4000
+K.FAIL_LOG_MAX = 400       -- failed spots written one by one into the log
 local function markFailed(i)
   clearMarks()
   local stands = standingCheck()
@@ -711,7 +716,12 @@ local function markFailed(i)
     if stands(e) then return end
     missing += 1
     kinds[e.t] = (kinds[e.t] or 0) + 1
-    lines[#lines + 1] = ("%s\t%.1f\t%.1f"):format(e.t, e.u, e.v)
+    local w = toWorld(e.u, e.v)
+    local why = failWhy[spotKey(e)] or "belum pernah dikirim / tidak ada alasan"
+    lines[#lines + 1] = ("%s\t%.1f\t%.1f\tdunia %.1f,%.1f\t%s"):format(e.t, e.u, e.v, w.X, w.Z, why)
+    if missing <= K.FAIL_LOG_MAX then
+      flog(("gagal tahap %d: %s di rencana (%.1f, %.1f) dunia (%.1f, %.1f): %s"):format(i, e.t, e.u, e.v, w.X, w.Z, why))
+    end
     if drawn >= K.FAIL_DRAW_MAX then return end
     local isTree = e.t == "Cypress Tree"
     local part = Instance.new("Part")
@@ -1170,7 +1180,9 @@ local function nudgePass(i)
     if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
     for _, o in ipairs(K.NUDGE_OFFSETS) do
       serial += 1
-      local _, _, n = sendBatch({ { t = e.t, p = toWorld(e.u + o[1], e.v + o[2]), r = e.r or 0 } }, serial, 99)
+      local item = { t = e.t, p = toWorld(e.u + o[1], e.v + o[2]), r = e.r or 0 }
+      local _, _, n = sendBatch({ item }, serial, 99)
+      if n == 0 and item.why then failWhy[spotKey(e)] = "geser juga ditolak: " .. item.why end
       if n > 0 then
         okN += 1
         nudged[spotKey(e)] = true
@@ -1315,6 +1327,9 @@ function place(i, pass)
     c.fail += #batch - n
     sent += #batch
     if #batch - n > 0 and reason ~= "" then reasons[reason] = (reasons[reason] or 0) + (#batch - n) end
+    for _, it in ipairs(batch) do
+      if it.why and it.key then failWhy[it.key] = it.why end
+    end
     flog(("tahap %d paket %d: %d entri, diterima %d, ok=%s, %s"):format(i, serial, #batch, n, tostring(ok), reason))
     setDone(i, sent)
     batch = {}
@@ -1341,7 +1356,7 @@ function place(i, pass)
       if #pending >= K.MOVE_BURST and not flushMoves() then return false end
       return -- moved (or tried): never buy a new one for this spot
     end
-    batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
+    batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0, key = spotKey(e) }
     if #batch >= K.BATCH and not flush() then return false end
   end)
   flushMoves() -- moves already sent still count, even after STOP
