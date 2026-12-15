@@ -170,6 +170,8 @@ local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang
 y += 32
 local ignoreBtn = button(10, y, W - 20, "ABAIKAN YANG GAGAL di tahap ini (memang tidak bisa)", Color3.fromRGB(90, 90, 100))
 y += 32
+local fundBtn = button(10, y, W - 20, "UPGRADE semua POLISI & PEMADAM ke level maks (hitung dulu)", Color3.fromRGB(40, 90, 160))
+y += 32
 local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
 y += 32
 local statusLbl = label(y, 58, 12)
@@ -196,6 +198,7 @@ table.insert(conns, cleanBtn.MouseButton1Click:Connect(clicked("bersihkan")))
 table.insert(conns, allBtn.MouseButton1Click:Connect(clicked("pasangsemua")))
 table.insert(conns, treesBtn.MouseButton1Click:Connect(clicked("hapuspohon")))
 table.insert(conns, ignoreBtn.MouseButton1Click:Connect(clicked("abaikan")))
+table.insert(conns, fundBtn.MouseButton1Click:Connect(clicked("upgrade")))
 -- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
 table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
 table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
@@ -1389,6 +1392,66 @@ local function fastPlace(i, start)
   note(st.status)
 end
 
+-- UPGRADE POLISI & PEMADAM: every police / fire station of yours to the top funding level (the game's Funding
+-- window "+": ServiceFundingRemotes.SetFunding(building, level)). Count + extra upkeep first, run on a second press.
+local pendingFund = nil
+local function fundingCommand()
+  local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("ServiceFundingRemotes")
+  local set = remotes and remotes:FindFirstChild("SetFunding")
+  if not set then st.status = "Remote ServiceFundingRemotes.SetFunding tidak ketemu." return end
+  if pendingFund and os.clock() - pendingFund.at <= K.CONFIRM_SECONDS then
+    local list = pendingFund.list
+    pendingFund = nil
+    local done, n = 0, 0
+    for _, it in ipairs(list) do
+      if not current() or st.cmd == "stop" then break end
+      n += 1
+      pcall(set.FireServer, set, it.m, it.max)
+      local t0 = os.clock()
+      while (tonumber(it.m:GetAttribute("FundingLevel")) or 0) < it.max and os.clock() - t0 < 3 do task.wait(0.1) end
+      if (tonumber(it.m:GetAttribute("FundingLevel")) or 0) >= it.max then done += 1 end
+      st.status = ("Upgrade polisi & pemadam: %d/%d, sudah maks %d"):format(n, #list, done)
+      task.wait(0.25)   -- remote cooldown 0.2 s
+    end
+    if st.cmd == "stop" then st.cmd = nil end
+    st.status = ("Upgrade selesai: %d dari %d stasiun di level maksimal%s."):format(done, #list,
+      done < #list and " (sisanya ditolak: uang kurang?)" or "")
+    note(st.status)
+    return
+  end
+  local list, extra, kinds = {}, 0, {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = m:GetAttribute("RoadTemplateName")
+    if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local item = BuildCatalog.GetItemByTemplateName(t)
+      local f = item and item.funding
+      if f and (item.fireRadius or item.policeRadius) and m:GetAttribute("UnderConstruction") ~= true then
+        local now = math.floor(tonumber(m:GetAttribute("FundingLevel")) or 0)
+        local max = tonumber(f.maxLevel) or 0
+        if now < max then
+          list[#list + 1] = { m = m, max = max }
+          extra += (max - now) * (tonumber(f.upkeepPerLevel) or 0)
+          local name = item.displayName or t
+          kinds[name] = (kinds[name] or 0) + 1
+        end
+      end
+    end
+  end
+  if #list == 0 then
+    pendingFund = nil
+    st.status = "Semua kantor polisi dan pemadammu sudah di level maksimal."
+    return
+  end
+  local parts = {}
+  for k, n in pairs(kinds) do parts[#parts + 1] = ("%s %d"):format(k, n) end
+  table.sort(parts)
+  pendingFund = { list = list, at = os.clock() }
+  st.status = ("%d stasiun akan di-upgrade ke level maksimal: biaya perawatan naik $%s per payday. Tekan lagi dalam %d detik.\n%s"):format(
+    #list, tostring(math.floor(extra)), K.CONFIRM_SECONDS, table.concat(parts, ", "))
+  note(st.status)
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
@@ -1908,6 +1971,11 @@ task.spawn(function()
           st.busy = false
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
+      elseif cmd == "upgrade" then
+        st.busy = true
+        local okRun, errRun = pcall(fundingCommand)
+        st.busy = false
+        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
       elseif cmd == "abaikan" then
         if st.sel == 0 then
           st.status = "Pilih satu tahap dulu."
