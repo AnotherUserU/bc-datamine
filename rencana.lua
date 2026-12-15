@@ -1295,25 +1295,31 @@ local function fastPlace(i, start)
     local seen0 = seen
     local function outstanding() return sentN - (seen - seen0) - lost end
     local function pump()
+      local resend, done = {}, {}
       for id, b in pairs(inflight) do
         local r = reply[id]
         if r then
           reply[id] = nil
-          inflight[id] = nil
+          done[#done + 1] = id
           local why = tostring(r.reason or "")
           if why:find("too fast", 1, true) or why:find("last batch", 1, true) then
-            window = math.max(K.FAST_MIN, math.floor(window / 2))
-            sentN -= #b.items
-            task.wait(1)
-            serial += 1
-            local nid = ("bc_rencana:%s:c%d:%d"):format(RUN_ID, serial, math.random(0, 1e6))
-            PlaceBatch:FireServer(b.items, nid)
-            inflight[nid] = b
-            sentN += #b.items
+            resend[#resend + 1] = b
           elseif r.ok == false or (tonumber(r.count) or #b.items) < #b.items then
             lost += #b.items - (r.ok == false and 0 or math.clamp(tonumber(r.count) or 0, 0, #b.items))
             for _, it in ipairs(b.items) do if it.key then failWhy[it.key] = why end end
           end
+        end
+      end
+      -- change the table only after walking it (adding keys during pairs = "invalid key to 'next'")
+      for _, id in ipairs(done) do inflight[id] = nil end
+      if #resend > 0 then
+        window = math.max(K.FAST_MIN, math.floor(window / 2))
+        task.wait(1)
+        for _, b in ipairs(resend) do
+          serial += 1
+          local nid = ("bc_rencana:%s:c%d:%d"):format(RUN_ID, serial, math.random(0, 1e6))
+          PlaceBatch:FireServer(b.items, nid)
+          inflight[nid] = b
         end
       end
       if seen ~= lastSeen then
