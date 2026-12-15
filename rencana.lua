@@ -164,7 +164,7 @@ local solarBtn = button(10, y, W - 20, "HAPUS SOLAR LAMA di luar rencana (hitung
 y += 32
 local cleanBtn = button(10, y, W - 20, "BERSIHKAN: hapus SEMUA yang tidak ada di rencana (hitung dulu)", Color3.fromRGB(160, 30, 30))
 y += 32
-local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (1 sampai 5)", Color3.fromRGB(40, 130, 70))
+local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (pohon dilewati)", Color3.fromRGB(40, 130, 70))
 y += 32
 local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang lagi di tahap 4)", Color3.fromRGB(120, 50, 50))
 y += 32
@@ -1207,18 +1207,23 @@ K.NUDGE_KINDS = { SolarPanel = true, WindTurbine = true, ["Cypress Tree"] = true
 K.NUDGE_OFFSETS = { { 0, 1.3 }, { 0, -1.3 }, { 2.2, 0 }, { -2.2, 0 }, { 0, 2.6 }, { 0, -2.6 }, { 2.2, 1.3 }, { -2.2, -1.3 },
   { 4.4, 0 }, { -4.4, 0 }, { 0, 3.9 }, { 0, -3.9 } }
 K.NUDGE_MAX = 400          -- items per press (one try = one request)
+-- buildings beside a road: only along the road (plan rows run east-west = u), so the road stays within reach
+K.NUDGE_ALONG = { { 1, 0 }, { -1, 0 }, { 2, 0 }, { -2, 0 }, { 3, 0 }, { -3, 0 }, { 4, 0 }, { -4, 0 } }
+local steelOf, steelHeld, waitSteel   -- defined below (used by place and GESER)
 local function nudgePass(i)
   local stands = standingCheck()
   local todo = {}
   eachEntry(i, 1, function(e)
-    if K.NUDGE_KINDS[e.t] and not stands(e) and #todo < K.NUDGE_MAX then todo[#todo + 1] = e end
+    local why = failWhy[spotKey(e)] or ""
+    if not stands(e) and #todo < K.NUDGE_MAX and not why:lower():find("steel", 1, true)
+      and not why:find("limit reached", 1, true) then todo[#todo + 1] = e end
   end)
   if #todo == 0 then return 0, 0 end
   note(("GESER tahap %d: %d titik gagal dicoba digeser sedikit"):format(i, #todo))
   local okN, serial = 0, 900000 + math.random(0, 9999) * 10
   for k, e in ipairs(todo) do
     if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
-    for _, o in ipairs(K.NUDGE_OFFSETS) do
+    for _, o in ipairs(K.NUDGE_KINDS[e.t] and K.NUDGE_OFFSETS or K.NUDGE_ALONG) do
       serial += 1
       local item = { t = e.t, p = toWorld(e.u + o[1], e.v + o[2]), r = e.r or 0 }
       local _, _, n = sendBatch({ item }, serial, 99)
@@ -1524,12 +1529,41 @@ local function dragPlace(i, start)
   note(st.status)
 end
 
+-- steel per template (BuildCatalog.GetSteelCost) and what you hold (player attribute SteelAvailable, as the build menu)
+local steelCache = {}
+function steelOf(t)
+  local c = steelCache[t]
+  if c == nil then
+    c = 0
+    local item = BuildCatalog.GetItemByTemplateName(t)
+    if item and type(BuildCatalog.GetSteelCost) == "function" then
+      local ok, n = pcall(BuildCatalog.GetSteelCost, item)
+      c = ok and tonumber(n) or 0
+    end
+    steelCache[t] = c
+  end
+  return c
+end
+function steelHeld() return math.floor(tonumber(lp:GetAttribute("SteelAvailable")) or 0) end
+function waitSteel(need, i)
+  local t0, noted = os.clock(), false
+  while steelHeld() < need do
+    if not current() or st.cmd == "stop" or st.cmd == "tutup" then return false end
+    if not noted then note(("Tahap %d menunggu baja: butuh %d, punya %d"):format(i, need, steelHeld())) noted = true end
+    st.status = ("Tahap %d MENUNGGU BAJA: butuh %d, punya %d (%.0f dtk). STOP untuk berhenti."):format(i, need, steelHeld(), os.clock() - t0)
+    task.wait(2)
+  end
+  return true
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
   for i = 1, #stages do
     if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
-    if doneOf(i) < countOf(stages[i]) then
+    if stages[i].files then
+      note(("PASANG SEMUA: tahap %d (pohon) dilewati (city limit); pasang sendiri kalau mau"):format(i))
+    elseif doneOf(i) < countOf(stages[i]) then
       note(("PASANG SEMUA: tahap %d dari %d"):format(i, #stages))
       st.sel = i
       place(i)
@@ -1618,8 +1652,10 @@ function place(i, pass)
     show()
     return keepGoing()
   end
+  local batchSteel = 0
   local function flush()
     if not flushMoves() then return false end
+    batchSteel = 0
     if #batch == 0 then return true end
     serial += 1
     local ok, reason, n = sendBatch(batch, serial)
@@ -1661,6 +1697,15 @@ function place(i, pass)
       pending[#pending + 1] = { rec = rec, e = e, n = n, list = list }
       if #pending >= K.MOVE_BURST and not flushMoves() then return false end
       return -- moved (or tried): never buy a new one for this spot
+    end
+    -- steel: never send more than you hold; when the next building needs more, send what is queued and wait
+    local need = steelOf(e.t)
+    if need > 0 then
+      if need > steelHeld() - batchSteel then
+        if #batch > 0 and not flush() then return false end
+        if not waitSteel(need, i) then return false end
+      end
+      batchSteel += need
     end
     batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0, key = spotKey(e) }
     if #batch >= K.BATCH and not flush() then return false end
