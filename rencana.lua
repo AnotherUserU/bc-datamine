@@ -791,6 +791,11 @@ K.FAIL_LOG_MAX = 400       -- failed spots written one by one into the log
 local function markFailed(i)
   clearMarks()
   local stands = standingCheck()
+  -- services stage: spots left over once nobody is unserved are simply not needed, not failures
+  if tostring(stages[i].name or ""):find("Layanan", 1, true) and unsupported() <= 0 then
+    local base = stands
+    stands = function() return true end
+  end
   local folder = Instance.new("Folder")
   folder.Name = K.FOLDER
   local missing, kinds, lines, drawn = 0, {}, {}, 0
