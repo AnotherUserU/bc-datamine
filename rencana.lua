@@ -1287,14 +1287,23 @@ local function fastPlace(i, start)
   local folder = workspace:FindFirstChild("PlacedRoads")
   local seen, conn = 0, nil
   conn = folder.ChildAdded:Connect(function(m)
-    task.defer(function()
-      if m:GetAttribute("PlacementOwnerUserId") == lp.UserId then seen += 1 end
+    -- the server may set the owner attribute a moment after the model appears: look for up to 2 s
+    task.spawn(function()
+      for _ = 1, 20 do
+        local owner = m:GetAttribute("PlacementOwnerUserId")
+        if owner ~= nil then
+          if owner == lp.UserId then seen += 1 end
+          return
+        end
+        task.wait(0.1)
+      end
     end)
   end)
   local window, total = K.FAST_START, countOf(stages[i])
   local function keepGoing() return current() and st.cmd ~= "stop" and st.cmd ~= "tutup" end
   local function run(list, label)
     local sentN, lost, lastSeen, lastAt, inflight, serial = 0, 0, seen, os.clock(), {}, 0
+    local lastLog = 0
     local seen0 = seen
     local function outstanding() return sentN - (seen - seen0) - lost end
     local function pump()
@@ -1351,6 +1360,10 @@ local function fastPlace(i, start)
       pump()
       st.status = ("Tahap %d CEPAT (%s): dikirim %d, muncul %d, di jalan %d (batas %d)"):format(i, label, sentN, seen - seen0,
         math.max(outstanding(), 0), window)
+      if os.clock() - (lastLog or 0) > 30 then   -- progress in the log every 30 s
+        lastLog = os.clock()
+        flog(st.status .. (", hilang %d"):format(lost))
+      end
     end
     for _, e in ipairs(list) do
       if not keepGoing() then break end
