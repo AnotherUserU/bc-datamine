@@ -1611,6 +1611,54 @@ function waitSteel(need, i)
   return true
 end
 
+-- stages with a demolition list (plan["<group>_bongkar"] = {t,u,v}): those buildings go first, after a count and a
+-- second PASANG within CONFIRM_SECONDS (they are homes and shops of yours)
+local pendingBongkar = nil
+local function bongkarFirst(i)
+  local g = (stages[i].groups or {})[1]
+  local rm = g and plan[g .. "_bongkar"]
+  if type(rm) ~= "table" or #rm == 0 then return true end
+  local want = {}
+  for _, e in ipairs(rm) do
+    want[("%s:%d:%d"):format(e.t, math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5))] = true
+  end
+  local list, homes, kinds = {}, 0, {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = m:GetAttribute("RoadTemplateName")
+    if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local u, v = modelUV(m)
+      local hu, hv, hit = math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5), false
+      for du = -2, 2 do
+        for dv = -2, 2 do
+          if want[("%s:%d:%d"):format(t, hu + du, hv + dv)] then hit = true end
+        end
+      end
+      if hit then
+        list[#list + 1] = m
+        kinds[t] = (kinds[t] or 0) + 1
+      end
+    end
+  end
+  if #list == 0 then return true end
+  if pendingBongkar and pendingBongkar.stage == i and os.clock() - pendingBongkar.at <= K.CONFIRM_SECONDS then
+    pendingBongkar = nil
+    note(("Tahap %d: membongkar %d bangunan dulu"):format(i, #list))
+    local gone, left = deleteRoads(list, "bongkar tahap " .. i)
+    note(("Tahap %d: dibongkar %d%s"):format(i, gone, left > 0 and (", %d gagal"):format(left) or ""))
+    return true
+  end
+  local parts = {}
+  for t, n in pairs(kinds) do parts[#parts + 1] = ("%s %d"):format(t, n) end
+  table.sort(parts)
+  pendingBongkar = { stage = i, at = os.clock() }
+  st.status = ("Tahap %d perlu membongkar %d bangunan dulu (tidak bisa dibatalkan). Tekan PASANG lagi dalam %d detik.\n%s"):format(
+    i, #list, K.CONFIRM_SECONDS, table.concat(parts, ", ", 1, math.min(#parts, 10)))
+  note(st.status)
+  flog("bongkar rincian: " .. table.concat(parts, ", "))
+  return false
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
@@ -1622,6 +1670,12 @@ local function placeAll()
       note(("PASANG SEMUA: tahap %d dari %d"):format(i, #stages))
       st.sel = i
       place(i)
+      if st.waitConfirm then
+        -- this stage must demolish first: stop here so the count stays on screen for the second PASANG
+        st.waitConfirm = nil
+        note(("PASANG SEMUA berhenti di tahap %d: tekan PASANG (tahap %d) sekali lagi untuk membongkar dan lanjut"):format(i, i))
+        return
+      end
       pcall(nudgePass, i)
       pcall(markFailed, i)
     end
@@ -1642,6 +1696,7 @@ function place(i, pass)
   end
   clearMarks()
   if stages[i].files then return dragPlace(i, start) end   -- tree stage: like the game's drag
+  if pass == 1 and not bongkarFirst(i) then st.waitConfirm = true return end   -- waits for the second PASANG
   if not layRoads(i) then return end
   local spare, already, own = {}, {}, 0
   -- services stage: moving a Water Tower adds no capacity, so never move, always build new
@@ -2193,8 +2248,10 @@ task.spawn(function()
       elseif cmd == "lihat" or cmd == "pasang" then
         st.busy = true
         local okRun, errRun = pcall(cmd == "lihat" and preview or place, st.sel)
-        if okRun and cmd == "pasang" and current() and st.cmd == nil then pcall(nudgePass, st.sel) end
-        if okRun and cmd == "pasang" and current() then
+        local waiting = st.waitConfirm
+        st.waitConfirm = nil
+        if okRun and cmd == "pasang" and current() and st.cmd == nil and not waiting then pcall(nudgePass, st.sel) end
+        if okRun and cmd == "pasang" and current() and not waiting then
           local summary = st.status
           local okM, errM = pcall(markFailed, st.sel)
           if okM then st.status = summary .. "\n" .. st.status:match("^[^\n]*")
