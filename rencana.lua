@@ -1275,6 +1275,114 @@ local function ignoreFailed(i)
   note(st.status)
 end
 
+-- CEPAT (tree stages): batches go out back to back without waiting for each reply; progress is counted from the
+-- trees that actually appear. The number of trees "on the way" grows while they keep appearing and shrinks when the
+-- server says too fast or goes quiet. At the end the spots that still do not stand are sent once more.
+K.FAST_START, K.FAST_MAX, K.FAST_MIN = 192, 1280, 64   -- trees allowed on the way
+K.FAST_STALL = 25                                       -- seconds without a new tree = treat the rest as lost
+local function fastPlace(i, start)
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  local seen, conn = 0, nil
+  conn = folder.ChildAdded:Connect(function(m)
+    task.defer(function()
+      if m:GetAttribute("PlacementOwnerUserId") == lp.UserId then seen += 1 end
+    end)
+  end)
+  local window, total = K.FAST_START, countOf(stages[i])
+  local function keepGoing() return current() and st.cmd ~= "stop" and st.cmd ~= "tutup" end
+  local function run(list, label)
+    local sentN, lost, lastSeen, lastAt, inflight, serial = 0, 0, seen, os.clock(), {}, 0
+    local seen0 = seen
+    local function outstanding() return sentN - (seen - seen0) - lost end
+    local function pump()
+      for id, b in pairs(inflight) do
+        local r = reply[id]
+        if r then
+          reply[id] = nil
+          inflight[id] = nil
+          local why = tostring(r.reason or "")
+          if why:find("too fast", 1, true) or why:find("last batch", 1, true) then
+            window = math.max(K.FAST_MIN, math.floor(window / 2))
+            sentN -= #b.items
+            task.wait(1)
+            serial += 1
+            local nid = ("bc_rencana:%s:c%d:%d"):format(RUN_ID, serial, math.random(0, 1e6))
+            PlaceBatch:FireServer(b.items, nid)
+            inflight[nid] = b
+            sentN += #b.items
+          elseif r.ok == false or (tonumber(r.count) or #b.items) < #b.items then
+            lost += #b.items - (r.ok == false and 0 or math.clamp(tonumber(r.count) or 0, 0, #b.items))
+            for _, it in ipairs(b.items) do if it.key then failWhy[it.key] = why end end
+          end
+        end
+      end
+      if seen ~= lastSeen then
+        lastSeen, lastAt = seen, os.clock()
+        window = math.min(K.FAST_MAX, window + 16)
+      elseif os.clock() - lastAt > K.FAST_STALL and outstanding() > 0 then
+        lost += outstanding()            -- nothing appears any more: these are gone, the check at the end retries
+        inflight = {}
+        window = math.max(K.FAST_MIN, math.floor(window / 2))
+        lastAt = os.clock()
+      end
+    end
+    local batch = {}
+    local function send()
+      if #batch == 0 then return end
+      while outstanding() + #batch > window and keepGoing() do
+        pump()
+        task.wait(0.1)
+      end
+      serial += 1
+      local id = ("bc_rencana:%s:c%d:%d"):format(RUN_ID, serial, math.random(0, 1e6))
+      PlaceBatch:FireServer(batch, id)
+      inflight[id] = { items = batch }
+      sentN += #batch
+      batch = {}
+      pump()
+      st.status = ("Tahap %d CEPAT (%s): dikirim %d, muncul %d, di jalan %d (batas %d)"):format(i, label, sentN, seen - seen0,
+        math.max(outstanding(), 0), window)
+    end
+    for _, e in ipairs(list) do
+      if not keepGoing() then break end
+      batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0, key = spotKey(e) }
+      if #batch >= K.BATCH then
+        send()
+        if e.n then setDone(i, e.n) end   -- once per batch (writes the progress file)
+      end
+    end
+    send()
+    local t0 = os.clock()
+    while outstanding() > 0 and keepGoing() and os.clock() - t0 < 60 do pump() task.wait(0.2) end
+    return sentN, seen - seen0
+  end
+  -- pass 1: every spot from `start` that does not stand yet
+  local stands = standingCheck()
+  local list = {}
+  local scanned = 0
+  eachEntry(i, start, function(e, n)
+    if not stands(e) then e.n = n list[#list + 1] = e end
+    scanned += 1
+    if scanned % 5000 == 0 then task.wait() end
+  end)
+  note(("PASANG tahap %d CEPAT: %d titik belum berdiri"):format(i, #list))
+  local s1, a1 = run(list, "kirim")
+  setDone(i, total)
+  -- pass 2: the ones that still are not there, once more; then the stage is left as it is
+  local again = {}
+  if keepGoing() then
+    stands = standingCheck()
+    for _, e in ipairs(list) do if not stands(e) then e.n = nil again[#again + 1] = e end end
+  end
+  local s2, a2 = 0, 0
+  if #again > 0 and keepGoing() then s2, a2 = run(again, "ulang yang gagal") end
+  pcall(function() conn:Disconnect() end)
+  if st.cmd == "stop" then st.cmd = nil end
+  st.status = ("Tahap %d CEPAT selesai: dikirim %d, muncul %d%s"):format(i, s1 + s2, a1 + a2,
+    #again > 0 and (" (ulang %d)"):format(#again) or "")
+  note(st.status)
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
@@ -1303,6 +1411,7 @@ function place(i, pass)
     note(("Tahap %d sudah pernah terkirim semua: putaran baru, yang sudah berdiri dilewati"):format(i))
   end
   clearMarks()
+  if stages[i].files then return fastPlace(i, start) end   -- tree stage: CEPAT mode
   if not layRoads(i) then return end
   local spare, already, own = {}, {}, 0
   if st.reuse and Relocate then
