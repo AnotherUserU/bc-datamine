@@ -164,7 +164,7 @@ local solarBtn = button(10, y, W - 20, "HAPUS SOLAR LAMA di luar rencana (hitung
 y += 32
 local cleanBtn = button(10, y, W - 20, "BERSIHKAN: hapus SEMUA yang tidak ada di rencana (hitung dulu)", Color3.fromRGB(160, 30, 30))
 y += 32
-local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (pohon dilewati)", Color3.fromRGB(40, 130, 70))
+local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (1 sampai 5)", Color3.fromRGB(40, 130, 70))
 y += 32
 local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang lagi di tahap 4)", Color3.fromRGB(120, 50, 50))
 y += 32
@@ -1465,14 +1465,71 @@ local function fundingCommand()
   note(st.status)
 end
 
+-- DRAG (tree stages): exactly what the game's own drag does (BuildTools pump): batches of 64 one after another,
+-- id "batch:N", wait up to 20 s for the reply, on "too fast" / "still placing" wait 1.5 s and send again (8 times
+-- at most), otherwise go on. No splitting, no extra waits.
+local dragSerial = math.random(50000, 90000)
+local function dragPlace(i, start)
+  local stands = standingCheck()
+  local list, scanned = {}, 0
+  eachEntry(i, start, function(e, n)
+    if not stands(e) then e.n = n list[#list + 1] = e end
+    scanned += 1
+    if scanned % 5000 == 0 then task.wait() end
+  end)
+  note(("PASANG tahap %d DRAG: %d titik belum berdiri"):format(i, #list))
+  local sent, okN, quiet, lastLog, t0 = 0, 0, 0, 0, os.clock()
+  local function keepGoing() return current() and st.cmd ~= "stop" and st.cmd ~= "tutup" end
+  local k = 1
+  while k <= #list and keepGoing() do
+    local batch = {}
+    for j = k, math.min(k + K.BATCH - 1, #list) do
+      local e = list[j]
+      batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0 }
+    end
+    local tries = 0
+    while true do
+      dragSerial += 1
+      local id = "batch:" .. dragSerial
+      PlaceBatch:FireServer(batch, id)
+      local deadline = os.clock() + 20
+      while not reply[id] and os.clock() < deadline do task.wait(0.05) end
+      local r = reply[id]
+      reply[id] = nil
+      local why = r and tostring(r.reason or "") or ""
+      if r and (why == "Placing too fast, wait a moment" or why == "Still placing the last batch") and tries < 8 then
+        tries += 1
+        task.wait(1.5)
+      else
+        if not r then quiet += 1
+        elseif r.ok ~= false then okN += math.clamp(tonumber(r.count) or #batch, 0, #batch)
+        elseif #batch > 1 then
+          -- the whole batch was refused for one bad spot: split it so the good spots still go in
+          dragSerial += 1
+          local _, _, n = sendBatch(batch, dragSerial)
+          okN += n
+        end
+        break
+      end
+    end
+    sent += #batch
+    k += K.BATCH
+    setDone(i, list[math.min(k - 1, #list)].n)
+    local rate = okN / math.max(os.clock() - t0, 1)
+    st.status = ("Tahap %d DRAG: dikirim %d/%d, diterima %d (%.1f/dtk), tanpa jawaban %d paket"):format(i, sent, #list, okN, rate, quiet)
+    if os.clock() - lastLog > 30 then lastLog = os.clock() flog(st.status) end
+  end
+  if keepGoing() then setDone(i, countOf(stages[i])) end
+  if st.cmd == "stop" then st.cmd = nil end
+  note(st.status)
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
   for i = 1, #stages do
     if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
-    if stages[i].files then
-      note(("PASANG SEMUA: tahap %d (pohon) dilewati: pohon ditarik manual dengan drag"):format(i))
-    elseif doneOf(i) < countOf(stages[i]) then
+    if doneOf(i) < countOf(stages[i]) then
       note(("PASANG SEMUA: tahap %d dari %d"):format(i, #stages))
       st.sel = i
       place(i)
@@ -1495,7 +1552,7 @@ function place(i, pass)
     note(("Tahap %d sudah pernah terkirim semua: putaran baru, yang sudah berdiri dilewati"):format(i))
   end
   clearMarks()
-  if stages[i].files then return fastPlace(i, start) end   -- tree stage: CEPAT mode
+  if stages[i].files then return dragPlace(i, start) end   -- tree stage: like the game's drag
   if not layRoads(i) then return end
   local spare, already, own = {}, {}, 0
   if st.reuse and Relocate then
