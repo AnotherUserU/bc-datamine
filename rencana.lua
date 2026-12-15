@@ -508,9 +508,34 @@ end
 -- spare[t] = your movable buildings of template t; entries whose building already stands there are marked done
 local function collectSpare(i, start)
   local spare, count = {}, 0
+  -- a building that already stands on a spot of ANY stage (or beside a spot it was GESER-ed to) is part of the
+  -- city: never take it away to fill another stage
+  local onPlan, nearNudged = {}, {}
+  for k, s2 in ipairs(stages) do
+    if k ~= i and not s2.files then
+      eachEntry(k, 1, function(e)
+        local hu, hv = math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5)
+        for du = -1, 1 do
+          for dv = -1, 1 do onPlan[("%s:%d:%d"):format(e.t, hu + du, hv + dv)] = true end
+        end
+        if nudged[spotKey(e)] then
+          nearNudged[e.t] = nearNudged[e.t] or {}
+          table.insert(nearNudged[e.t], { e.u, e.v })
+        end
+      end)
+    end
+  end
+  local function taken(t, u, v)
+    if onPlan[("%s:%d:%d"):format(t, math.floor(u * 2 + 0.5), math.floor(v * 2 + 0.5))] then return true end
+    for _, q in ipairs(nearNudged[t] or {}) do
+      if math.abs(q[1] - u) <= 5 and math.abs(q[2] - v) <= 5 then return true end
+    end
+    return false
+  end
   local folder = workspace:FindFirstChild("PlacedRoads")
   for _, m in ipairs(folder and folder:GetChildren() or {}) do
     local t = movable(m)
+    if t and taken(t, modelUV(m)) then t = nil end
     if t then
       local u, v = modelUV(m)
       spare[t] = spare[t] or {}
