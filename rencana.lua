@@ -168,6 +168,8 @@ local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (1 sampai 5)"
 y += 32
 local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang lagi di tahap 4)", Color3.fromRGB(120, 50, 50))
 y += 32
+local ignoreBtn = button(10, y, W - 20, "ABAIKAN YANG GAGAL di tahap ini (memang tidak bisa)", Color3.fromRGB(90, 90, 100))
+y += 32
 local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
 y += 32
 local statusLbl = label(y, 58, 12)
@@ -193,6 +195,7 @@ table.insert(conns, solarBtn.MouseButton1Click:Connect(clicked("hapussolar")))
 table.insert(conns, cleanBtn.MouseButton1Click:Connect(clicked("bersihkan")))
 table.insert(conns, allBtn.MouseButton1Click:Connect(clicked("pasangsemua")))
 table.insert(conns, treesBtn.MouseButton1Click:Connect(clicked("hapuspohon")))
+table.insert(conns, ignoreBtn.MouseButton1Click:Connect(clicked("abaikan")))
 -- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
 table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
 table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
@@ -450,6 +453,14 @@ pcall(function()
   local d = Http:JSONDecode(readfile(K.NUDGE_FILE))
   if type(d) == "table" then nudged = d end
 end)
+-- spots the user marked as impossible (ABAIKAN), and spots refused for a placement limit: never sent or marked again
+K.IGNORE_FILE = "bc_rencana_abaikan.json"
+local ignored = {}
+pcall(function()
+  local d = Http:JSONDecode(readfile(K.IGNORE_FILE))
+  if type(d) == "table" then ignored = d end
+end)
+local function saveIgnored() pcall(writefile, K.IGNORE_FILE, Http:JSONEncode(ignored)) end
 local function spotKey(e) return ("%s:%d:%d"):format(e.t, math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5)) end
 
 -- stands(e): a building of yours of the same template stands on that plan spot (within ~0.75 stud)
@@ -464,7 +475,8 @@ local function standingCheck()
     end
   end
   return function(e)
-    if nudged[spotKey(e)] then return true end
+    local key = spotKey(e)
+    if nudged[key] or ignored[key] then return true end
     local u, v = math.floor(e.u * 2 + 0.5), math.floor(e.v * 2 + 0.5) -- trees are 0.96 apart
     for du = -1, 1 do
       for dv = -1, 1 do
@@ -1250,6 +1262,19 @@ local function treesCommand()
   note(st.status)
 end
 
+-- ABAIKAN: every spot of the stage that still does not stand is marked impossible (the user checked them)
+local function ignoreFailed(i)
+  local stands = standingCheck()
+  local n = 0
+  eachEntry(i, 1, function(e)
+    if not stands(e) then ignored[spotKey(e)] = true n += 1 end
+  end)
+  saveIgnored()
+  clearMarks()
+  st.status = ("Tahap %d: %d titik gagal diabaikan (tidak dikirim / ditandai merah lagi). Daftar: %s"):format(i, n, K.IGNORE_FILE)
+  note(st.status)
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
@@ -1352,9 +1377,15 @@ function place(i, pass)
     c.fail += #batch - n
     sent += #batch
     if #batch - n > 0 and reason ~= "" then reasons[reason] = (reasons[reason] or 0) + (#batch - n) end
+    local limitHit = false
     for _, it in ipairs(batch) do
-      if it.why and it.key then failWhy[it.key] = it.why end
+      if it.why and it.key then
+        failWhy[it.key] = it.why
+        -- "Placement limit reached": you already own the maximum of this building, so the spot is done
+        if tostring(it.why):find("limit reached", 1, true) then ignored[it.key] = true limitHit = true end
+      end
     end
+    if limitHit then saveIgnored() end
     flog(("tahap %d paket %d: %d entri, diterima %d, ok=%s, %s"):format(i, serial, #batch, n, tostring(ok), reason))
     setDone(i, sent)
     batch = {}
@@ -1759,6 +1790,15 @@ task.spawn(function()
         else
           st.busy = true
           local okRun, errRun = pcall(cmd == "bersihkan" and cleanCommand or placeAll)
+          st.busy = false
+          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        end
+      elseif cmd == "abaikan" then
+        if st.sel == 0 then
+          st.status = "Pilih satu tahap dulu."
+        else
+          st.busy = true
+          local okRun, errRun = pcall(ignoreFailed, st.sel)
           st.busy = false
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
