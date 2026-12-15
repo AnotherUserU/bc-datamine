@@ -164,7 +164,7 @@ local solarBtn = button(10, y, W - 20, "HAPUS SOLAR LAMA di luar rencana (hitung
 y += 32
 local cleanBtn = button(10, y, W - 20, "BERSIHKAN: hapus SEMUA yang tidak ada di rencana (hitung dulu)", Color3.fromRGB(160, 30, 30))
 y += 32
-local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (1 sampai 5)", Color3.fromRGB(40, 130, 70))
+local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (pohon dilewati)", Color3.fromRGB(40, 130, 70))
 y += 32
 local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang lagi di tahap 4)", Color3.fromRGB(120, 50, 50))
 y += 32
@@ -1470,7 +1470,9 @@ local place
 local function placeAll()
   for i = 1, #stages do
     if not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
-    if doneOf(i) < countOf(stages[i]) then
+    if stages[i].files then
+      note(("PASANG SEMUA: tahap %d (pohon) dilewati: pohon ditarik manual dengan drag"):format(i))
+    elseif doneOf(i) < countOf(stages[i]) then
       note(("PASANG SEMUA: tahap %d dari %d"):format(i, #stages))
       st.sel = i
       place(i)
