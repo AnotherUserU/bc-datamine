@@ -224,6 +224,24 @@ if not G.BC_DISPATCHPROBE then
   end)
 end
 
+-- city status into the log every 60 s: what the game's Happiness / Services windows show
+local function cityStat(name)
+  local ls = lp:FindFirstChild("leaderstats")
+  local v = ls and ls:FindFirstChild(name)
+  return v and v.Value
+end
+local function unsupported() return math.max(math.floor(tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0), 0) end
+task.spawn(function()
+  while current() do
+    pcall(function()
+      flog(("STATUS KOTA: happiness %s%%, penduduk %s, warga tanpa layanan %d, kapasitas layanan %s, baja %s"):format(
+        tostring(cityStat("Happiness")), tostring(cityStat("Population")), unsupported(),
+        tostring(lp:GetAttribute("CitizenSupportCapacity")), tostring(lp:GetAttribute("SteelAvailable"))))
+    end)
+    task.wait(60)
+  end
+end)
+
 -- panel loop: only reads st
 task.spawn(function()
   while current() and gui.Parent do
@@ -1709,7 +1727,13 @@ function place(i, pass)
     show()
     return keepGoing()
   end
+  local services = tostring(stages[i].name or ""):find("Layanan", 1, true) ~= nil
   local finished = eachEntry(i, start, function(e, n)
+    -- services stage (Water Towers): only as many as the game still needs ("UnsupportedCitizens")
+    if services and #batch == 0 and unsupported() <= 0 then
+      note(("Tahap %d: semua warga sudah terlayani, sisa titik tidak dipakai"):format(i))
+      return false
+    end
     if already[n] or (not (spare[e.t] and #spare[e.t] > 0) and stands(e)) then
       if not flush() then return false end
       c.there += 1
@@ -1739,7 +1763,8 @@ function place(i, pass)
       batchSteel += need
     end
     batch[#batch + 1] = { t = e.t, p = toWorld(e.u, e.v), r = e.r or 0, key = spotKey(e) }
-    if #batch >= K.BATCH and not flush() then return false end
+    -- services: send in small groups so the count of unserved citizens is checked often
+    if #batch >= (services and 8 or K.BATCH) and not flush() then return false end
   end)
   flushMoves() -- moves already sent still count, even after STOP
   if finished then flush() end
