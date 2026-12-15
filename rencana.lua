@@ -232,6 +232,23 @@ task.spawn(function()
     pickBtn.Text = ("AMBIL KOORDINAT: %s (klik tanah, hasil di bc_rencana_titik.txt)"):format(st.picking and "ON" or "OFF")
     pickBtn.BackgroundColor3 = st.picking and Color3.fromRGB(200, 140, 40) or Color3.fromRGB(48, 52, 62)
     logLbl.Text = table.concat(st.log, "\n")
+    -- name tags over the red boxes: queued by the worker (it may not make GUI), made here
+    local q = st.labelQueue
+    if q and #q > 0 then
+      for _ = 1, math.min(#q, 150) do
+        local item = table.remove(q)
+        if item.part.Parent then
+          local bb = Instance.new("BillboardGui")
+          bb.Size, bb.StudsOffset, bb.AlwaysOnTop, bb.MaxDistance = UDim2.fromOffset(190, 36), Vector3.new(0, 6, 0), true, 400
+          local t = Instance.new("TextLabel")
+          t.Size, t.BackgroundTransparency, t.BackgroundColor3 = UDim2.fromScale(1, 1), 0.25, Color3.new(0, 0, 0)
+          t.TextColor3, t.Font, t.TextScaled, t.TextWrapped = Color3.fromRGB(255, 110, 110), Enum.Font.GothamBold, true, true
+          t.Text = item.text
+          t.Parent = bb
+          bb.Parent = item.part
+        end
+      end
+    end
     task.wait(0.25)
   end
 end)
@@ -292,6 +309,7 @@ local STAGE_COLOURS = { Color3.fromRGB(255, 80, 80), Color3.fromRGB(255, 170, 40
   Color3.fromRGB(70, 150, 255), Color3.fromRGB(200, 120, 255), Color3.fromRGB(200, 200, 200) }
 
 local function clearMarks()
+  st.labelQueue = {}
   local old = workspace:FindFirstChild(K.FOLDER)
   if old then old:Destroy() end
 end
@@ -718,9 +736,11 @@ local function markFailed(i)
     kinds[e.t] = (kinds[e.t] or 0) + 1
     local w = toWorld(e.u, e.v)
     local why = failWhy[spotKey(e)] or "belum pernah dikirim / tidak ada alasan"
-    lines[#lines + 1] = ("%s\t%.1f\t%.1f\tdunia %.1f,%.1f\t%s"):format(e.t, e.u, e.v, w.X, w.Z, why)
+    local itemN = BuildCatalog.GetItemByTemplateName(e.t)
+    local shown = itemN and itemN.displayName or e.t
+    lines[#lines + 1] = ("%s\t%.1f\t%.1f\tdunia %.1f,%.1f\t%s\t%s"):format(e.t, e.u, e.v, w.X, w.Z, why, shown)
     if missing <= K.FAIL_LOG_MAX then
-      flog(("gagal tahap %d: %s di rencana (%.1f, %.1f) dunia (%.1f, %.1f): %s"):format(i, e.t, e.u, e.v, w.X, w.Z, why))
+      flog(("gagal tahap %d: %s di rencana (%.1f, %.1f) dunia (%.1f, %.1f): %s"):format(i, shown, e.u, e.v, w.X, w.Z, why))
     end
     if drawn >= K.FAIL_DRAW_MAX then return end
     local isTree = e.t == "Cypress Tree"
@@ -729,7 +749,12 @@ local function markFailed(i)
     part.Material, part.Transparency, part.Color = Enum.Material.Neon, 0.25, Color3.fromRGB(255, 30, 30)
     part.Size = isTree and Vector3.new(0.9, 4, 0.9) or Vector3.new(e.w or 3, 6, e.d or 5)
     part.CFrame = CFrame.new(toWorld(e.u, e.v) + Vector3.new(0, part.Size.Y / 2, 0)) * CFrame.Angles(0, math.rad(e.r or 0), 0)
-    -- no BillboardGui: this thread has called game modules, Potassium refuses GUI made here (names: status + file)
+    if not isTree then   -- the panel thread puts the name on it (this thread may not make GUI)
+      local item = BuildCatalog.GetItemByTemplateName(e.t)
+      local name = item and item.displayName or e.t
+      st.labelQueue = st.labelQueue or {}
+      table.insert(st.labelQueue, { part = part, text = name .. "\n" .. (failWhy[spotKey(e)] or "") })
+    end
     part.Parent = folder
     drawn += 1
     if drawn % 1000 == 0 then task.wait() end
