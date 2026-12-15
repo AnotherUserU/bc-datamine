@@ -166,6 +166,8 @@ local cleanBtn = button(10, y, W - 20, "BERSIHKAN: hapus SEMUA yang tidak ada di
 y += 32
 local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (1 sampai 5)", Color3.fromRGB(40, 130, 70))
 y += 32
+local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang lagi di tahap 4)", Color3.fromRGB(120, 50, 50))
+y += 32
 local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
 y += 32
 local statusLbl = label(y, 58, 12)
@@ -190,6 +192,7 @@ table.insert(conns, failBtn.MouseButton1Click:Connect(clicked("gagal")))
 table.insert(conns, solarBtn.MouseButton1Click:Connect(clicked("hapussolar")))
 table.insert(conns, cleanBtn.MouseButton1Click:Connect(clicked("bersihkan")))
 table.insert(conns, allBtn.MouseButton1Click:Connect(clicked("pasangsemua")))
+table.insert(conns, treesBtn.MouseButton1Click:Connect(clicked("hapuspohon")))
 -- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
 table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
 table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
@@ -1181,6 +1184,35 @@ local function nudgePass(i)
   return okN, #todo
 end
 
+-- HAPUS SEMUA POHON: every Cypress Tree of yours (stage 4 plants them again). Count first, delete on a second press.
+local pendingTrees = nil
+local function treesCommand()
+  if pendingTrees and os.clock() - pendingTrees.at <= K.CONFIRM_SECONDS then
+    local list = pendingTrees.list
+    pendingTrees = nil
+    note(("HAPUS SEMUA POHON: %d"):format(#list))
+    local gone, left = deleteRoads(list, "pohon")
+    st.status = ("Pohon dihapus: %d%s. Tahap 3 bisa di-PASANG lagi."):format(gone, left > 0 and (", %d tidak terhapus (tekan lagi)"):format(left) or "")
+    note(st.status)
+    return
+  end
+  local list = {}
+  local folder = workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    if m:GetAttribute("RoadTemplateName") == "Cypress Tree" and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      list[#list + 1] = m
+    end
+  end
+  if #list == 0 then
+    pendingTrees = nil
+    st.status = "Tidak ada pohonmu."
+    return
+  end
+  pendingTrees = { list = list, at = os.clock() }
+  st.status = ("%d pohonmu akan dihapus (dipasang lagi di tahap 4). Tekan lagi dalam %d detik untuk menghapus."):format(#list, K.CONFIRM_SECONDS)
+  note(st.status)
+end
+
 local place
 -- PASANG SEMUA: stages in order; a stage already sent completely is skipped (press PASANG on it for a new round)
 local function placeAll()
@@ -1690,6 +1722,11 @@ task.spawn(function()
           st.busy = false
           if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
         end
+      elseif cmd == "hapuspohon" then
+        st.busy = true
+        local okRun, errRun = pcall(treesCommand)
+        st.busy = false
+        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
       elseif cmd == "hapussolar" then
         if not DeleteRoad then
           st.status = "Remote hapus tidak ketemu."
