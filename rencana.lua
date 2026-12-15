@@ -224,24 +224,6 @@ if not G.BC_DISPATCHPROBE then
   end)
 end
 
--- city status into the log every 60 s: what the game's Happiness / Services windows show
-local function cityStat(name)
-  local ls = lp:FindFirstChild("leaderstats")
-  local v = ls and ls:FindFirstChild(name)
-  return v and v.Value
-end
-local function unsupported() return math.max(math.floor(tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0), 0) end
-task.spawn(function()
-  while current() do
-    pcall(function()
-      flog(("STATUS KOTA: happiness %s%%, penduduk %s, warga tanpa layanan %d, kapasitas layanan %s, baja %s"):format(
-        tostring(cityStat("Happiness")), tostring(cityStat("Population")), unsupported(),
-        tostring(lp:GetAttribute("CitizenSupportCapacity")), tostring(lp:GetAttribute("SteelAvailable"))))
-    end)
-    task.wait(60)
-  end
-end)
-
 -- panel loop: only reads st
 task.spawn(function()
   while current() and gui.Parent do
@@ -285,6 +267,24 @@ end)
 
 -- ===== pekerja: semua modul game dan pekerjaan di sini (tombol hanya menyetel st.cmd) =====
 local lp = game:GetService("Players").LocalPlayer
+-- city status into the log every 60 s: what the game's Happiness / Services windows show
+local function cityStat(name)
+  local ls = lp:FindFirstChild("leaderstats")
+  local v = ls and ls:FindFirstChild(name)
+  return v and v.Value
+end
+local function unsupported() return math.max(math.floor(tonumber(lp:GetAttribute("UnsupportedCitizens")) or 0), 0) end
+task.spawn(function()
+  while current() do
+    pcall(function()
+      flog(("STATUS KOTA: happiness %s%%, penduduk %s, warga tanpa layanan %d, kapasitas layanan %s, baja %s"):format(
+        tostring(cityStat("Happiness")), tostring(cityStat("Population")), unsupported(),
+        tostring(lp:GetAttribute("CitizenSupportCapacity")), tostring(lp:GetAttribute("SteelAvailable"))))
+    end)
+    task.wait(60)
+  end
+end)
+
 local PlotUtil, BuildCatalog, PlaceBatch, RoadPlaced, Relocate, DeleteRoad, RoadNetwork, RoadPlace, plot
 local roadReply = {}
 local reply = {}
@@ -1260,6 +1260,7 @@ K.NUDGE_MAX = 400          -- items per press (one try = one request)
 K.NUDGE_ALONG = { { 1, 0 }, { -1, 0 }, { 2, 0 }, { -2, 0 }, { 3, 0 }, { -3, 0 }, { 4, 0 }, { -4, 0 } }
 local steelOf, steelHeld, waitSteel   -- defined below (used by place and GESER)
 local function nudgePass(i)
+  if tostring(stages[i].name or ""):find("Layanan", 1, true) then return 0, 0 end   -- services: only what the game needs
   local stands = standingCheck()
   local todo = {}
   eachEntry(i, 1, function(e)
@@ -1638,7 +1639,8 @@ function place(i, pass)
   if stages[i].files then return dragPlace(i, start) end   -- tree stage: like the game's drag
   if not layRoads(i) then return end
   local spare, already, own = {}, {}, 0
-  if st.reuse and Relocate then
+  -- services stage: moving a Water Tower adds no capacity, so never move, always build new
+  if st.reuse and Relocate and not tostring(stages[i].name or ""):find("Layanan", 1, true) then
     st.status = "Mencari bangunan lamamu yang bisa dipindah..."
     spare, already, own = collectSpare(i, start)
   end
