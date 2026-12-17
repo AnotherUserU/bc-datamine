@@ -22,11 +22,12 @@ local K = {
   TIMEOUT = 25,            -- detik sampai script dianggap gagal muncul
 }
 local SCRIPTS = {
-  { file = "mainscript.lua", key = "BC_HUB", name = "Main Script", info = "ESP, rudal, auto capture, shuffle, log" },
+  { file = "mainscript.lua", key = "BC_HUB", name = "Main Script", info = "ESP, rudal, shuffle, log" },
   { file = "advance_attack.lua", key = "BC_ATTACK", name = "Advance Attack", info = "serangan drone & rudal bergelombang" },
   { file = "automatic_building.lua", key = "BC_BPBUILD", name = "Automatic Building", info = "bangun kota dari blueprint" },
   { file = "order.lua", key = "BC_ORDER", name = "Auto Order", info = "produksi sampai stok + antrean = target" },
   { file = "stoporder.lua", key = "BC_STOPORDER", name = "Stop Order Industri", info = "hentikan produksi pabrik: pilih / semua" },
+  { file = "osprey.lua", key = "BC_OSPREY", name = "Auto Capture (Osprey)", info = "Osprey helipad bawa 2 Recon Squad per zona" },
 }
 local alive, conns = true, {}
 local function current() return alive and G.BCMainRun == RUN_ID end
