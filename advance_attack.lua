@@ -130,21 +130,18 @@ local ALIASES = {
 -- ===== SENJATA: checklist. Yang tidak dicentang tidak ikut menyerang (gelombang, kapal, anti kapal, pesawat, silo) =====
 -- key -> daftar template launcher. Drone per kelompok (3), sisanya per jenis launcher.
 local WEAPON_GROUPS = {
-  { "Drone", { { "d:shahed", "Shahed-136 (+pack)", GROUP.shahed }, { "d:shahed236", "Shahed-236 (+pack)", GROUP.shahed236 },
-    { "d:karrar", "Karrar / OWE / Geran-5", GROUP.karrar } } },
-  { "Rudal jelajah", { { "GLCM Launcher", "GLCM / Tomahawk" }, { "MdCN Launcher", "MdCN" }, { "FP-5 Flamingo Launcher", "FP-5 Flamingo" } } },
-  { "SRBM", { { "SRBMLauncher", "SRBM" }, { "B-Strike1000Launcher", "B-Strike 1000" }, { "M270Launcher", "ATACMS (M270)" },
-    { "IskanderLauncher", "Iskander" }, { "Hades Launcher", "Hades" } } },
-  { "MRBM", { { "MRBMLauncher", "MRBM" }, { "B-STRIKE 2500 Launcher", "B-Strike 2500" }, { "Himars PrSM", "PrSM" },
-    { "FP9 Pelican Launcher", "FP9 Pelican" } } },
-  { "Heavy MRBM", { { "HeavyMRBMLauncher", "Heavy MRBM" }, { "Typhon Launcher", "Typhon" } } },
-  { "Cluster", { { "ClusterBMLauncher", "Cluster BM" }, { "ATACMS Cluster Launcher", "ATACMS Cluster" } } },
-  { "Hypersonic", { { "Hypersonic BM Launcher", "Hypersonic BM" }, { "B-STRIKE Hypersonic launcher", "B-Strike HGV" },
-    { "Dark Eagle Launcher", "Dark Eagle" }, { "Zircon Launcher", "Zircon" }, { "Blackbeard Launcher", "Blackbeard" } } },
-  { "Kapal (darat)", { { "n:SLBM", "SLBM / CPS" }, { "n:Tomahawk", "Tomahawk kapal" } } },
-  { "Anti kapal", { { "CoastalLauncher", "Coastal" }, { "ASBMLauncher", "ASBM" } } },
+  { "Drone", { { "d:shahed", "Shahed-136 Launcher", GROUP.shahed }, { "d:shahed236", "Shahed-236 Launcher", GROUP.shahed236 },
+    { "d:karrar", "Karrar Launcher", GROUP.karrar } } },
+  { "Rudal", { { "g:cruise", "Tomahawk Launcher", GROUP.cruise },
+    { "g:srbm", "SRBM Launcher", { "SRBMLauncher", "B-Strike1000Launcher", "M270Launcher", "IskanderLauncher", "Hades Launcher" } },
+    { "g:mrbm", "MRBM Launcher", GROUP.mrbm }, { "g:heavymrbm", "Heavy MRBM Launcher", GROUP.heavymrbm },
+    { "g:cluster", "Cluster BM Launcher", GROUP.cluster },
+    { "g:hyper", "Hypersonic BM Launcher", { "Hypersonic BM Launcher", "B-STRIKE Hypersonic launcher", "Dark Eagle Launcher",
+      "Zircon Launcher", "Blackbeard Launcher" } },
+    { "g:silo", "Missile Silo", GROUP.icbm } } },
+  { "Kapal", { { "n:kapal", "Kapal (SLBM / CPS / Tomahawk)" } } },
+  { "Anti kapal", { { "CoastalLauncher", "Coastal Defense Launcher" }, { "ASBMLauncher", "ASBM Launcher" } } },
   { "Pesawat", { { "a:Cruise", "Cruise missile" }, { "a:ALBM", "ALBM" }, { "a:JDAM", "JDAM (terbang di atas musuh)" } } },
-  { "Silo", { { "MissileSilo", "ICBM (MIRV)" } } },
 }
 K.WEAPON_FILE = "bc_attack_senjata.txt"
 K.AIR_DEFAULT_OFF = { ["a:Cruise"] = true, ["a:ALBM"] = true, ["a:JDAM"] = true }   -- new: off until ticked
@@ -152,14 +149,14 @@ local KEY_OF = {}   -- template -> key
 for _, g in ipairs(WEAPON_GROUPS) do
   for _, o in ipairs(g[2]) do
     for _, t in ipairs(o[3] or { o[1] }) do
-      if not o[1]:find("^[nad]:") or o[3] then KEY_OF[t] = o[1] end
+      if not o[1]:find("^[na]:") then KEY_OF[t] = o[1] end
     end
   end
 end
 local weaponOff = {}
 do
   local okRead, saved = pcall(readfile, K.WEAPON_FILE)
-  if okRead and type(saved) == "string" and saved:find("^v1") then
+  if okRead and type(saved) == "string" and saved:find("^v2") then
     for key in saved:gmatch("\n([^\n]+)") do weaponOff[key] = true end
   else
     for key in pairs(K.AIR_DEFAULT_OFF) do weaponOff[key] = true end
@@ -168,7 +165,7 @@ end
 local function weaponOn(key) return key == nil or not weaponOff[key] end
 local function templateOn(t) return weaponOn(KEY_OF[t]) end
 local function saveWeapons()
-  local lines = { "v1" }
+  local lines = { "v2" }
   for key in pairs(weaponOff) do lines[#lines + 1] = key end
   pcall(writefile, K.WEAPON_FILE, table.concat(lines, "\n"))
 end
@@ -954,7 +951,7 @@ local function navyShooters(only)
       for _, w in ipairs(K.NAVY_WEAPONS) do
         local ammo = tonumber(ship:GetAttribute("Ammo_" .. w)) or 0
         -- aturan game: Tomahawk tidak bisa dari kapal selam yang menyelam; SLBM/CPS boleh dari kapal mana pun (Zumwalt)
-        if ammo > 0 and weaponOn("n:" .. w) and not (w == "Tomahawk" and submerged) and (not only or only(w)) then
+        if ammo > 0 and weaponOn("n:kapal") and not (w == "Tomahawk" and submerged) and (not only or only(w)) then
           list[#list + 1] = { ship = ship, weapon = w, ammo = ammo, pos = shipPos(ship) }
         end
       end
@@ -1011,6 +1008,76 @@ local function airFire(aim)
   end
   return sent
 end
+-- JET: ALBM otomatis + pulang ke pangkalan saat amunisi yang dicentang habis
+-- Loadout = jendela Loadout game: HeliRemotes.Base(pangkalan, "Loadout", HomeSpot, kode). ALBM (kode B) hanya muat di
+-- stasiun 3 dan 9 = F-35B (JetWeapons). Stasiun lain tetap seperti sekarang; misil baru dimuat di pangkalan (1 tiap 3 dtk).
+K.JET_EVERY = 60
+local function isF35(jet)
+  local k = tostring(jet:GetAttribute("HeliKind") or "")
+  return k == "F35B" or k == "F" or k:find("F%-35") ~= nil
+end
+local function withAlbm(code)
+  local st9 = {}
+  for n, c in tostring(code or "2A3J4J5A6G7A8J9J10A"):gmatch("(%d+)(%u)") do st9[tonumber(n)] = c end
+  if st9[3] == "B" and st9[9] == "B" then return nil end
+  st9[3], st9[9] = "B", "B"
+  local keys, out = {}, {}
+  for n in pairs(st9) do keys[#keys + 1] = n end
+  table.sort(keys)
+  for _, n in ipairs(keys) do out[#out + 1] = n .. st9[n] end
+  return table.concat(out)
+end
+local returned = setmetatable({}, { __mode = "k" })
+local function jetTick(equip)
+  local remotes = RS:FindFirstChild("HeliRemotes")
+  local base, order = remotes and remotes:FindFirstChild("Base"), remotes and remotes:FindFirstChild("Order")
+  local folder = workspace:FindFirstChild("Helicopters")
+  if not (folder and order) then return end
+  for _, jet in ipairs(folder:GetChildren()) do
+    if jet:GetAttribute("OwnerUserId") == lp.UserId and jet:GetAttribute("Destroyed") ~= true then
+      -- 1. ALBM on every F-35B
+      if equip and base and isF35(jet) then
+        local code = withAlbm(jet:GetAttribute("JetLoadout"))
+        local home, spot = jet:FindFirstChild("HomeBase"), tonumber(jet:GetAttribute("HomeSpot"))
+        if code and home and home:IsA("ObjectValue") and home.Value and spot then
+          if pcall(base.FireServer, base, home.Value, "Loadout", spot, code) then
+            note(("jet %s: loadout ALBM (%s)"):format(jet.Name, code))
+          end
+          task.wait(0.4)   -- remote rate 3/s
+        end
+      end
+      -- 2. out of every ticked air weapon: straight back to base (once, until it has ammo again)
+      -- only jets that carry a ticked strike weapon (AmmoMax_ > 0) and are in the air (HeliMode Flying / Hover):
+      -- parked jets keep reloading, fighters on a CAP / escort flight plan (air-to-air only) keep flying
+      local ammo, carries = 0, false
+      for _, k in ipairs(AIR_KINDS) do
+        if weaponOn(k[1]) and (tonumber(jet:GetAttribute("AmmoMax_" .. k[2])) or 0) > 0 then
+          carries = true
+          ammo = ammo + (tonumber(jet:GetAttribute("Ammo_" .. k[2])) or 0)
+        end
+      end
+      local mode = jet:GetAttribute("HeliMode")
+      local flying = mode == "Flying" or mode == "Hover"
+      if carries and flying and ammo <= 0 and not returned[jet] then
+        if pcall(order.FireServer, order, { action = "Return", units = { jet } }) then
+          returned[jet] = true
+          note(("jet %s: amunisi habis, pulang ke pangkalan"):format(jet.Name))
+        end
+      elseif ammo > 0 then
+        returned[jet] = nil
+      end
+    end
+  end
+end
+task.spawn(function()
+  local lastEquip = -math.huge
+  while current() do
+    local equip = weaponOn("a:ALBM") and os.clock() - lastEquip >= K.JET_EVERY
+    if equip then lastEquip = os.clock() end
+    pcall(jetTick, equip)
+    task.wait(5)
+  end
+end)
 -- SLBM (CPS di Zumwalt) khusus baris hyper; cadangan / ikut serang memakai senjata kapal lainnya
 local function onlySlbm(w) return w == "SLBM" end
 local function backupWeapon(w) return not (st.reserveSlbm and w == "SLBM") end
@@ -1569,7 +1636,7 @@ local function countWeapons()
   local ships = workspace:FindFirstChild("Ships")
   for _, ship in ipairs(ships and ships:GetChildren() or {}) do
     if ship:GetAttribute("OwnerUserId") == lp.UserId then
-      for _, w in ipairs(K.NAVY_WEAPONS) do c["n:" .. w] = (c["n:" .. w] or 0) + (tonumber(ship:GetAttribute("Ammo_" .. w)) or 0) end
+      for _, w in ipairs(K.NAVY_WEAPONS) do c["n:kapal"] = (c["n:kapal"] or 0) + (tonumber(ship:GetAttribute("Ammo_" .. w)) or 0) end
     end
   end
   local helis = workspace:FindFirstChild("Helicopters")
