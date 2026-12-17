@@ -984,6 +984,17 @@ end
 -- PESAWAT: tiap gelombang, tiap pesawatmu yang punya amunisi senjata yang dicentang menembak 1 ke sasaran berikutnya
 -- (sama dengan tombol CRUISE MISSILE / ALBM / JDAM di game: HeliRemotes.Order {action, units, target, rounds = 1})
 local AIR_KINDS = { { "a:Cruise", "Cruise", "Cruise" }, { "a:ALBM", "ALBM", "Ballistic" }, { "a:JDAM", "JDAM", "Bomb" } }
+local struck = setmetatable({}, { __mode = "k" })   -- jet -> { ammo = ticked ammo when ordered, at = clock }
+local function tickedAmmo(jet)
+  local ammo, carries = 0, false
+  for _, k in ipairs(AIR_KINDS) do
+    if weaponOn(k[1]) and (tonumber(jet:GetAttribute("AmmoMax_" .. k[2])) or 0) > 0 then
+      carries = true
+      ammo = ammo + (tonumber(jet:GetAttribute("Ammo_" .. k[2])) or 0)
+    end
+  end
+  return ammo, carries
+end
 local function airFire(aim)
   local remotes = RS:FindFirstChild("HeliRemotes")
   local order = remotes and remotes:FindFirstChild("Order")
@@ -1000,7 +1011,10 @@ local function airFire(aim)
         if weaponOn(k[1]) and (tonumber(jet:GetAttribute("Ammo_" .. k[2])) or 0) > 0 then
           local point = aim()
           if not point then return sent end
-          if pcall(order.FireServer, order, { action = k[3], units = { jet }, target = point, rounds = 1 }) then sent = sent + 1 end
+          if pcall(order.FireServer, order, { action = k[3], units = { jet }, target = point, rounds = 1 }) then
+            sent = sent + 1
+            struck[jet] = { ammo = (tickedAmmo(jet)), at = os.clock() }
+          end
           break   -- one order per aircraft per wave
         end
       end
@@ -1012,6 +1026,7 @@ end
 -- Loadout = jendela Loadout game: HeliRemotes.Base(pangkalan, "Loadout", HomeSpot, kode). ALBM (kode B) hanya muat di
 -- stasiun 3 dan 9 = F-35B (JetWeapons). Stasiun lain tetap seperti sekarang; misil baru dimuat di pangkalan (1 tiap 3 dtk).
 K.JET_EVERY = 60
+K.JET_STRIKE_MAX = 90   -- seconds after a strike order before a jet is sent back over its base anyway
 local function isF35(jet)
   local k = tostring(jet:GetAttribute("HeliKind") or "")
   return k == "F35B" or k == "F" or k:find("F%-35") ~= nil
@@ -1049,20 +1064,23 @@ local function jetTick(equip)
       -- 2. out of every ticked air weapon: straight back to base (once, until it has ammo again)
       -- only jets that carry a ticked strike weapon (AmmoMax_ > 0) and are in the air (HeliMode Flying / Hover):
       -- parked jets keep reloading, fighters on a CAP / escort flight plan (air-to-air only) keep flying
-      local ammo, carries = 0, false
-      for _, k in ipairs(AIR_KINDS) do
-        if weaponOn(k[1]) and (tonumber(jet:GetAttribute("AmmoMax_" .. k[2])) or 0) > 0 then
-          carries = true
-          ammo = ammo + (tonumber(jet:GetAttribute("Ammo_" .. k[2])) or 0)
-        end
-      end
+      local ammo, carries = tickedAmmo(jet)
       local mode = jet:GetAttribute("HeliMode")
       local flying = mode == "Flying" or mode == "Hover"
       if carries and flying and ammo <= 0 and not returned[jet] then
+        struck[jet] = nil
         if pcall(order.FireServer, order, { action = "Return", units = { jet } }) then
           returned[jet] = true
           note(("jet %s: amunisi habis, pulang ke pangkalan"):format(jet.Name))
         end
+      elseif struck[jet] and flying and ammo > 0 and (ammo < struck[jet].ammo or os.clock() - struck[jet].at > K.JET_STRIKE_MAX) then
+        -- its missile is out (or the strike took too long): wait over its own base for the next wave
+        local home = jet:FindFirstChild("HomeBase")
+        local okPos, pos = pcall(function() return home.Value:GetPivot().Position end)
+        if okPos and pos and pcall(order.FireServer, order, { action = "Move", orders = { { unit = jet, position = pos } } }) then
+          note(("jet %s: sisa amunisi %d, menunggu di atas pangkalan"):format(jet.Name, ammo))
+        end
+        struck[jet] = nil
       elseif ammo > 0 then
         returned[jet] = nil
       end
