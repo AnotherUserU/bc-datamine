@@ -205,11 +205,17 @@ local busy = setmetatable({}, { __mode = "k" })
 local doing = setmetatable({}, { __mode = "k" })   -- osprey -> what it is doing now (panel)
 local function trip(h, z, picks)
   local key = zoneKey(z)
-  promised[key] = (promised[key] or 0) + #picks
+  local count = #picks > 0 and #picks or aboard(h)   -- already carrying squads: straight to the zone
+  promised[key] = (promised[key] or 0) + count
   local ids = {}
   local okRun, err = pcall(function()
-    log(("Osprey %s: jemput %d Recon Squad untuk %s"):format(h.Name, #picks, z.Name))
-    doing[h] = ("jemput %d squad -> %s"):format(#picks, z.Name)
+    if #picks > 0 then
+      log(("Osprey %s: jemput %d Recon Squad untuk %s"):format(h.Name, #picks, z.Name))
+      doing[h] = ("jemput %d squad -> %s"):format(#picks, z.Name)
+    else
+      log(("Osprey %s: sudah membawa %d squad, langsung ke %s"):format(h.Name, aboard(h), z.Name))
+      for _, p in ipairs({ "Cargo", "Cargo2" }) do ids[#ids + 1] = attr(h, p .. "SquadUid") end
+    end
     for _, s in ipairs(picks) do
       ids[#ids + 1] = attr(s, "SquadUid")
       local before = aboard(h)
@@ -239,7 +245,7 @@ local function trip(h, z, picks)
     heli("Return", h)
   end)
   doing[h] = nil
-  promised[key] = math.max((promised[key] or 0) - #picks, 0)
+  promised[key] = math.max((promised[key] or 0) - count, 0)
   if not okRun then log("ERROR trip: " .. tostring(err)) end
   busy[h] = nil
 end
@@ -275,8 +281,22 @@ task.spawn(function()
         ("Osprey (helipad darat): %d   Recon Squad bebas: %d / %d"):format(#planes0, freeN, #squads),
       }
       for _, h in ipairs(planes0) do
-        lines[#lines + 1] = ("- %s: %s"):format(h.Name, doing[h] or (busy[h] and "bertugas" or (onGround(h) and "siap di helipad" or "terbang")))
+        local cargo = {}
+        for _, p in ipairs({ "Cargo", "Cargo2" }) do
+          local id = attr(h, p .. "SquadId")
+          if id then cargo[#cargo + 1] = tostring(id) end
+        end
+        lines[#lines + 1] = ("- %s [%s]: %s"):format(h.Name, #cargo > 0 and table.concat(cargo, "+") or "kosong",
+          doing[h] or (busy[h] and "bertugas" or (onGround(h) and "siap di helipad" or "terbang")))
       end
+      local kinds, folder = {}, workspace:FindFirstChild("Squads")
+      for _, sq in ipairs(folder and folder:GetChildren() or {}) do
+        if mine(sq) then local id = tostring(attr(sq, "SquadId")) kinds[id] = (kinds[id] or 0) + 1 end
+      end
+      local parts = {}
+      for id, n in pairs(kinds) do parts[#parts + 1] = id .. " " .. n end
+      table.sort(parts)
+      lines[#lines + 1] = "Squad di darat: " .. (#parts > 0 and table.concat(parts, ", ") or "tidak ada (kerahkan dari Barracks)")
       lines[#lines + 1] = lastNote ~= "" and ("Info: " .. lastNote) or ""
       S.lines = lines
       if #need == 0 then
@@ -294,7 +314,15 @@ task.spawn(function()
       local planes = ospreys()
       if #planes == 0 then noteOnce("tidak ada Osprey (MV-22B) dengan pangkalan Helipad di darat") return end
       for _, h in ipairs(planes) do
-        if not busy[h] and onGround(h) and aboard(h) == 0 and #need > 0 then
+        if not busy[h] and aboard(h) > 0 and #need > 0 then
+          local hp = posOf(h)
+          table.sort(need, function(a, b)
+            return hp and (a.z.Position - hp).Magnitude < (b.z.Position - hp).Magnitude or false
+          end)
+          local job = table.remove(need, 1)
+          busy[h] = true
+          task.spawn(trip, h, job.z, {})
+        elseif not busy[h] and onGround(h) and aboard(h) == 0 and #need > 0 then
           if #free == 0 then noteOnce(("butuh Recon Squad lagi: %d zona belum terjaga"):format(#need)) break end
           local hp = posOf(h)
           -- nearest zone to this Osprey first
