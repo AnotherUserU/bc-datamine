@@ -1548,10 +1548,6 @@ do
       local b = button(4, y, 290, 24, "", C.btn, list)
       b.TextXAlignment = Enum.TextXAlignment.Left
       weaponRows[#weaponRows + 1] = { key = o[1], name = o[2], templates = o[3] or { o[1] }, btn = b }
-      table.insert(conns, b.MouseButton1Click:Connect(clicked(function()
-        weaponOff[o[1]] = not weaponOff[o[1]] or nil
-        st.weaponDirty = true
-      end)))
       y = y + 27
     end
     y = y + 4
@@ -1688,6 +1684,12 @@ local function clicked(fn)
     last = os.clock()
     fn()
   end
+end
+for _, r in ipairs(weaponRows) do   -- SENJATA checklist (rows are built above, before clicked existed)
+  table.insert(conns, r.btn.MouseButton1Click:Connect(clicked(function()
+    weaponOff[r.key] = not weaponOff[r.key] or nil
+    st.weaponDirty = true
+  end)))
 end
 -- tab kecil hanya untuk perangkat tanpa keyboard (HP); di PC panel hilang total, munculkan lagi dengan tombol pilihan user
 table.insert(conns, hideBtn.MouseButton1Click:Connect(clicked(function()
