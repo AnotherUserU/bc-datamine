@@ -19,7 +19,57 @@ local RUN_ID = ("%04x"):format(math.random(0, 0xffff))
 G.BCOspreyRun = RUN_ID
 local alive = true
 local function current() return alive and G.BCOspreyRun == RUN_ID end
-G.BC_OSPREY = { stop = function() alive = false end }
+-- ===== status panel (no on/off: the menu loads / stops this script). Built before any game module is required;
+-- only this panel thread touches it (Potassium: a thread that called game modules may not touch GUI) =====
+local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
+for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCOsprey" then old:Destroy() end end
+local UIS = game:GetService("UserInputService")
+local S = { title = "Auto Capture Osprey", lines = { "memulai..." }, visible = true }
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCOsprey", false, 58
+local frame = Instance.new("Frame")
+frame.Size, frame.Position = UDim2.fromOffset(300, 190), UDim2.new(0, 12, 0.5, -95)
+frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(22, 24, 30), 0, true, true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+local head = Instance.new("TextLabel")
+head.BackgroundTransparency, head.Position, head.Size = 1, UDim2.fromOffset(10, 6), UDim2.new(1, -46, 0, 20)
+head.Font, head.TextSize, head.TextColor3 = Enum.Font.GothamBold, 14, Color3.fromRGB(225, 228, 235)
+head.TextXAlignment, head.Text = Enum.TextXAlignment.Left, "Auto Capture Osprey (geser di sini)"
+head.Parent = frame
+local hide = Instance.new("TextButton")
+hide.Position, hide.Size, hide.Text = UDim2.new(1, -34, 0, 6), UDim2.fromOffset(26, 20), "-"
+hide.BackgroundColor3, hide.TextColor3, hide.BorderSizePixel = Color3.fromRGB(55, 60, 75), Color3.new(1, 1, 1), 0
+hide.Font, hide.TextSize = Enum.Font.GothamBold, 12
+hide.Parent = frame
+Instance.new("UICorner", hide).CornerRadius = UDim.new(0, 6)
+local body = Instance.new("TextLabel")
+body.BackgroundTransparency, body.Position, body.Size = 1, UDim2.fromOffset(10, 30), UDim2.new(1, -20, 1, -36)
+body.Font, body.TextSize, body.TextColor3 = Enum.Font.GothamMedium, 12, Color3.fromRGB(170, 175, 185)
+body.TextXAlignment, body.TextYAlignment, body.TextWrapped = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true
+body.Text = "memulai..."
+body.Parent = frame
+local tab = Instance.new("TextButton")
+tab.Position, tab.Size, tab.Text, tab.Visible = UDim2.new(0, 12, 0.5, -13), UDim2.fromOffset(80, 26), "OSPREY", false
+tab.BackgroundColor3, tab.TextColor3, tab.BorderSizePixel = Color3.fromRGB(22, 24, 30), Color3.new(1, 1, 1), 0
+tab.Font, tab.TextSize = Enum.Font.GothamBold, 12
+tab.Parent = gui
+local conns = {}
+table.insert(conns, hide.MouseButton1Click:Connect(function() S.visible = false end))
+table.insert(conns, tab.MouseButton1Click:Connect(function() S.visible = true end))
+gui.Parent = GUI_PARENT
+G.BC_OSPREY = { stop = function()
+  alive = false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+  pcall(function() gui:Destroy() end)
+end }
+task.spawn(function()   -- panel thread: reads S only
+  while alive and G.BCOspreyRun == RUN_ID and gui.Parent do
+    frame.Visible, tab.Visible = S.visible, not S.visible
+    body.Text = table.concat(S.lines, "\n")
+    task.wait(0.5)
+  end
+end)
 
 local RS = game:GetService("ReplicatedStorage")
 local CS = game:GetService("CollectionService")
@@ -152,12 +202,14 @@ end
 
 -- one Osprey trip: 2 squads -> zone -> spread -> back to the helipad
 local busy = setmetatable({}, { __mode = "k" })
+local doing = setmetatable({}, { __mode = "k" })   -- osprey -> what it is doing now (panel)
 local function trip(h, z, picks)
   local key = zoneKey(z)
   promised[key] = (promised[key] or 0) + #picks
   local ids = {}
   local okRun, err = pcall(function()
     log(("Osprey %s: jemput %d Recon Squad untuk %s"):format(h.Name, #picks, z.Name))
+    doing[h] = ("jemput %d squad -> %s"):format(#picks, z.Name)
     for _, s in ipairs(picks) do
       ids[#ids + 1] = attr(s, "SquadUid")
       local before = aboard(h)
@@ -167,6 +219,7 @@ local function trip(h, z, picks)
       if aboard(h) <= before then log(("Osprey %s: squad tidak naik (%s)"):format(h.Name, tostring(s.Name))) end
     end
     if aboard(h) == 0 then return end
+    doing[h] = ("terbang ke %s"):format(z.Name)
     heli("Unload", h, z.Position)
     local t0 = os.clock()
     while current() and aboard(h) > 0 and os.clock() - t0 < K.UNLOAD_WAIT do task.wait(1) end
@@ -185,6 +238,7 @@ local function trip(h, z, picks)
     log(("Osprey %s: %d squad turun di %s, menyebar (Defend), Osprey pulang"):format(h.Name, #out, z.Name))
     heli("Return", h)
   end)
+  doing[h] = nil
   promised[key] = math.max((promised[key] or 0) - #picks, 0)
   if not okRun then log("ERROR trip: " .. tostring(err)) end
   busy[h] = nil
@@ -207,6 +261,24 @@ task.spawn(function()
           if have < K.PER_ZONE then need[#need + 1] = { z = z, want = K.PER_ZONE - have } end
         end
       end
+      local mineN = 0
+      for _, z in ipairs(list) do if zoneMine(z) then mineN += 1 end end
+      local planes0 = ospreys()
+      local freeN = 0
+      for _, sq in ipairs(squads) do
+        local inZone = false
+        for _, z in ipairs(list) do if inside(z, posOf(sq)) then inZone = true end end
+        if not inZone then freeN += 1 end
+      end
+      local lines = {
+        ("Zona: %d milikmu / %d diketahui, %d butuh squad"):format(mineN, #list, #need),
+        ("Osprey (helipad darat): %d   Recon Squad bebas: %d / %d"):format(#planes0, freeN, #squads),
+      }
+      for _, h in ipairs(planes0) do
+        lines[#lines + 1] = ("- %s: %s"):format(h.Name, doing[h] or (busy[h] and "bertugas" or (onGround(h) and "siap di helipad" or "terbang")))
+      end
+      lines[#lines + 1] = lastNote ~= "" and ("Info: " .. lastNote) or ""
+      S.lines = lines
       if #need == 0 then
         noteOnce(#list > 0 and ("%d zona: semua milikmu atau sudah dijaga 2 Recon Squad"):format(#list)
           or "belum ada zona terlihat: jelajahi peta (kamera / unit) supaya zona termuat dan diingat")
