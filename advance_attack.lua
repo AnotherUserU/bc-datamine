@@ -127,6 +127,52 @@ local ALIASES = {
   { "pelican", { "FP9 Pelican Launcher" } }, { "fp9", { "FP9 Pelican Launcher" } },
   { "zircon", { "Zircon Launcher" } },
 }
+-- ===== SENJATA: checklist. Yang tidak dicentang tidak ikut menyerang (gelombang, kapal, anti kapal, pesawat, silo) =====
+-- key -> daftar template launcher. Drone per kelompok (3), sisanya per jenis launcher.
+local WEAPON_GROUPS = {
+  { "Drone", { { "d:shahed", "Shahed-136 (+pack)", GROUP.shahed }, { "d:shahed236", "Shahed-236 (+pack)", GROUP.shahed236 },
+    { "d:karrar", "Karrar / OWE / Geran-5", GROUP.karrar } } },
+  { "Rudal jelajah", { { "GLCM Launcher", "GLCM / Tomahawk" }, { "MdCN Launcher", "MdCN" }, { "FP-5 Flamingo Launcher", "FP-5 Flamingo" } } },
+  { "SRBM", { { "SRBMLauncher", "SRBM" }, { "B-Strike1000Launcher", "B-Strike 1000" }, { "M270Launcher", "ATACMS (M270)" },
+    { "IskanderLauncher", "Iskander" }, { "Hades Launcher", "Hades" } } },
+  { "MRBM", { { "MRBMLauncher", "MRBM" }, { "B-STRIKE 2500 Launcher", "B-Strike 2500" }, { "Himars PrSM", "PrSM" },
+    { "FP9 Pelican Launcher", "FP9 Pelican" } } },
+  { "Heavy MRBM", { { "HeavyMRBMLauncher", "Heavy MRBM" }, { "Typhon Launcher", "Typhon" } } },
+  { "Cluster", { { "ClusterBMLauncher", "Cluster BM" }, { "ATACMS Cluster Launcher", "ATACMS Cluster" } } },
+  { "Hypersonic", { { "Hypersonic BM Launcher", "Hypersonic BM" }, { "B-STRIKE Hypersonic launcher", "B-Strike HGV" },
+    { "Dark Eagle Launcher", "Dark Eagle" }, { "Zircon Launcher", "Zircon" }, { "Blackbeard Launcher", "Blackbeard" } } },
+  { "Kapal (darat)", { { "n:SLBM", "SLBM / CPS" }, { "n:Tomahawk", "Tomahawk kapal" } } },
+  { "Anti kapal", { { "CoastalLauncher", "Coastal" }, { "ASBMLauncher", "ASBM" } } },
+  { "Pesawat", { { "a:Cruise", "Cruise missile" }, { "a:ALBM", "ALBM" }, { "a:JDAM", "JDAM (terbang di atas musuh)" } } },
+  { "Silo", { { "MissileSilo", "ICBM (MIRV)" } } },
+}
+K.WEAPON_FILE = "bc_attack_senjata.txt"
+K.AIR_DEFAULT_OFF = { ["a:Cruise"] = true, ["a:ALBM"] = true, ["a:JDAM"] = true }   -- new: off until ticked
+local KEY_OF = {}   -- template -> key
+for _, g in ipairs(WEAPON_GROUPS) do
+  for _, o in ipairs(g[2]) do
+    for _, t in ipairs(o[3] or { o[1] }) do
+      if not o[1]:find("^[nad]:") or o[3] then KEY_OF[t] = o[1] end
+    end
+  end
+end
+local weaponOff = {}
+do
+  local okRead, saved = pcall(readfile, K.WEAPON_FILE)
+  if okRead and type(saved) == "string" and saved:find("^v1") then
+    for key in saved:gmatch("\n([^\n]+)") do weaponOff[key] = true end
+  else
+    for key in pairs(K.AIR_DEFAULT_OFF) do weaponOff[key] = true end
+  end
+end
+local function weaponOn(key) return key == nil or not weaponOff[key] end
+local function templateOn(t) return weaponOn(KEY_OF[t]) end
+local function saveWeapons()
+  local lines = { "v1" }
+  for key in pairs(weaponOff) do lines[#lines + 1] = key end
+  pcall(writefile, K.WEAPON_FILE, table.concat(lines, "\n"))
+end
+
 -- launcher yang tiap misilnya jadi entri sendiri (sama seperti fireBarrage di game)
 local SEPARATE = {
   ["Typhon Launcher"] = true, ["Dark Eagle Launcher"] = true, ["Blackbeard Launcher"] = true,
@@ -283,6 +329,7 @@ local function readyLaunchers(templates, used)
   for _, t in ipairs(templates) do want[t] = true end
   for l in pairs(myLaunchers()) do
     if l.Parent == Placed and not used[l] and want[l:GetAttribute("RoadTemplateName")]
+      and templateOn(l:GetAttribute("RoadTemplateName"))
       and l:GetAttribute("UnderConstruction") ~= true and l:GetAttribute("Destroyed") ~= true
       and not ((l:GetAttribute("ReloadingUntil") or 0) > now)
       and l:GetAttribute("MissileLoaded") ~= false and l:GetAttribute("AwaitingMissileStock") ~= true then
@@ -300,6 +347,7 @@ local function shotsReady(templates, used)
   for _, t in ipairs(templates) do want[t] = true end
   for l in pairs(myLaunchers()) do
     if l.Parent == Placed and not used[l] and want[l:GetAttribute("RoadTemplateName")]
+      and templateOn(l:GetAttribute("RoadTemplateName"))
       and l:GetAttribute("UnderConstruction") ~= true and l:GetAttribute("Destroyed") ~= true
       and l:GetAttribute("AwaitingMissileStock") ~= true then
       local n = shotsOf(l)
@@ -906,7 +954,7 @@ local function navyShooters(only)
       for _, w in ipairs(K.NAVY_WEAPONS) do
         local ammo = tonumber(ship:GetAttribute("Ammo_" .. w)) or 0
         -- aturan game: Tomahawk tidak bisa dari kapal selam yang menyelam; SLBM/CPS boleh dari kapal mana pun (Zumwalt)
-        if ammo > 0 and not (w == "Tomahawk" and submerged) and (not only or only(w)) then
+        if ammo > 0 and weaponOn("n:" .. w) and not (w == "Tomahawk" and submerged) and (not only or only(w)) then
           list[#list + 1] = { ship = ship, weapon = w, ammo = ammo, pos = shipPos(ship) }
         end
       end
@@ -933,6 +981,33 @@ local function navyFire(count, aim, only)
     if not pick then break end
     local ok = pcall(fire.FireServer, fire, { ships = { pick.ship }, weapon = pick.weapon, target = point, rounds = 1 })
     if ok then pick.ammo, sent = pick.ammo - 1, sent + 1 end
+  end
+  return sent
+end
+-- PESAWAT: tiap gelombang, tiap pesawatmu yang punya amunisi senjata yang dicentang menembak 1 ke sasaran berikutnya
+-- (sama dengan tombol CRUISE MISSILE / ALBM / JDAM di game: HeliRemotes.Order {action, units, target, rounds = 1})
+local AIR_KINDS = { { "a:Cruise", "Cruise", "Cruise" }, { "a:ALBM", "ALBM", "Ballistic" }, { "a:JDAM", "JDAM", "Bomb" } }
+local function airFire(aim)
+  local remotes = RS:FindFirstChild("HeliRemotes")
+  local order = remotes and remotes:FindFirstChild("Order")
+  local folder = workspace:FindFirstChild("Helicopters")
+  if not (order and folder) then return 0 end
+  local any = false
+  for _, k in ipairs(AIR_KINDS) do any = any or weaponOn(k[1]) end
+  if not any then return 0 end
+  local sent = 0
+  for _, jet in ipairs(folder:GetChildren()) do
+    if not (current() and running) then break end
+    if jet:GetAttribute("OwnerUserId") == lp.UserId and jet:GetAttribute("Destroyed") ~= true then
+      for _, k in ipairs(AIR_KINDS) do
+        if weaponOn(k[1]) and (tonumber(jet:GetAttribute("Ammo_" .. k[2])) or 0) > 0 then
+          local point = aim()
+          if not point then return sent end
+          if pcall(order.FireServer, order, { action = k[3], units = { jet }, target = point, rounds = 1 }) then sent = sent + 1 end
+          break   -- one order per aircraft per wave
+        end
+      end
+    end
   end
   return sent
 end
@@ -991,12 +1066,13 @@ local function fireWave(index, wave, aim, used, carry, isLast)
     for _ in ipairs(navyShooters(backupWeapon)) do extra = extra + 1 end
     navy = navy + navyFire(extra, aim, backupWeapon)
   end
+  local air = (current() and running) and airFire(aim) or 0
   note(("G%d: %s | tembak %d%s%s%s"):format(index, table.concat(summary, ", "), sent,
     fromCarry > 0 and (" (+%d sisa sebelumnya)"):format(fromCarry) or "",
     #nextCarry > 0 and (", %d ikut gelombang berikut"):format(#nextCarry) or "",
     short > 0 and (" | kurang %d, kapal %d"):format(short, navy) or "")
-    .. (slbm > 0 and (" | SLBM kapal %d"):format(slbm) or ""))
-  return sent + navy + slbm, nextCarry
+    .. (slbm > 0 and (" | SLBM kapal %d"):format(slbm) or "") .. (air > 0 and (" | pesawat %d"):format(air) or ""))
+  return sent + navy + slbm + air, nextCarry
 end
 
 -- satu putaran = semua baris dari atas ke bawah. Mode ulang: putar terus sampai BERHENTI ditekan.
@@ -1448,13 +1524,67 @@ titleLbl.Text, titleLbl.Size = "Advance Attack", UDim2.fromOffset(200, 18)
 local hideBtn = button(286, 6, 26, 22, "-")
 -- ===== tab =====
 local pages, tabBtns = {}, {}
-for i, t in ipairs({ { "serang", "SERANG" }, { "rencana", "RENCANA" }, { "otomatis", "OTOMATIS" } }) do
+for i, t in ipairs({ { "serang", "SERANG" }, { "rencana", "RENCANA" }, { "otomatis", "OTOMATIS" }, { "senjata", "SENJATA" } }) do
   pages[t[1]] = make("Frame", { Position = UDim2.fromOffset(0, 70), Size = UDim2.new(1, 0, 0, 350),
     BackgroundTransparency = 1, Visible = i == 1 })
-  tabBtns[t[1]] = button(10 + (i - 1) * 101, 36, 98, 28, t[2], i == 1 and C.go or C.btn)
+  tabBtns[t[1]] = button(10 + (i - 1) * 76, 36, 72, 28, t[2], i == 1 and C.go or C.btn)
 end
 st.tab = "serang"
 local P1, P2, P3 = pages.serang, pages.rencana, pages.otomatis
+-- ----- SENJATA: checklist (dicentang = ikut menyerang) -----
+local weaponRows = {}
+do
+  local P4 = pages.senjata
+  local hint = label(2, 14, 11, C.dim, nil, P4)
+  hint.Text = "Centang = ikut menyerang. Alur rencana tetap sama."
+  local list = make("ScrollingFrame", { Position = UDim2.fromOffset(6, 20), Size = UDim2.new(1, -12, 0, 326),
+    BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6, CanvasSize = UDim2.fromOffset(0, 0) }, P4)
+  local y = 0
+  for _, g in ipairs(WEAPON_GROUPS) do
+    local head = make("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(4, y), Size = UDim2.new(1, -8, 0, 18),
+      Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = g[1], TextXAlignment = Enum.TextXAlignment.Left }, list)
+    y = y + 20
+    for _, o in ipairs(g[2]) do
+      local b = button(4, y, 290, 24, "", C.btn, list)
+      b.TextXAlignment = Enum.TextXAlignment.Left
+      weaponRows[#weaponRows + 1] = { key = o[1], name = o[2], templates = o[3] or { o[1] }, btn = b }
+      table.insert(conns, b.MouseButton1Click:Connect(clicked(function()
+        weaponOff[o[1]] = not weaponOff[o[1]] or nil
+        st.weaponDirty = true
+      end)))
+      y = y + 27
+    end
+    y = y + 4
+  end
+  list.CanvasSize = UDim2.fromOffset(0, y)
+end
+-- how many of each the player owns (launchers, ship ammo, aircraft ammo), refreshed every few seconds
+local weaponCount, weaponCountAt = {}, -math.huge
+local function countWeapons()
+  if os.clock() - weaponCountAt < 3 then return weaponCount end
+  weaponCountAt = os.clock()
+  local c = {}
+  for _, l in ipairs(Placed:GetChildren()) do
+    if l:GetAttribute("PlacementOwnerUserId") == lp.UserId then
+      local key = KEY_OF[l:GetAttribute("RoadTemplateName") or ""]
+      if key then c[key] = (c[key] or 0) + 1 end
+    end
+  end
+  local ships = workspace:FindFirstChild("Ships")
+  for _, ship in ipairs(ships and ships:GetChildren() or {}) do
+    if ship:GetAttribute("OwnerUserId") == lp.UserId then
+      for _, w in ipairs(K.NAVY_WEAPONS) do c["n:" .. w] = (c["n:" .. w] or 0) + (tonumber(ship:GetAttribute("Ammo_" .. w)) or 0) end
+    end
+  end
+  local helis = workspace:FindFirstChild("Helicopters")
+  for _, jet in ipairs(helis and helis:GetChildren() or {}) do
+    if jet:GetAttribute("OwnerUserId") == lp.UserId then
+      for _, k in ipairs({ "Cruise", "ALBM", "JDAM" }) do c["a:" .. k] = (c["a:" .. k] or 0) + (tonumber(jet:GetAttribute("Ammo_" .. k)) or 0) end
+    end
+  end
+  weaponCount = c
+  return c
+end
 
 -- ----- SERANG: pilih musuh -> LOAD -> SERANG -----
 local enemyBtn = button(10, 4, 222, 32, "PILIH MUSUH", nil, P1)
@@ -1818,6 +1948,15 @@ task.spawn(function()
         if #list == 0 then st.status = "Belum ada pemain lain yang punya plot." end
       end
       for name, pg in pairs(pages) do pg.Visible = name == st.tab end
+      if st.tab == "senjata" or st.weaponDirty then
+        local cnt = countWeapons()
+        for _, r in ipairs(weaponRows) do
+          local on = weaponOn(r.key)
+          r.btn.Text = ("  [%s]  %s  (%d)"):format(on and "X" or " ", r.name, cnt[r.key] or 0)
+          r.btn.BackgroundColor3 = on and C.go or C.btn
+        end
+      end
+      if st.weaponDirty then st.weaponDirty = false saveWeapons() end
       for name, b in pairs(tabBtns) do b.BackgroundColor3 = name == st.tab and C.go or C.btn end
       pickBtn.Text = st.picking and "BATAL" or "KLIK PETA"
       pickBtn.BackgroundColor3 = st.picking and C.warn or C.btn
