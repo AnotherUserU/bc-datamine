@@ -38,10 +38,10 @@ local UI = (function()
   local U = {}
   local rgb, V2 = Color3.fromRGB, Vector2.new
   local UISvc = game:GetService("UserInputService")
-  -- one look for every panel: white cards on pale sea blue, navy for the main action, sea blue for what is on
-  U.colors = { bg = rgb(232, 242, 247), card = rgb(255, 255, 255), field = rgb(232, 242, 247), line = rgb(217, 231, 239), text = rgb(13, 53, 83),
-    soft = rgb(54, 86, 108), meta = rgb(80, 108, 128), navy = rgb(13, 53, 83), accent = rgb(32, 108, 156), onAccent = rgb(255, 255, 255),
-    link = rgb(20, 99, 158), danger = rgb(178, 56, 50), track = rgb(163, 187, 202), knob = rgb(255, 255, 255), bad = rgb(184, 42, 38) }
+  -- one look for every panel: deep navy, sea blue for what is on and for the main action
+  U.colors = { bg = rgb(9, 34, 54), card = rgb(14, 49, 76), field = rgb(27, 68, 99), line = rgb(30, 70, 100), text = rgb(229, 240, 246),
+    soft = rgb(183, 206, 220), meta = rgb(150, 180, 198), navy = rgb(34, 114, 164), accent = rgb(34, 114, 164), onAccent = rgb(255, 255, 255),
+    link = rgb(116, 194, 236), danger = rgb(170, 58, 52), track = rgb(74, 113, 141), knob = rgb(240, 247, 251), bad = rgb(255, 150, 138) }
   local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
   if type(G.BC_UI_ZOOM) ~= "number" then
     local ok, t = pcall(readfile, "bc_ui_zoom.txt")
