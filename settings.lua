@@ -7,7 +7,7 @@ end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCSettings" then old:Destroy() end end
 if not G.BC_WAR and G.BC_HUB then pcall(G.BC_HUB.stop) G.BC_HUB = nil end   -- the old Main Script would run everything twice
-if G.BC_UTIL and (not G.BC_LEAVE or G.BC_LEAVE.v ~= 2) then pcall(G.BC_UTIL.stop) G.BC_UTIL = nil end   -- an older util.lua is running: load the new one
+if G.BC_UTIL and (not G.BC_LEAVE or G.BC_LEAVE.v ~= 3) then pcall(G.BC_UTIL.stop) G.BC_UTIL = nil end   -- an older util.lua is running: load the new one
 local alive, conns = true, {}
 G.BC_RELOAD = G.BC_RELOAD or {}
 G.BC_RELOAD["settings.lua"] = true
@@ -1633,6 +1633,8 @@ do
     if t:find("%w") then L().names, L().dirty = t:gsub("[\r\n]", " "), true end
     return L().names
   end })
+  s:toggle({ label = "Surrender when attacked", help = function() return L().warStatus or "To anyone who declares war on you. Free in the first 4 minutes" end, get = function() return L().surrender == true end,
+    click = function() if G.BC_LEAVE then L().surrender, L().dirty = not L().surrender, true end end })
   s:action({ label = "Quiet server", help = function() return L().quietStatus or "Moves you to the server with the fewest players" end, text = function() return L().quiet and "Cancel" or "Go" end,
     click = function() if G.BC_LEAVE then L().quiet = not L().quiet if not L().quiet then L().quietStatus = nil end end end })
   s:toggle({ label = "Hide buildings", help = function() return hideOpt.on and ("%d hidden"):format(hideOpt.count) or "Makes the map lighter to draw" end, get = function() return hideOpt.on end, click = function() setHide(not hideOpt.on) end })

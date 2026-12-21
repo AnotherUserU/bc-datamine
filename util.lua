@@ -151,12 +151,12 @@ if G.BC_RESUMED then task.spawn(autoClaim) end
 -- ===== PINDAH SERVER kalau ada anggota faksi tertentu =====
 -- Faksi tiap pemain dibaca dari jendela Diplomacy (DiplomacyRemotes.State.players[].factionName). Keluar saat bertempur kena
 -- penalti game (30% uang, pendapatan diblokir sampai 7 hari): selama atribut CombatLogWarning menyala, ditunggu dulu.
--- G.BC_LEAVE dipakai panel Settings; tersimpan di bc_leave_faction.txt (baris 1 = 1/0, baris 2 = nama, pisah koma).
-local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800, SURRENDER_GAP = 10, SURRENDER_TRIES = 6 }
-local leave = { on = false, names = "Black Aurum", status = "", dirty = false, v = 2 }   -- v: a window that needs a newer util.lua reloads it (bundle.py)
+-- G.BC_LEAVE dipakai panel Settings; tersimpan di bc_leave_faction.txt (baris 1 = 1/0, baris 2 = nama, pisah koma, baris 3 = menyerah ke semua 1/0).
+local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800, SURRENDER_GAP = 10, SURRENDER_TRIES = 6, SURRENDER_SLOW = 60 }
+local leave = { on = false, names = "Black Aurum", status = "", dirty = false, surrender = false, v = 3 }   -- v: a window that needs a newer util.lua reloads it (bundle.py)
 pcall(function()
-  local on, names = readfile(LV.FILE):match("^(%d)[^\n]*\n([^\n]*)")
-  if on then leave.on, leave.names = on == "1", names end
+  local on, names, sur = readfile(LV.FILE):match("^(%d)[^\n]*\n([^\n]*)\n?(%d?)")
+  if on then leave.on, leave.names, leave.surrender = on == "1", names, sur == "1" end
 end)
 G.BC_LEAVE = leave
 local function plain(s) return (tostring(s or ""):lower():gsub("[^%w]", "")) end
@@ -239,24 +239,23 @@ task.spawn(function()
     if type(d.wars) == "table" then wars = d.wars end
     if type(d.result) == "table" and d.result.op == "surrender" then
       warAnswer = d.result.ok and "" or tostring(d.result.message or "refused")
+      leave.warStatus = d.result.ok and "Surrendered at " .. os.date("%H:%M") .. ", the war is over" or "The game refused: " .. warAnswer
       warn("BC auto leave: surrender " .. (d.result.ok and "accepted" or warAnswer))
     end
   end))
 end)
-local function surrenderTo(ids)   -- true while a war they declared on you is still open and worth another try
+local function surrenderTo(ids)   -- ids nil = whoever declared war on you. True while such a war is open and waiting for it makes sense
   local open = false
   for _, w in ipairs(wars) do
     local other = w.side == "defender" and w.state ~= "Ended" and type(w.sides) == "table" and w.sides.attacker
     for _, m in ipairs(type(other) == "table" and other.members or {}) do
-      if ids[m.userId] then
+      if ids == nil or ids[m.userId] then
         local t = tried[w.id] or { n = 0, at = -math.huge }
         tried[w.id] = t
-        if t.n < LV.SURRENDER_TRIES then
-          open = true
-          if os.clock() - t.at >= LV.SURRENDER_GAP then
-            t.n, t.at = t.n + 1, os.clock()
-            pcall(warAction.FireServer, warAction, "surrender", { warId = w.id })
-          end
+        open = open or t.n < LV.SURRENDER_TRIES
+        if os.clock() - t.at >= (t.n < LV.SURRENDER_TRIES and LV.SURRENDER_GAP or LV.SURRENDER_SLOW) then   -- refused: the game may only allow it later
+          t.n, t.at = t.n + 1, os.clock()
+          pcall(warAction.FireServer, warAction, "surrender", { warId = w.id })
         end
         break
       end
@@ -264,6 +263,20 @@ local function surrenderTo(ids)   -- true while a war they declared on you is st
   end
   return open
 end
+task.spawn(function()   -- "surrender to everyone": needs no faction, stays on this server. Also saves the settings
+  local askAt = 0
+  while current() do
+    if leave.dirty then
+      leave.dirty = false
+      pcall(writefile, LV.FILE, (leave.on and "1" or "0") .. "\n" .. leave.names .. "\n" .. (leave.surrender and "1" or "0"))
+    end
+    if leave.surrender and warAction and not disconnectedAt then
+      if os.clock() >= askAt then askAt = os.clock() + LV.ASK pcall(warAction.FireServer, warAction, "requestState") end
+      surrenderTo(nil)
+    end
+    task.wait(1)
+  end
+end)
 task.spawn(function()
   local remotes = game:GetService("ReplicatedStorage"):WaitForChild("DiplomacyRemotes", 60)
   local action, stateEvent = remotes and remotes:WaitForChild("Action", 30), remotes and remotes:WaitForChild("State", 30)
@@ -276,10 +289,6 @@ task.spawn(function()
   end))
   table.insert(conns, Players.PlayerAdded:Connect(function() askAt = os.clock() + 4 end))   -- the newcomer's faction needs a moment to load
   while current() do
-    if leave.dirty then
-      leave.dirty = false
-      pcall(writefile, LV.FILE, (leave.on and "1" or "0") .. "\n" .. leave.names)
-    end
     if leave.on and not disconnectedAt then
       if os.clock() >= askAt then askAt = os.clock() + LV.ASK pcall(action.FireServer, action, "RequestState") if warAction then pcall(warAction.FireServer, warAction, "requestState") end end
       local p, ids = nil, nil
