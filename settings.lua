@@ -7,6 +7,7 @@ end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCSettings" then old:Destroy() end end
 if not G.BC_WAR and G.BC_HUB then pcall(G.BC_HUB.stop) G.BC_HUB = nil end   -- the old Main Script would run everything twice
+if G.BC_UTIL and not G.BC_LEAVE then pcall(G.BC_UTIL.stop) G.BC_UTIL = nil end   -- an older util.lua is running: load the new one
 local alive, conns = true, {}
 G.BC_RELOAD = G.BC_RELOAD or {}
 G.BC_RELOAD["settings.lua"] = true
@@ -1625,6 +1626,13 @@ do
   s = p:section("Comfort")
   s:toggle({ label = "Stay in the game", help = function() return afk.count > 0 and ("Stopped the idle kick %d times"):format(afk.count) or "Prevents the kick after 20 minutes without input" end,
     get = function() return afk.on end, click = function() afk.on = not afk.on end })
+  local function L() return G.BC_LEAVE or {} end   -- the work is done in util.lua
+  s:toggle({ label = "Leave when a faction joins", help = function() return L().on and L().status or "Moves you to another server. Waits while you are in a fight" end, get = function() return L().on == true end,
+    click = function() if G.BC_LEAVE then L().on, L().dirty = not L().on, true end end })
+  s:field({ label = "Factions", follow = true, help = "Separate names with a comma", width = 190, placeholder = "Black Aurum", when = function() return L().on == true end, get = function() return L().names or "" end, set = function(t)
+    if t:find("%w") then L().names, L().dirty = t:gsub("[\r\n]", " "), true end
+    return L().names
+  end })
   s:toggle({ label = "Hide buildings", help = function() return hideOpt.on and ("%d hidden"):format(hideOpt.count) or "Makes the map lighter to draw" end, get = function() return hideOpt.on end, click = function() setHide(not hideOpt.on) end })
 end
 win.run()

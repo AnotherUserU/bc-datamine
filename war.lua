@@ -7,6 +7,7 @@ end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCWar" then old:Destroy() end end
 if not G.BC_WAR and G.BC_HUB then pcall(G.BC_HUB.stop) G.BC_HUB = nil end   -- the old Main Script would run everything twice
+if G.BC_UTIL and not G.BC_LEAVE then pcall(G.BC_UTIL.stop) G.BC_UTIL = nil end   -- an older util.lua is running: load the new one
 local alive, conns = true, {}
 G.BC_RELOAD = G.BC_RELOAD or {}
 G.BC_RELOAD["war.lua"] = true

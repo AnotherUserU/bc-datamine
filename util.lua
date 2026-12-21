@@ -148,6 +148,86 @@ local function autoClaim()
 end
 if G.BC_RESUMED then task.spawn(autoClaim) end
 
+-- ===== PINDAH SERVER kalau ada anggota faksi tertentu =====
+-- Faksi tiap pemain dibaca dari jendela Diplomacy (DiplomacyRemotes.State.players[].factionName). Keluar saat bertempur kena
+-- penalti game (30% uang, pendapatan diblokir sampai 7 hari): selama atribut CombatLogWarning menyala, ditunggu dulu.
+-- G.BC_LEAVE dipakai panel Settings; tersimpan di bc_leave_faction.txt (baris 1 = 1/0, baris 2 = nama, pisah koma).
+local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800 }
+local leave = { on = false, names = "Black Aurum", status = "", dirty = false }
+pcall(function()
+  local on, names = readfile(LV.FILE):match("^(%d)[^\n]*\n([^\n]*)")
+  if on then leave.on, leave.names = on == "1", names end
+end)
+G.BC_LEAVE = leave
+local function plain(s) return (tostring(s or ""):lower():gsub("[^%w]", "")) end
+local function notify(text)
+  pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Auto leave", Text = text, Duration = 8 }) end)
+end
+local function badPlayer(state)   -- first player of an unwanted faction (never your own faction)
+  local mine = plain(state.factionName)
+  for _, p in ipairs(type(state.players) == "table" and state.players or {}) do
+    local f = plain(p.factionName)
+    if f ~= "" and f ~= mine and p.userId ~= lp.UserId then
+      for name in tostring(leave.names):gmatch("[^,]+") do
+        local n = plain(name)
+        if n ~= "" and f:find(n, 1, true) then return p end
+      end
+    end
+  end
+end
+local function seenServers()   -- servers left in the last half hour: do not go back there
+  local list = {}
+  pcall(function() for id, t in readfile(LV.SEEN):gmatch("(%S+) (%d+)") do if os.time() - tonumber(t) < LV.AVOID then list[id] = tonumber(t) end end end)
+  return list
+end
+local function hop()
+  local seen, lines, free = seenServers(), {}, {}
+  seen[game.JobId] = os.time()
+  for id, t in pairs(seen) do lines[#lines + 1] = id .. " " .. t end
+  pcall(writefile, LV.SEEN, table.concat(lines, "\n"))
+  pcall(function()
+    local d = game:GetService("HttpService"):JSONDecode(game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(game.PlaceId)))
+    for _, s in ipairs(d.data) do if not seen[s.id] and s.playing < s.maxPlayers - 1 then free[#free + 1] = s.id end end
+  end)
+  queueScripts()
+  if #free > 0 then pcall(TeleportService.TeleportToPlaceInstance, TeleportService, game.PlaceId, free[math.random(#free)], lp)
+  else pcall(TeleportService.Teleport, TeleportService, game.PlaceId, lp) end
+end
+task.spawn(function()
+  local remotes = game:GetService("ReplicatedStorage"):WaitForChild("DiplomacyRemotes", 60)
+  local action, stateEvent = remotes and remotes:WaitForChild("Action", 30), remotes and remotes:WaitForChild("State", 30)
+  if not (action and stateEvent) then leave.status = "Factions cannot be read" return end
+  local state, askAt = nil, 0
+  table.insert(conns, stateEvent.OnClientEvent:Connect(function(d)
+    if type(d) ~= "table" then return end
+    if d.result then d = d.state end
+    if type(d) == "table" and type(d.players) == "table" then state = d end
+  end))
+  table.insert(conns, Players.PlayerAdded:Connect(function() askAt = os.clock() + 4 end))   -- the newcomer's faction needs a moment to load
+  while current() do
+    if leave.dirty then
+      leave.dirty = false
+      pcall(writefile, LV.FILE, (leave.on and "1" or "0") .. "\n" .. leave.names)
+    end
+    if leave.on and not disconnectedAt then
+      if os.clock() >= askAt then askAt = os.clock() + LV.ASK pcall(action.FireServer, action, "RequestState") end
+      local p = state and badPlayer(state)
+      if not p then leave.status = state and "Nobody of them is here" or "Checking players"
+      elseif lp:GetAttribute("CombatLogWarning") == true then
+        leave.status = ("%s is here. Waiting for the fight to end, leaving now costs 30%% of your money"):format(tostring(p.username or p.name))
+      else
+        leave.status = ("%s (%s) is here. Changing server"):format(tostring(p.username or p.name), tostring(p.factionName))
+        notify(leave.status)
+        warn("BC auto leave: " .. leave.status)
+        task.wait(LV.NOTICE)
+        if current() and leave.on and lp:GetAttribute("CombatLogWarning") ~= true then hop() task.wait(LV.RETRY) end
+        state = nil   -- still here (server full): ask again, then try another one
+      end
+    end
+    task.wait(1)
+  end
+end)
+
 -- ===== loop utama =====
 task.spawn(function()
   local checked = -math.huge
