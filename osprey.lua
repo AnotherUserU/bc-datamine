@@ -1,6 +1,6 @@
 -- Build and Conquer: AUTO CAPTURE OSPREY. INTERNAL (Potassium). Dimuat = jalan (berhenti lewat menu BC Main).
 -- Tiap helipad darat: spawn Osprey dari stok -> naikkan 2 unit dari Barracks (jenis dipilih per helipad) -> terbang ke
--- zona yang dicentang -> pasukan turun, Defend, menyebar di dalam zona -> Osprey pulang -> ulang sampai semua milikmu.
+-- zona yang dicentang -> pasukan turun, Defend, menyebar (tambang / ladang minyak: berkeliling lingkaran) -> Osprey pulang -> ulang sampai semua milikmu.
 -- Oil rig tidak ikut (hanya kapal yang bisa). Zona jauh dimuat sendiri. Log: bc_osprey_log.txt.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
@@ -19,7 +19,7 @@ G.BCOspreyRun = RUN_ID
 local alive = true
 local function current() return alive and G.BCOspreyRun == RUN_ID end
 
--- ===== choices (saved): pads[padKey] = squad id or "off" (nil = not chosen yet: waits); skip[zoneKey] = true =====
+-- ===== choices (saved): pads[padKey] = squad id or "off" (nil = not chosen yet: waits); skip[zoneKey] = true / false, skipNew = for zones never clicked =====
 local Http = game:GetService("HttpService")
 local CHOICE_FILE = "bc_osprey_pilihan.json"
 local C = { pads = {}, skip = {} }
@@ -28,8 +28,13 @@ pcall(function()
   if type(d) == "table" then
     if type(d.pads) == "table" then C.pads = d.pads end
     if type(d.skip) == "table" then C.skip = d.skip end
+    C.skipNew = d.skipNew == true
   end
 end)
+local function ticked(key)
+  if C.skip[key] ~= nil then return not C.skip[key] end
+  return not C.skipNew
+end
 
 -- ===== panel. Built before any game module is required; only the panel thread touches it (Potassium: a thread that
 -- called game modules may not touch GUI). The worker writes S, buttons write C. =====
@@ -109,10 +114,10 @@ local function zoneRow(i)
   r.b = button(lists.zones, 0, (i - 1) * 28, 310, 24, function()
     if r.key == "all" then
       local anyOn = false
-      for _, z in ipairs(S.zones) do if not C.skip[z.key] then anyOn = true end end
-      for _, z in ipairs(S.zones) do C.skip[z.key] = anyOn or nil end
+      for _, z in ipairs(S.zones) do if ticked(z.key) then anyOn = true end end
+      C.skip, C.skipNew = {}, anyOn
     else
-      C.skip[r.key] = not C.skip[r.key] or nil
+      C.skip[r.key] = ticked(r.key)
     end
     V.dirty = true
   end)
@@ -169,7 +174,7 @@ local function draw()
   tabPads.BackgroundColor3 = V.tab == "pads" and BLUE or GREY
   tabZones.BackgroundColor3 = V.tab == "zones" and BLUE or GREY
   local on, items = 0, {}
-  for _, z in ipairs(S.zones) do if not C.skip[z.key] then on += 1 end end
+  for _, z in ipairs(S.zones) do if ticked(z.key) then on += 1 end end
   tabZones.Text = ("ZONA (%d/%d)"):format(on, #S.zones)
   if show == "pads" then
     for _, p in ipairs(S.pads) do
@@ -181,7 +186,7 @@ local function draw()
   elseif show == "zones" then
     if #S.zones > 0 then items[1] = { key = "all", text = "  SEMUA / KOSONGKAN", color = BLUE } end
     for _, z in ipairs(S.zones) do
-      local ok = not C.skip[z.key]
+      local ok = ticked(z.key)
       items[#items + 1] = { key = z.key, color = ok and GREEN or GREY, text = ("  [%s] %s: %s"):format(ok and "X" or " ", z.label, z.status) }
     end
     fill("zones", zoneRow, 28, items)
@@ -214,16 +219,18 @@ local K = {
   TICK = 2,
   SEATS = 2,             -- unit per Osprey
   BASE_GAP = 0.5,        -- server menerima 3 perintah helipad per detik
-  BUY_WAIT = 12, BOARD_WAIT = 8,
+  BUY_WAIT = 12, BOARD_WAIT = 12,
   FLY_WAIT = 240, HOME_WAIT = 240,
   RETRY = 15,            -- jeda satu helipad setelah gagal
   SPREAD = 0.35,         -- jarak dari tengah, bagian dari panjang/lebar zona (0.5 = tepi)
   NEAR = 60,             -- squad sejauh ini dari tepi zona dianggap bertugas di zona itu
   RESPREAD = 45,         -- ulangi perintah menyebar selama zona belum milikmu
+  PATROL = 12,           -- lingkaran tambang: pindah ke titik berikutnya tiap 12 detik
+  CLAIM = 20,            -- radius tanah yang diklaim satu squad (FrontLine.Capture.squadRadius)
   REFRESH = 60,          -- muat ulang zona jauh supaya statusnya baru
   LOG = "bc_osprey_log.txt", ZONE_FILE = "bc_osprey_zones.json",
-  -- where zones stood on 2026-12-04; only looked at, never flown to unless a zone is really there
-  SEEDS = { { -852, 521 }, { -944, 167 }, { -729, 1386 }, { -1205, 973 }, { -787, 1741 }, { -1304, 2189 }, { -717, 916 },
+  -- places to look first (old zones, map airfields); never flown to unless a zone is really there
+  SEEDS = { { 220, -216 }, { -1956, -129 }, { -3054, 2365 }, { -852, 521 }, { -944, 167 }, { -729, 1386 }, { -1205, 973 }, { -787, 1741 }, { -1304, 2189 }, { -717, 916 },
     { -1098, 194 }, { -875, 864 }, { -666, -322 }, { -852, 1026 } },
   GRID = { x0 = -3600, x1 = 2200, z0 = -1500, z1 = 3600, step = 350, cx = -950, cz = 900 },
 }
@@ -238,6 +245,7 @@ local GameActions = require(RS:WaitForChild("GameActions"))
 local HeliKinds = require(RS:WaitForChild("HeliKinds"))
 local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
 local ZoneTypes = require(RS:WaitForChild("CaptureZoneTypes"))
+local okSites, SiteCatalog = pcall(function() return require(RS:WaitForChild("ResourceSiteCatalog", 10)) end)
 
 local function attr(o, k) local ok, v = pcall(o.GetAttribute, o, k) return ok and v or nil end
 local function posOf(o) local ok, cf = pcall(o.GetPivot, o) return ok and cf.Position or nil end
@@ -335,19 +343,41 @@ local function friendly(owner)
   if owner == lp.UserId then return true end
   return owner ~= nil and string.find("," .. tostring(attr(lp, "AlliedUserIds") or "") .. ",", "," .. tostring(owner) .. ",", 1, true) ~= nil
 end
+-- mines / oil fields: place and owner are always sent to every client, no streaming needed
+local function sites()
+  local list, folder = {}, okSites and RS:FindFirstChild(SiteCatalog.StateFolder)
+  for _, c in ipairs(folder and folder:GetChildren() or {}) do
+    local site = attr(c, "Rig") ~= true and SiteCatalog.Get(c.Name)
+    if site and site.x then
+      local pos, owner, state = Vector3.new(site.x, site.y, site.z), attr(c, "CaptureOwnerUserId"), attr(c, "CaptureState")
+      local unguarded = owner == lp.UserId and attr(c, "Idle") == "Guard"   -- yours but pays nothing until a unit stands in it
+      list[#list + 1] = { key = "site_" .. c.Name, label = site.name, title = site.name, pos = pos, cf = CFrame.new(pos),
+        sx = site.radius * 2, sz = site.radius * 2, r = site.radius, state = state, owner = owner, unguarded = unguarded,
+        done = friendly(owner) and state ~= "Contested" and not unguarded }
+    end
+  end
+  return list
+end
 local function zones()
   seeZones()
   local list, count = {}, {}
-  for key, m in pairs(memory) do
+  local mines = sites()
+  local function overMine(m)   -- same place as a mine: the mine entry stands for both
+    for _, s in ipairs(mines) do if math.abs(s.pos.X - m.x) < 40 and math.abs(s.pos.Z - m.z) < 40 then return true end end
+    return false
+  end
+  for key, m in pairs(memory) do if not overMine(m) then
     local pos, kind = Vector3.new(m.x, m.y, m.z), ZoneTypes.Get(m.name)
     list[#list + 1] = { key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
       title = kind and kind.title or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner }
-  end
+  end end
   table.sort(list, function(a, b) if a.title ~= b.title then return a.title < b.title end return a.pos.Z < b.pos.Z end)
   for _, z in ipairs(list) do
     count[z.title] = (count[z.title] or 0) + 1
     z.label = z.title .. " " .. count[z.title]
   end
+  table.sort(mines, function(a, b) return a.label < b.label end)
+  for _, s in ipairs(mines) do list[#list + 1] = s end
   return list
 end
 local function mySquads()
@@ -366,10 +396,23 @@ local function squadsAt(z, squads)
   end
   return out
 end
-local spreadAt = {}
+local spreadAt, lap = {}, {}
+local function patrol(z, list)   -- a mine needs more than half of its ring: walk round it, each squad claims CLAIM studs
+  local ring = math.max(z.r - K.CLAIM, z.r / 2)
+  local points = math.ceil(2 * math.pi * ring / (K.CLAIM * 1.4))
+  lap[z.key] = (lap[z.key] or -1) + 1
+  local orders = {}
+  for i, s in ipairs(list) do
+    local a = (lap[z.key] / points + (i - 1) / #list) * 2 * math.pi
+    orders[i] = { unit = s, position = z.pos + Vector3.new(math.cos(a) * ring, 0, math.sin(a) * ring) }
+  end
+  pcall(GameActions.OrderUnits, orders, "Move")
+end
 local function spread(z, list)   -- Defend, evenly around the middle, still inside the border
+  if z.r and spreadAt[z.key] then spreadAt[z.key] = os.clock() return patrol(z, list) end
   spreadAt[z.key] = os.clock()
   pcall(Tactics.FireServer, Tactics, { action = "Stance", units = list, stance = "Defend" })
+  if z.r then return patrol(z, list) end
   local orders, turn = {}, z.sx >= z.sz and 0 or math.pi / 2   -- first two to the ends of the longer side
   for i, s in ipairs(list) do
     local a = turn + (i - 1) * 2 * math.pi / #list
@@ -380,21 +423,32 @@ end
 
 -- ===== finding zones: far ones are not sent to the client until asked for =====
 local function knownCount() local n = 0 for _ in pairs(memory) do n += 1 end return n end
-local function landZoneTotal()   -- how many land zones the game's Travel list has (nil = no answer)
+local function landZoneTotal()   -- (mines excluded) how many land zones the game's Travel list has (nil = no answer)
   local folder = RS:FindFirstChild("TravelRemotes")
   local snap = folder and folder:FindFirstChild("Snapshot")
   if not snap then return nil end
   local ok, res = pcall(snap.InvokeServer, snap, 0, 0)
   if not (ok and type(res) == "table" and type(res.rows) == "table") then return nil end
-  local n = 0
+  local n, names, mines = 0, {}, {}
+  for _, s in ipairs(sites()) do mines[s.label:upper()] = true end
   for _, r in ipairs(res.rows) do
-    if type(r) == "table" and r.kind == "zone" and not tostring(r.name):upper():find("OIL RIG", 1, true) then n += 1 end
+    if type(r) == "table" and r.kind == "zone" then
+      if #names == 0 then
+        local f = {}
+        for k, v in pairs(r) do f[#f + 1] = tostring(k) .. "=" .. tostring(v) end
+        log("contoh baris Travel: " .. table.concat(f, ", "))
+      end
+      local name = tostring(r.name)
+      names[#names + 1] = name
+      if not name:upper():find("OIL RIG", 1, true) and not mines[name:upper()] then n += 1 end
+    end
   end
+  log("zona di Travel: " .. table.concat(names, " | "))
   return n
 end
 local function scan()
   local total = landZoneTotal()
-  log(("cari zona: daftar Travel punya %s zona darat, diingat %d"):format(tostring(total), knownCount()))
+  log(("cari zona: %d tambang langsung diketahui; zona lain di Travel %s, diingat %d"):format(#sites(), tostring(total), knownCount()))
   local points = {}
   for _, s in ipairs(K.SEEDS) do points[#points + 1] = Vector3.new(s[1], 2, s[2]) end
   local grid, g = {}, K.GRID
@@ -402,17 +456,27 @@ local function scan()
   local mid = Vector3.new(g.cx, 2, g.cz)
   table.sort(grid, function(a, b) return (a - mid).Magnitude < (b - mid).Magnitude end)
   for _, p in ipairs(grid) do points[#points + 1] = p end
-  for i, p in ipairs(points) do
-    if not current() or (total and total > 0 and knownCount() >= total) then break end
-    if not workspace.StreamingEnabled and i > 1 then break end
-    S.scan = ("mencari zona %d/%d (ketemu %d%s)"):format(i, #points, knownCount(), total and " dari " .. total or "")
-    stream(p)
-    task.wait(0.2)
-    seeZones()
+  local i, workers, t0 = 0, 0, os.clock()
+  local function finished() return not current() or i >= #points or (total ~= nil and knownCount() >= total) end
+  for _ = 1, 6 do   -- six places at a time
+    workers += 1
+    task.spawn(function()
+      while not finished() do
+        i += 1
+        stream(points[i])
+        task.wait(0.2)
+        seeZones()
+      end
+      workers -= 1
+    end)
+  end
+  while workers > 0 do
+    S.scan = ("mencari zona lain %d/%d (ketemu %d%s)"):format(i, #points, knownCount(), total and " dari " .. total or "")
+    task.wait(0.5)
   end
   S.scan = nil
-  log(("cari zona selesai: %d diketahui"):format(knownCount()))
-  if knownCount() == 0 then
+  log(("cari zona selesai: %d diketahui, %d titik, %d detik"):format(knownCount(), i, os.clock() - t0))
+  if knownCount() == 0 and #sites() == 0 then
     local n = 0
     for _, d in ipairs(workspace:GetDescendants()) do
       if n < 10 and d.Name:find("Capture") then n += 1 log("nama mirip zona: " .. d:GetFullName() .. " (" .. d.ClassName .. ")") end
@@ -444,7 +508,7 @@ local promised, busy, note, retryAt = {}, {}, {}, {}   -- by zone key / helipad 
 local function needed()   -- ticked zones without your flag, without your squads and without an Osprey on its way
   local squads, out = mySquads(), {}
   for _, z in ipairs(zones()) do
-    if not C.skip[z.key] and not z.done and not promised[z.key] and #squadsAt(z, squads) == 0 then out[#out + 1] = z end
+    if ticked(z.key) and not z.done and not promised[z.key] and #squadsAt(z, squads) == 0 then out[#out + 1] = z end
   end
   return out
 end
@@ -543,13 +607,13 @@ local function tick()
   local mine, doneN, onN = mySquads(), 0, 0
   for _, z in ipairs(list) do
     local at = squadsAt(z, mine)
-    z.status = z.done and "milikmu" or (z.state == "Contested" and "diperebutkan" or (z.state == "Captured" and "milik lawan" or "kosong"))
+    z.status = z.done and "milikmu" or (z.state == "Contested" and "diperebutkan" or (z.unguarded and "milikmu, tanpa penjaga" or ((z.owner or 0) ~= 0 and "milik lawan" or "kosong")))
     if #at > 0 then z.status = z.status .. (", %d unitmu di sana"):format(#at) end
     if promised[z.key] then z.status = z.status .. ", Osprey menuju" end
-    if not C.skip[z.key] then
+    if ticked(z.key) then
       onN += 1
       if z.done then doneN += 1
-      elseif #at > 0 and not promised[z.key] and os.clock() - (spreadAt[z.key] or 0) > K.RESPREAD then spread(z, at) end
+      elseif #at > 0 and not promised[z.key] and os.clock() - (spreadAt[z.key] or 0) > (z.r and K.PATROL or K.RESPREAD) then spread(z, at) end
     end
   end
   for _, pad in ipairs(pads) do
