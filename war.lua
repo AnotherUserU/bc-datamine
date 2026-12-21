@@ -1044,6 +1044,7 @@ end
 function st.tierOf(template) return K.TIER[template] or 1 end
 st.unitWeapon = { ["g:srbm"] = true, ["g:cruise"] = true }   -- weapons ticked for "Units in the middle" (their own list)
 local function templateOn(t)
+  if st.strikeOn then return st.strikeOn[t] == true end   -- a strike for Capture uses its own weapon only
   -- the island needs no war, so there a ticked weapon is simply tried; the game answers if it wants a war first
   if st.mode == "units" then return st.unitWeapon[KEY_OF[t] or ""] == true end
   return weaponOn(KEY_OF[t]) and st.tierOf(t) <= st.warTier()
@@ -2337,6 +2338,84 @@ local function shotsOwned(templates)   -- ready now, owned in total (ticked or n
   end
   return ready, total
 end
+-- ===== STRIKES FOR CAPTURE: Osprey Capture asks for these when a zone keeps being lost =====
+local STRIKE = { heavy = GROUP.heavymrbm }
+for _, g in ipairs(WEAPON_GROUPS) do for _, o in ipairs(g[2]) do if o[1] == "g:srbm" then STRIKE.srbm = o[3] end end end
+local function shipPos(m)
+  local s = m:GetAttribute("ShipState")
+  if typeof(s) ~= "Vector3" then return nil end
+  local ok, cf = pcall(m.GetPivot, m)
+  return Vector3.new(s.X, ok and cf.Position.Y or 0, s.Y)
+end
+local function shipMoves(m)
+  local v = m:GetAttribute("ShipMotion")   -- X = speed
+  return typeof(v) == "Vector3" and math.abs(v.X) > 0.5
+end
+local strike = { alive = current }
+function strike.units(z)   -- enemies inside a zone: all of them, and those that can be hit (still, no friends next to them)
+  st.scanUnits()
+  local all, still = {}, {}
+  for _, u in ipairs(st.units) do
+    local o = z.cf:PointToObjectSpace(u.pos)
+    if math.abs(o.X) <= z.sx / 2 + 15 and math.abs(o.Z) <= z.sz / 2 + 15 then
+      all[#all + 1] = u.model
+      if not u.moving and not u.close then still[#still + 1] = u.model end
+    end
+  end
+  return all, still
+end
+function strike.ships(pos, radius)   -- enemy ships around a point: how many, and the four nearest that stand still
+  local folder, near, still = workspace:FindFirstChild("Ships"), 0, {}
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local p, motion = shipPos(m), m:GetAttribute("ShipMotion")
+    local under = m:GetAttribute("Submarine") == true and typeof(motion) == "Vector3" and motion.Z > 1.5
+    if p and not under and m:GetAttribute("Destroyed") ~= true and st.isEnemy(m) then
+      local d = Vector2.new(p.X - pos.X, p.Z - pos.Z).Magnitude
+      if d <= radius then
+        near += 1
+        if not shipMoves(m) then still[#still + 1] = { m = m, d = d } end
+      end
+    end
+  end
+  table.sort(still, function(a, b) return a.d < b.d end)
+  local out = {}
+  for i = 1, math.min(#still, 4) do out[i] = still[i].m end
+  return near, out
+end
+function strike.ready(kind) return shotsOwned(STRIKE[kind]) end
+function strike.health(m) return tonumber(m:GetAttribute("ShipHealth")) or unitHealth(m) end
+function strike.fire(kind, count, targets)   -- returns missiles sent, or nil while another attack is running
+  if running or st.runBusy or not current() then return nil end
+  running, st.runBusy, st.strikeOn = true, true, {}
+  for _, t in ipairs(STRIKE[kind]) do st.strikeOn[t] = true end
+  st.waveNo = "capture"
+  local ok, sent = pcall(function()
+    local turn, n = 0, 0
+    local function aim()   -- one after the other; checked again for every missile: alive, still an enemy, still standing still
+      for _ = 1, #targets do
+        turn += 1
+        local m = targets[(turn - 1) % #targets + 1]
+        if m.Parent and m:GetAttribute("Destroyed") ~= true and st.isEnemy(m) and m:GetAttribute("Moving") ~= true and not shipMoves(m) then
+          return shipPos(m) or st.unitPos(m)
+        end
+      end
+    end
+    local entries, i = {}, 1
+    buildPart({ templates = STRIKE[kind], count = count, name = kind }, aim, {}, entries)
+    while i <= #entries and current() and running do
+      local j, sum = i, 0
+      while j <= #entries and sum + entryWeight(entries[j]) <= K.BARRAGE_LIMIT do sum, j = sum + entryWeight(entries[j]), j + 1 end
+      n += sendBarrage(entries, i, j - 1, true)
+      i = j
+    end
+    return n
+  end)
+  running, st.runBusy, st.strikeOn = false, false, nil
+  flog(("REBUT ZONA: %s x%d ke %d sasaran, terkirim %s"):format(kind, count, #targets, tostring(sent)))
+  return ok and sent or 0
+end
+G.BC_STRIKE = strike
+
 -- See the middle from anywhere: when the missile camera goes far away the game tells the server where it looks
 -- (RemoteViewFocus) and the server sends the units there. This sends the same message without moving the camera, one
 -- spot after the other. Switch: G.BC_MIDVIEW (also on the Map & ESP page).
@@ -2348,15 +2427,16 @@ end
 task.spawn(function()
   local remote, spot, holding, best = RS:WaitForChild("RemoteViewFocus", 20), 0, false, 0
   while current() and remote do
-    if G.BC_MIDVIEW and not cameraAway() then
-      spot = spot % #K.MID_SPOTS + 1
+    local look = G.BC_LOOK   -- Capture wants to see one zone right now
+    if (G.BC_MIDVIEW or look) and not cameraAway() then
+      if not look then spot = spot % #K.MID_SPOTS + 1 end
       holding = true
-      pcall(remote.FireServer, remote, Vector3.new(K.MID_SPOTS[spot][1], 2, K.MID_SPOTS[spot][2]))
+      pcall(remote.FireServer, remote, look or Vector3.new(K.MID_SPOTS[spot][1], 2, K.MID_SPOTS[spot][2]))
       local t0 = os.clock()
-      while current() and G.BC_MIDVIEW and not cameraAway() and os.clock() - t0 < K.VIEW_HOLD do task.wait(0.25) end
+      while current() and (G.BC_MIDVIEW or G.BC_LOOK) and G.BC_LOOK == look and not cameraAway() and os.clock() - t0 < K.VIEW_HOLD do task.wait(0.25) end
       pcall(st.scanUnits)
       best = math.max(best, #st.units)
-      if spot == #K.MID_SPOTS then
+      if spot == #K.MID_SPOTS and not look then
         flog(("LIHAT TENGAH: satu putaran selesai, paling banyak %d unit musuh, sekarang %d"):format(best, #st.units))
         best = 0
       end
@@ -3124,13 +3204,14 @@ local function current() return alive and G.BCOspreyRun == RUN_ID end
 -- ===== choices (saved): pads[padKey] = squad id or "off" (nil = not chosen yet), zones[zoneKey] = true =====
 local Http = game:GetService("HttpService")
 local CHOICE_FILE, MAX_PITS = "bc_osprey_pilihan.json", 2   -- rare metal pits: the 2nd pays half, a 3rd nothing
-local C = { pads = {}, zones = {}, helis = {} }   -- helis[zoneKey] = how many Ospreys drop there (nil = automatic)
+local C = { pads = {}, zones = {}, helis = {}, strike = false, tries = 2 }   -- helis[zoneKey] = how many Ospreys drop there (nil = automatic)
 pcall(function()
   local d = Http:JSONDecode(readfile(CHOICE_FILE))
   if type(d) == "table" then
     if type(d.pads) == "table" then C.pads = d.pads end
     if type(d.zones) == "table" then C.zones = d.zones end
     if type(d.helis) == "table" then C.helis = d.helis end
+    C.strike, C.tries = d.strike == true, math.clamp(math.floor(tonumber(d.tries) or 2), 1, 10)
     for k, off in pairs(type(d.skip) == "table" and d.skip or {}) do if off == false then C.zones[k] = true end end   -- older file
   end
 end)
@@ -3355,14 +3436,23 @@ do
     for _, z in ipairs(S.zones) do if ticked(z.key) then
       local n = helisFor(z.key)
       rows[#rows + 1] = { title = z.label, dot = OWNER_COLOR[owned(z)], side = n and (n == 1 and "1 heli" or n .. " helis") or "Automatic",
-        sub = ("%d units there, %d helis coming"):format(z.units or 0, z.coming or 0),
-        button = "More", buttonKind = n == MAX_HELIS and "off" or nil, onButton = function() setHelis(z, 1) end,
-        button2 = "Fewer", button2Kind = not n and "off" or nil, onButton2 = function() setHelis(z, -1) end }
+        sub = V.run and not z.done and tostring(z.status) or ("%d units there, %d helis coming"):format(z.units or 0, z.coming or 0),
+        button = "More", buttonKind = n == MAX_HELIS and "off" or "plain", onButton = function() setHelis(z, 1) end,
+        button2 = "Fewer", button2Kind = not n and "off" or "plain", onButton2 = function() setHelis(z, -1) end }
     end end
     return rows
   end })
-  s:buttons({ { text = "6 helis to every chosen zone", click = function() for _, z in ipairs(S.zones) do if ticked(z.key) then C.helis[z.key] = 6 end end V.dirty = true end },
+  s:buttons({ { text = "6 helis each", click = function() for _, z in ipairs(S.zones) do if ticked(z.key) then C.helis[z.key] = 6 end end V.dirty = true end },
     { text = "All automatic", click = function() C.helis = {} V.dirty = true end } })
+  s = p:section("Before the helis fly", { help = "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first. Uses your missiles." })
+  s:toggle({ label = "Clear the zone first", help = function() return C.strike and "On, one zone at a time" or "Off: helis fly without looking" end,
+    get = function() return C.strike end, click = function() C.strike, V.dirty = not C.strike, true end })
+  s:field({ label = "Look for ships after", help = "Failed drops at an empty zone", width = 70, when = function() return C.strike end, get = function() return C.tries end, set = function(t)
+    local n = tonumber(t)
+    if n then C.tries, V.dirty = math.clamp(math.floor(n), 1, 10), true end
+    return C.tries
+  end })
+  s:note({ when = function() return C.strike end, text = function() return "1.  Enemy units inside: 2 heavy MRBM\n2.  Still there: 5 SRBM\n3.  Enemy ships within 1500 studs: 40 SRBM\n4.  No ship was hit: every SRBM\n5.  Still failing: capture stops\nOnly targets that stand still. Never allies." end })
   p:section("No zone chosen yet", { help = "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", when = function() local _, n = counts() return n == 0 end })
   win.footer:buttons({ { text = function()
     local pads, zones = counts()
@@ -3692,7 +3782,13 @@ end)
 
 -- ===== one helipad =====
 local promised, busy, note, retryAt, landedAt, droppedAt, lookedAt = {}, {}, {}, {}, {}, {}, {}   -- by zone key / helipad key
+local fails, step, striking, gaveUp, had, heldAt = {}, {}, {}, {}, {}, {}   -- a failing zone, by zone key
 local inflight, drops, dropped = {}, {}, {}   -- by zone key: Ospreys on the way, times of the last drops, drops since Start
+local clearAt, waits, checkAt = {}, {}, {}   -- when a zone was last seen without enemies; looks that found only moving ones; next look
+local function mayFly(key, have)   -- "clear the zone first": an Osprey leaves only for a zone just seen empty, or one your troops are in
+  if not C.strike or not G.BC_STRIKE then return true end
+  return have > 0 or inflight[key] ~= nil or os.clock() - (clearAt[key] or -1e9) < K.CLEAR
+end
 local function unitsComing(z, have)   -- units there or certainly on their way (just dropped ones may not be loaded here yet)
   local fresh = 0
   for _, t in ipairs(drops[z.key] or {}) do if os.clock() - t < K.UNSEEN then fresh += K.SEATS end end
@@ -3710,7 +3806,7 @@ local function needed()   -- ticked zones without your flag, without your squads
   local squads, out = mySquads(), {}
   local list = zones()
   local full = pitsInHand(list, squads) >= MAX_PITS
-  for _, z in ipairs(list) do
+  for _, z in ipairs(list) do if not striking[z.key] and not gaveUp[z.key] and mayFly(z.key, #squadsAt(z, squads)) then
     local third = full and z.kind == "Rare metal" and not pitTaken(z, squads)
     local goal = helisFor(z.key)
     if goal then   -- the player asked for this many: fill up, and replace losses only while the zone is not yours
@@ -3724,8 +3820,129 @@ local function needed()   -- ticked zones without your flag, without your squads
       local unseen = n == 0 and os.clock() - (droppedAt[z.key] or -1e9) < K.UNSEEN   -- just dropped, models not loaded here yet
       if (n == 0 and not unseen) or z.backup then out[#out + 1] = z end
     end
-  end
+  end end
   return out
+end
+-- ===== a zone that keeps failing: shoot what holds it, step by step (only when the player switched it on) =====
+-- Before Ospreys leave, look: empty -> go. Enemies inside -> step 1: 2 heavy MRBM, 2: 5 SRBM, looking again after each.
+-- Still there, or the zone is empty and drops keep failing -> 3: enemy ships around -> 40 SRBM, 4: none was hit -> every SRBM. 5: give up.
+K.LAND, K.SHIP_NEAR, K.RELOAD_WAIT, K.HOLD, K.CLEAR, K.WAITS = 110, 1500, 180, 60, 60, 5   -- s flight + launch, studs, s, s in your hands = the ladder starts over
+local STEPS = { { "heavy", 2, "2 heavy MRBM" }, { "srbm", 5, "5 SRBM" }, { "srbm", 40, "40 SRBM" }, { "srbm", 9999, "every SRBM" } }
+local function failed(z, why)
+  fails[z.key] = (fails[z.key] or 0) + 1
+  log(("GAGAL %s ke-%d: %s"):format(z.label, fails[z.key], why))
+end
+local function giveUp(z, why)
+  gaveUp[z.key] = why
+  log(("MENYERAH %s: %s"):format(z.label, why))
+  for _, o in ipairs(zones()) do if ticked(o.key) and not o.done and not gaveUp[o.key] then return end end
+  V.run = false
+  S.stopped = "Capture stopped: " .. z.label .. " cannot be taken (" .. why .. ")"
+end
+local function strikeOnce(z, api, s)   -- "hit", "miss", "wait" (nothing stands still) or "none" (no ships)
+  local kind, count, name = STEPS[s][1], STEPS[s][2], STEPS[s][3]
+  local ships, targets, t0 = s >= 3, {}, os.clock()
+  striking[z.key] = ships and "Looking for enemy ships nearby" or "Enemies in the zone, taking aim"
+  while current() and V.run do   -- only what stands still is shot at; wait up to a minute for that
+    local n
+    if ships then n, targets = api.ships(z.pos, K.SHIP_NEAR) else local all all, targets = api.units(z) n = #all end
+    local t = os.clock() - t0
+    if #targets > 0 then break end
+    if n == 0 and (not ships or t > 10) then return ships and "none" or "hit" end
+    if t > 60 then return "wait" end
+    striking[z.key] = "Waiting until the enemy stands still"
+    task.wait(1)
+  end
+  local since = os.clock()
+  while current() and V.run do
+    local ready, total = api.ready(kind)
+    if total == 0 or os.clock() - since > K.RELOAD_WAIT then log(z.label .. ": tidak ada yang siap untuk " .. name) return "miss" end
+    if ready > 0 then
+      striking[z.key] = "Launching " .. name
+      local before = {}
+      for _, m in ipairs(targets) do before[m] = api.health(m) or false end
+      local sent = api.fire(kind, count, targets)
+      if sent == 0 then return "miss" end
+      if sent then
+        striking[z.key] = "Waiting for the missiles to land"
+        local at, dead, hurt = os.clock(), 0, 0
+        while current() and V.run and os.clock() - at < K.LAND and dead < #targets do
+          task.wait(1)
+          dead, hurt = 0, 0
+          for m, h in pairs(before) do
+            local now = api.health(m)
+            if not m.Parent or m:GetAttribute("Destroyed") == true or now == 0 then dead += 1
+            elseif h and now and now < h then hurt += 1 end
+          end
+        end
+        log(("SERANGAN %s langkah %d (%s): %d rudal ke %d sasaran, %d hancur, %d rusak"):format(z.label, s, name, sent, #targets, dead, hurt))
+        return dead + hurt > 0 and "hit" or "miss"
+      end
+    end
+    striking[z.key] = "Waiting for launchers"
+    task.wait(2)
+  end
+end
+local function enemiesInside(z, api)   -- far zones need a moment to load: "empty" only counts after 10 seconds
+  striking[z.key] = "Checking for enemies in the zone"
+  local t0, n = os.clock(), 0
+  while current() and V.run do
+    n = #api.units(z)
+    if n > 0 or os.clock() - t0 > 10 then break end
+    task.wait(1)
+  end
+  return n
+end
+local function ladder(z)
+  local api = G.BC_STRIKE
+  G.BC_LOOK = z.pos
+  task.spawn(stream, z.pos)
+  while current() and V.run do
+    local n = enemiesInside(z, api)
+    if not V.run then break end
+    if n == 0 and (fails[z.key] or 0) < C.tries then
+      clearAt[z.key], waits[z.key] = os.clock(), 0
+      if step[z.key] then log(z.label .. ": kosong, pasukan dikirim") end
+      break
+    end
+    local s = (step[z.key] or 0) + 1
+    if n == 0 then s = math.max(s, 3) end   -- nobody inside, yet the drops fail: look at the ships
+    if s > #STEPS then giveUp(z, "every step failed") break end
+    local result = strikeOnce(z, api, s)
+    if not V.run then break end
+    if result == "none" then giveUp(z, n > 0 and "enemies stay inside, no ships nearby" or "no enemy found, but drops keep failing") break end
+    if result == "wait" then
+      waits[z.key] = (waits[z.key] or 0) + 1
+      if waits[z.key] > K.WAITS then giveUp(z, "the enemy keeps moving") else checkAt[z.key] = os.clock() + 20 end
+      break
+    end
+    step[z.key] = s
+    if result == "hit" or s == #STEPS then fails[z.key] = 0 end   -- worth another try, if the zone is empty now
+  end
+  striking[z.key] = nil
+  if G.BC_LOOK == z.pos then G.BC_LOOK = nil end
+end
+local function judge(z, squadsInside)   -- once per tick for every chosen zone while capturing
+  local now = os.clock()
+  if z.done then
+    heldAt[z.key] = heldAt[z.key] or now
+    had[z.key] = nil
+    if now - heldAt[z.key] > K.HOLD then fails[z.key], step[z.key] = nil, nil end
+    return
+  end
+  if heldAt[z.key] then clearAt[z.key] = nil failed(z, z.enemy and "direbut musuh" or "lepas lagi") end
+  heldAt[z.key] = nil
+  if squadsInside > 0 then had[z.key] = now
+  elseif had[z.key] and now - had[z.key] > 15 then had[z.key], clearAt[z.key] = nil, nil failed(z, "pasukan hilang") end
+  local api = G.BC_STRIKE
+  if not C.strike or not api or not api.alive() or striking[z.key] or gaveUp[z.key] or squadsInside > 0 or inflight[z.key] then return end
+  if mayFly(z.key, 0) or now < (checkAt[z.key] or 0) then return end
+  for _ in pairs(striking) do return end   -- one zone at a time
+  striking[z.key] = "Checking for enemies in the zone"
+  task.spawn(function()
+    local ok, err = pcall(ladder, z)
+    if not ok then log("ERROR serangan: " .. tostring(err)) striking[z.key], G.BC_LOOK, checkAt[z.key] = nil, nil, os.clock() + 30 end
+  end)
 end
 local function fail(pad, msg)
   if not current() then return end
@@ -3846,7 +4063,11 @@ local function deliver(pad, h, z)
     if not now and os.clock() - asked > 10 then asked = os.clock() task.spawn(stream, z.pos) end
     return now ~= nil and aboard(now) == 0 or (now == nil and wing(pad) == nil)
   end)
-  if wing(pad) == nil and not current_h() then return fail(pad, "Osprey was lost on the way to " .. z.label) end
+  if wing(pad) == nil and not current_h() then
+    failed(z, "Osprey jatuh")
+    clearAt[z.key] = nil
+    return fail(pad, "Osprey was lost on the way to " .. z.label)
+  end
   if not out then return fail(pad, "Troops not dropped yet at " .. z.label .. ": " .. reason(t0)) end
   if not current() then return end
   droppedAt[z.key] = os.clock()
@@ -3939,6 +4160,8 @@ pcall(function()   -- why the game refuses a move order
 end)
 local function zoneStatus(z, squadsInside, pitsUsed)
   if pitsUsed and ticked(z.key) then return "Waiting: you already have 2 pits" end
+  if striking[z.key] then return striking[z.key] end
+  if gaveUp[z.key] then return "Given up: " .. gaveUp[z.key] end
   if promised[z.key] == "drop" then return "Dropping troops" end
   if promised[z.key] then return "Heli is on the way" end
   local who = z.by and z.by ~= "" and z.by or "another player"
@@ -3958,7 +4181,11 @@ local function tick()
   if V.run ~= wasRun then
     wasRun = V.run
     log(V.run and "MULAI ditekan" or "STOP ditekan: tidak ada perintah baru, Osprey yang sudah terbang menyelesaikan antarannya")
-    if V.run then retryAt, dropped, drops = {}, {}, {} end
+    if V.run then
+      retryAt, dropped, drops, S.stopped = {}, {}, {}, nil
+      fails, step, striking, gaveUp, had, heldAt = {}, {}, {}, {}, {}, {}
+      clearAt, waits, checkAt = {}, {}, {}
+    end
   end
   local squads, list, pads = {}, zones(), helipads()
   for _, item in ipairs(SquadCatalog.GetOrderedItems()) do
@@ -3986,6 +4213,7 @@ local function tick()
       lookedAt[z.key] = os.clock()
       task.spawn(stream, z.pos)
     end
+    if ticked(z.key) and V.run then judge(z, #at) end
     if ticked(z.key) then
       onN += 1
       if z.done then doneN += 1
@@ -4021,7 +4249,7 @@ local function tick()
   end
   S.helis = helis
   local held = ("%d of %d chosen zones are yours"):format(doneN, onN)
-  S.line = (V.run and "Capturing. " or (flying > 0 and "Stopped, last flights finishing. " or "Stopped. ")) .. (onN > 0 and held or "No zone chosen yet")
+  S.line = not V.run and S.stopped or (V.run and "Capturing. " or (flying > 0 and "Stopped, last flights finishing. " or "Stopped. ")) .. (onN > 0 and held or "No zone chosen yet")
     .. (flying > 0 and V.run and (", %d in flight"):format(flying) or "")
 end
 task.spawn(function()
