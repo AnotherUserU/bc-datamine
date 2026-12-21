@@ -323,7 +323,12 @@ function st.warTier()   -- highest weapon tier allowed for what is being attacke
   return best
 end
 function st.tierOf(template) return K.TIER[template] or 1 end
-local function templateOn(t) return weaponOn(KEY_OF[t]) and st.tierOf(t) <= st.warTier() end
+st.unitWeapon = { ["g:srbm"] = true, ["g:cruise"] = true }   -- weapons ticked for "Units in the middle" (their own list)
+local function templateOn(t)
+  -- the island needs no war, so there a ticked weapon is simply tried; the game answers if it wants a war first
+  if st.mode == "units" then return st.unitWeapon[KEY_OF[t] or ""] == true end
+  return weaponOn(KEY_OF[t]) and st.tierOf(t) <= st.warTier()
+end
 
 -- ===== launcher siap (sama dengan readyLaunchers di game) =====
 local function shotsOf(l)
@@ -1382,8 +1387,26 @@ K.MID = { x0 = -3700, x1 = 2300, z0 = -1600, z1 = 3700 }
 K.MID_SPOTS = { { 1321, 1452 }, { 336, 2097 }, { 86, 1637 }, { 510, 723 }, { -1864, 1997 }, { -171, 3197 }, { -2309, 2969 }, { -1148, 3017 }, { -556, 1009 },
   { -1964, 236 }, { -1374, -842 }, { -2128, -1144 }, { 572, -940 }, { 1877, 1809 }, { -1327, 1252 }, { -1248, 1675 }, { -2975, 2390 }, { 206, 2665 }, { 590, 1281 } }
 K.UNIT_OWN_GAP = 35        -- never aim this close to your own troops
-K.UNIT_FLIGHT = 60         -- seconds before looking again
-st.unitPick, st.unitPer, st.unitWith, st.unitSkipMoving, st.unitLoop = {}, 2, "both", true, false
+K.UNIT_FILE = "bc_attack_unit.txt"
+st.unitPick, st.unitPer, st.unitWait, st.unitSkipMoving, st.unitLoop, st.unitReady = {}, 2, 20, true, false, {}
+-- weapons that can be ticked: every missile and drone launcher type except the silo; missiles first, they arrive sooner
+st.unitTypes = {}
+for _, name in ipairs({ "Rudal", "Drone" }) do
+  for _, g in ipairs(WEAPON_GROUPS) do
+    if g[1] == name then for _, o in ipairs(g[2]) do if o[1] ~= "g:silo" then st.unitTypes[#st.unitTypes + 1] = { key = o[1], name = o[2], templates = o[3], drone = name == "Drone" } end end end
+  end
+end
+pcall(function()
+  local text = readfile(K.UNIT_FILE)
+  if not text:find("^v1") then return end
+  st.unitWeapon = {}
+  for key in text:gmatch("\n([^\n]+)") do st.unitWeapon[key] = true end
+end)
+function st.saveUnitWeapons()
+  local lines = { "v1" }
+  for key in pairs(st.unitWeapon) do lines[#lines + 1] = key end
+  pcall(writefile, K.UNIT_FILE, table.concat(lines, "\n"))
+end
 st.units, st.unitOwners, st.unitScan = {}, {}, nil
 local unitSeen = setmetatable({}, { __mode = "k" })
 function st.scanUnits()
@@ -1466,20 +1489,20 @@ function st.runUnits()
   local round = 0
   repeat
     round += 1
-    st.status = "Looking for units on the island..."
-    st.sweepUnits()
+    if not st.unitSwept or os.clock() - st.unitSwept > 45 then
+      st.status = "Looking for units on the island..."
+      st.sweepUnits()
+    else pcall(st.scanUnits) end
     local targets = st.unitTargets()
     local parts = {}
-    local function add(...) for _, t in ipairs({ ... }) do parts[#parts + 1] = { templates = t, count = K.ALL_COUNT, name = "unit" } end end
-    if st.unitWith ~= "drones" then add(GROUP.srbm, GROUP.cluster, GROUP.mrbm, GROUP.heavymrbm, GROUP.cruise) end   -- fastest first
-    if st.unitWith ~= "missiles" then add(GROUP.karrar, GROUP.shahed236, GROUP.shahed) end
+    for _, w in ipairs(st.unitTypes) do if st.unitWeapon[w.key] then parts[#parts + 1] = { templates = w.templates, count = K.ALL_COUNT, name = w.name } end end
     local ready, total = 0, 0
     for _, p in ipairs(parts) do local a, b = shotsReady(p.templates, {}) ready, total = ready + a, total + b end
-    if total == 0 then st.stopReason = "no launcher for this is switched on and stocked" break end
+    if total == 0 then st.stopReason = "none of the ticked weapons is built and stocked" break end
     if #targets > 0 then
       local t0 = os.clock()
       while current() and running and ready == 0 and os.clock() - t0 < K.READY_WAIT do   -- everything is reloading
-        st.status = "Waiting for a launcher to reload..."
+        st.status = "Reloading, the attack continues by itself..."
         task.wait(1)
         ready = 0
         for _, p in ipairs(parts) do ready += (shotsReady(p.templates, {})) end
@@ -1496,24 +1519,29 @@ function st.runUnits()
           end
         end
       end
-      local entries, used, sent, i = {}, {}, 0, 1
-      for _, p in ipairs(parts) do p.count = #targets * st.unitPer buildPart(p, aim, used, entries) end
-      st.waveNo = "unit"
-      while i <= #entries and current() and running do
-        local j, sum = i, 0
-        while j <= #entries and sum + entryWeight(entries[j]) <= K.BARRAGE_LIMIT do sum, j = sum + entryWeight(entries[j]), j + 1 end
-        sent += sendBarrage(entries, i, j - 1, true)
-        i = j
+      local used, sent = {}, 0
+      st.waveNo, st.serverMsg = "unit", ""
+      for _, p in ipairs(parts) do   -- one send per weapon type: if the game refuses one type, the others still fly
+        if not (current() and running) then break end
+        p.count = #targets * st.unitPer
+        local entries, i = {}, 1
+        buildPart(p, aim, used, entries)
+        while i <= #entries and current() and running do
+          local j, sum = i, 0
+          while j <= #entries and sum + entryWeight(entries[j]) <= K.BARRAGE_LIMIT do sum, j = sum + entryWeight(entries[j]), j + 1 end
+          sent += sendBarrage(entries, i, j - 1, true)
+          i = j
+        end
       end
       note(("UNIT putaran %d: %d misil ke %d unit"):format(round, sent, #targets))
-      st.status = ("Fired %d at %d units."):format(sent, #targets)
+      st.status = sent > 0 and ("Fired %d at %d unit%s."):format(sent, #targets, #targets == 1 and "" or "s") or "Nothing left the launchers."
     else
-      st.status = "No chosen unit can be hit right now."
+      st.status = "No unit to hit right now."
     end
     if st.unitLoop and current() and running then
       local t0, said = os.clock(), st.status
-      while current() and running and os.clock() - t0 < K.UNIT_FLIGHT do
-        st.status = ("%s Looking again in %d s."):format(said, K.UNIT_FLIGHT - (os.clock() - t0))
+      while current() and running and st.unitLoop and os.clock() - t0 < st.unitWait do
+        st.status = ("%s Next attack in %d s."):format(said, st.unitWait - (os.clock() - t0))
         task.wait(1)
       end
     end
@@ -1521,9 +1549,25 @@ function st.runUnits()
   if st.stopReason then st.status = "Stopped: " .. st.stopReason .. "." elseif not running then st.status = "Stopped." end
   running = false
 end
+local function shotsOwned(templates)   -- ready now, owned in total (ticked or not)
+  local want, now, ready, total = {}, workspace:GetServerTimeNow(), 0, 0
+  for _, t in ipairs(templates) do want[t] = true end
+  for l in pairs(myLaunchers()) do
+    if l.Parent == Placed and want[l:GetAttribute("RoadTemplateName")] and l:GetAttribute("Destroyed") ~= true and l:GetAttribute("UnderConstruction") ~= true then
+      local n = shotsOf(l)
+      total += n
+      if launcherReady(l) then ready += n end
+    end
+  end
+  return ready, total
+end
 task.spawn(function()   -- keeps the list fresh while it is on screen or in use
   while current() do
     if st.mode == "units" and (st.unitsShown or running) then
+      for _, w in ipairs(st.unitTypes) do
+        local a, b = shotsOwned(w.templates)
+        st.unitReady[w.key] = { a, b }
+      end
       if not st.unitSwept or (os.clock() - st.unitSwept > 45 and not running) then st.sweepUnits() else pcall(st.scanUnits) end
     end
     task.wait(1.5)
@@ -2449,7 +2493,8 @@ local function onFire()
   local waves, err = parsePlan(st.planText)
   if not waves then st.status = "The plan has a mistake: " .. err return end
   if st.mode == "units" then
-    if next(st.unitPick) == nil then st.status = "Tick whose units to hit first." return end
+    if next(st.unitPick) == nil then st.status = "Choose whose units to hit first." return end
+    if next(st.unitWeapon) == nil then st.status = "Choose a weapon first." return end
     running, st.serverMsg = true, ""
     task.spawn(st.runUnits)
     return
@@ -2471,9 +2516,11 @@ local function clock(sec) return ("%d:%02d"):format(sec // 60, sec % 60) end
 local function mainStep()
   if running then return "stop", "Stop attack", "danger" end
   if st.mode == "units" then
-    if next(st.unitPick) == nil then return "none", "Tick whose units first", "off" end
+    if next(st.unitPick) == nil then return "none", "Choose whose units to hit", "off" end
+    if next(st.unitWeapon) == nil then return "none", "Choose a weapon", "off" end
+    if st.unitLoop then return "fire", "Attack non-stop", "primary" end
     local n = #st.unitTargets()
-    return "fire", n > 0 and ("Attack %d unit%s"):format(n, n == 1 and "" or "s") or "Look for units and attack", "primary"
+    return "fire", n > 0 and ("Attack %d unit%s once"):format(n, n == 1 and "" or "s") or "Attack once", "primary"
   end
   if not st.target then return "none", "Choose an enemy first", "off" end
   if not st.warsMode() or not st.enemyUid or st.warActive(st.enemyUid) then return "fire", "Attack", "primary" end
@@ -2513,7 +2560,7 @@ do
     keyFile = "bc_key_attack.txt", blocked = { PageDown = true, PageUp = true },
     tabs = { { "attack", "Attack" }, { "plan", "Plan" }, { "auto", "Automatic" }, { "weapons", "Weapons" } },
     sub = function()
-      if running then return st.mode == "units" and "Hitting units in the middle" or "Attack is running" end
+      if running then return st.mode == "units" and (st.unitLoop and "Attacking units non-stop" or "Attacking units") or "Attack is running" end
       if st.mode == "units" then return st.unitScan and ("Looking over the island, %d%%"):format(st.unitScan * 100) or ("%d enemy units on the island"):format(#st.units) end
       local name
       for _, e in ipairs(st.list) do if e.uid == st.enemyUid then name = e.country or e.who end end
@@ -2529,6 +2576,7 @@ do
         if w and w.state == "Active" then st.armed = false onFire() end
       end
       if st.weaponDirty then st.weaponDirty = false saveWeapons() end
+      if st.unitDirty then st.unitDirty = false st.saveUnitWeapons() end
       if st.aimDirty then st.aimDirty = false pcall(writefile, K.AIM_FILE, st.aimMode or "auto") end
       if st.shipDirty then st.shipDirty = false pcall(writefile, K.SHIP_FILE, (st.antiShip and "1 " or "0 ") .. st.shipRange) end
       if st.surrenderDirty then st.surrenderDirty = false pcall(writefile, K.SURRENDER_FILE, (st.surrender and "1 " or "0 ") .. st.surrenderGap) end
@@ -2616,7 +2664,7 @@ do
   end, draw = function(_, w, h)
     UI.place(map, 0, 0, w, h)
     UI.place(caption, 8, h - 20, w - 16, 16)
-    UI.put(caption, "Text", #st.units == 0 and (st.unitScan and "Looking..." or "No enemy unit seen") or "Red: will be hit.  Grey: not ticked.  White: your troops")
+    UI.put(caption, "Text", #st.units == 0 and (st.unitScan and "Looking..." or "No enemy units found") or "Red: target    Grey: not chosen    White: yours")
     local kx, kz = (w - 24) / (K.MID.x1 - K.MID.x0), (h - 36) / (K.MID.z1 - K.MID.z0)
     local all = {}
     for i, u in ipairs(st.units) do if i <= 150 then all[#all + 1] = { u.pos, picked(u.uid) and "enemy" or "free" } end end
@@ -2631,8 +2679,8 @@ do
       end
     end
   end })
-  s = p:section("Whose units", { when = units, help = "Troops and vehicles on the main island. This does not need a war." })
-  s:list({ empty = "No enemy units found", emptyHelp = "Press Look again to search the whole island", items = function()
+  s = p:section("Whose units", { when = units, help = "Troops and vehicles on the main island. You do not need to declare war." })
+  s:list({ empty = "No enemy units found", emptyHelp = "Press Search again to look over the whole island", items = function()
     local rows = {}
     for _, o in ipairs(st.unitOwners) do
       local parts = {}
@@ -2645,17 +2693,34 @@ do
   end })
   s:buttons({ { text = function() return next(st.unitPick) and "Clear" or "Choose everyone" end, click = function()
     if next(st.unitPick) then st.unitPick = {} else for _, o in ipairs(st.unitOwners) do st.unitPick[tostring(o.uid)] = true end end
-  end }, { text = function() return st.unitScan and "Looking..." or "Look again" end, kind = function() return st.unitScan and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
-  s = p:section("How", { when = units })
-  s:choice({ label = "Fire with", options = { { "both", "Everything" }, { "missiles", "Missiles" }, { "drones", "Drones" } }, get = function() return st.unitWith end, pick = function(k) st.unitWith = k end,
-    help = function() return st.unitWith == "drones" and "Cheap but slow, best against troops that stay in place" or "Missiles arrive faster" end })
-  s:choice({ label = "Hits per unit", options = { { 1, "1" }, { 2, "2" }, { 3, "3" }, { 5, "5" } }, get = function() return st.unitPer end, pick = function(k) st.unitPer = k end })
-  s:toggle({ label = "Skip moving units", help = "A missile would land where they were", get = function() return st.unitSkipMoving end, click = function() st.unitSkipMoving = not st.unitSkipMoving end })
-  s:toggle({ label = "Keep hunting", help = "Looks again every minute until you stop", get = function() return st.unitLoop end, click = function() st.unitLoop = not st.unitLoop end })
+  end }, { text = function() return st.unitScan and "Searching..." or "Search again" end, kind = function() return st.unitScan and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
+  s = p:section("Weapons to use", { when = units, help = "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper." })
+  s:list({ items = function()
+    local rows = {}
+    for _, w in ipairs(st.unitTypes) do
+      local c = st.unitReady[w.key] or { 0, 0 }
+      if c[2] > 0 or st.unitWeapon[w.key] then
+        local tier = st.tierOf(w.templates[1])
+        rows[#rows + 1] = { title = w.name, sub = (c[2] == 0 and "You have none" or ("%d ready of %d"):format(c[1], c[2])) .. (tier > 1 and st.warsMode() and ". The game may ask for a war first" or ""),
+          side = w.drone and "Drone" or "Missile", dim = c[2] == 0, check = st.unitWeapon[w.key] == true, click = function() st.unitWeapon[w.key] = not st.unitWeapon[w.key] or nil st.unitDirty = true end }
+      end
+    end
+    return rows
+  end })
+  s = p:section("How to attack", { when = units })
+  s:toggle({ label = "Keep attacking", help = function() return st.unitLoop and "Fires again and again until you press Stop" or "Off: the button attacks one time" end,
+    get = function() return st.unitLoop end, click = function() st.unitLoop = not st.unitLoop end })
+  s:field({ label = "Wait between attacks", help = "Seconds. Short means more hits on the same unit", width = 70, when = function() return st.unitLoop end, get = function() return st.unitWait end, set = function(t)
+    local n = tonumber(t)
+    if n and n >= 3 then st.unitWait = math.floor(n) end
+    return st.unitWait
+  end })
+  s:choice({ label = "Shots at each unit", options = { { 1, "1" }, { 2, "2" }, { 3, "3" }, { 5, "5" } }, get = function() return st.unitPer end, pick = function(k) st.unitPer = k end })
+  s:toggle({ label = "Skip moving units", help = "They are gone before the missile lands", get = function() return st.unitSkipMoving end, click = function() st.unitSkipMoving = not st.unitSkipMoving end })
   s:note({ text = function()
     local n = 0
     for _, u in ipairs(st.units) do if u.close and picked(u.uid) then n += 1 end end
-    return n > 0 and ("%d of them stand next to your own troops and are left alone."):format(n) or ""
+    return n == 1 and "1 unit is too close to your own troops, so it is left alone." or n > 1 and n .. " units are too close to your own troops, so they are left alone." or ""
   end })
 
   s = p:section("What to hit first", { when = city })
