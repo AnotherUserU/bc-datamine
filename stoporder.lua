@@ -463,16 +463,34 @@ local UI = (function()
     return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
   end
 
-  -- ----- window: header, tabs, scrolling page, footer with the one main action -----
-  -- o: name, title, sub(), order, x, y (0-1 of the screen), w, h, tabs = { { key, text } }, conns, current(), keyFile, blocked, tick(), lock()
-  function U.window(o)
-    local win = { conns = o.conns, visible = true, tab = o.tabs and o.tabs[1][1] or "main", pages = {} }
+  -- ----- light mode: one shared switch (G.BC_LIGHT, saved). The 3D world is not drawn and FPS is capped -----
+  if G.BC_LIGHT == nil then
+    local ok, t = pcall(readfile, "bc_ui_light.txt")
+    G.BC_LIGHT = ok and t == "1"
+  end
+  function U.setLight(on)
+    G.BC_LIGHT = on
+    pcall(writefile, "bc_ui_light.txt", on and "1" or "0")
+  end
+  local function applyLight()
+    if (G.BC_LIGHT_ON or false) == G.BC_LIGHT then return end
+    G.BC_LIGHT_ON = G.BC_LIGHT
+    pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not G.BC_LIGHT) end)
+    if setfpscap then pcall(setfpscap, G.BC_LIGHT and 10 or 60) end
+  end
+
+  -- ----- window: header, sections, then the open part (tabs, scrolling page, footer with the one main action) -----
+  -- o: name, title, order, x, y (0-1 of the screen), h, conns, current(), keyFile, blocked, sections = { { key, text } }, resume
+  -- A section starts when it is opened the first time: group.start[key] = function. It asks for its place with
+  -- group.ui(key).window(po); po: sub(), tabs = { { key, text } }, conns, current(), tick(), lock(), closed().
+  function U.group(o)
+    local g = { conns = o.conns, visible = true, section = o.sections and o.sections[1][1] or "main", parts = {}, start = {}, started = {}, failed = {} }
     local gui = Instance.new("ScreenGui")
     gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = o.name, false, o.order or 60
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     local frame = box(gui, "bg", 8)
     frame.Active, frame.Draggable = true, true
-    win.gui, win.frame = gui, frame
+    g.gui, g.frame = gui, frame
     local W, H = 372, math.min(o.h or 640, 640)
     local sizeFile = "bc_ui_box3_" .. o.name .. ".txt"
     pcall(function()
@@ -482,7 +500,7 @@ local UI = (function()
     local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
     sub.TextTruncate = Enum.TextTruncate.AtEnd
     title.Text = o.title
-    local hide = press(frame, "panel", 6, function() win.visible = false end, o.conns)
+    local hide = press(frame, "panel", 6, function() g.visible = false end, o.conns)
     hide.Font, hide.TextSize, hide.Text = REG, 14, "Hide"
     paint(hide, "TextColor3", "soft")
     -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
@@ -513,28 +531,16 @@ local UI = (function()
       else key.downAt = nil end
     end))
     table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
-    -- tabs
-    local tabs = {}
-    for i, t in ipairs(o.tabs or {}) do
-      local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
+    -- sections: big choice under the title
+    local chips = {}
+    for i, s in ipairs(o.sections or {}) do
+      local b = press(frame, "bg", 6, function() g.section = s[1] end, o.conns)
       b.TextSize = 15
-      tabs[i] = { b = b, bar = box(b, "text"), key = t[1], text = t[2] }
+      chips[i] = { b = b, key = s[1], text = s[2] }
     end
-    local tabLine = box(frame, "line")
-    function win.page(name)
-      name = name or "main"
-      if win.pages[name] then return win.pages[name].body end
-      local s = Instance.new("ScrollingFrame")
-      s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
-      paint(s, "ScrollBarImageColor3", "edge")
-      s.Parent = frame
-      local body = newBox(box(s), win, 0, 10, false)
-      win.pages[name] = { scroll = s, body = body }
-      return body
-    end
-    local footLine, foot = box(frame, "line"), box(frame)
-    win.footer = newBox(foot, win, 0, 8, false)
-    local tab = press(gui, "text", 6, function() win.visible = true end, o.conns)
+    local empty = label(frame, 14, "soft")   -- shown while a section starts, or when it could not
+    empty.TextWrapped, empty.TextYAlignment = true, Enum.TextYAlignment.Top
+    local tab = press(gui, "text", 6, function() g.visible = true end, o.conns)
     tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
     paint(tab, "TextColor3", "bg")
     tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
@@ -555,15 +561,83 @@ local UI = (function()
     table.insert(o.conns, UISvc.InputEnded:Connect(function(i)
       if drag and pointer(i) then drag.done = true end
       if i.UserInputType == Enum.UserInputType.Keyboard and key.downAt and isKey(i.KeyCode) and o.current() then
-        if os.clock() - key.downAt <= 0.6 then win.visible = not win.visible end
+        if os.clock() - key.downAt <= 0.6 then g.visible = not g.visible end
         key.downAt = nil
       end
     end))
     local scaler = Instance.new("UIScale")
     scaler.Parent = frame
-    local placed, zoom, shownTab
+    local placed, zoom
 
-    function win.refresh()
+    -- one part = one tool inside this window. part.visible: is it the thing on screen now?
+    function g.part(key2, po)
+      local root = box(frame)
+      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, gui = root, root = root, o = po }, {
+        __index = function(_, k) if k == "visible" then return g.visible and g.section == key2 end end,
+        __newindex = function(t, k, v) if k == "visible" then g.visible = v if v then g.section = key2 end else rawset(t, k, v) end end })
+      local tabs = {}
+      for i, t in ipairs(po.tabs or {}) do
+        local b = press(root, "bg", nil, function() win.tab = t[1] end, po.conns)
+        b.TextSize = 15
+        tabs[i] = { b = b, bar = box(b, "text"), key = t[1], text = t[2] }
+      end
+      local tabLine = box(root, "line")
+      function win.page(name)
+        name = name or "main"
+        if win.pages[name] then return win.pages[name].body end
+        local s = Instance.new("ScrollingFrame")
+        s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
+        paint(s, "ScrollBarImageColor3", "edge")
+        s.Parent = root
+        local body = newBox(box(s), win, 0, 10, false)
+        win.pages[name] = { scroll = s, body = body }
+        return body
+      end
+      local footLine, foot = box(root, "line"), box(root)
+      win.footer = newBox(foot, win, 0, 8, false)
+      function win.draw(w, h)
+        local locked = po.lock ~= nil and po.lock() == true
+        local y, n = 0, #tabs
+        for i, t in ipairs(tabs) do
+          put(t.b, "Visible", not locked)
+          local on = t.key == win.tab
+          local tw = (w - 28) / n
+          place(t.b, 14 + (i - 1) * tw, y, tw, 27)
+          put(t.b, "Text", read(t.text))
+          put(t.b, "Font", on and BOLD or REG)
+          paint(t.b, "TextColor3", on and "text" or "meta")
+          put(t.bar, "Visible", on)
+          place(t.bar, 0, 26, tw, 2)
+        end
+        put(tabLine, "Visible", n > 0 and not locked)
+        if n > 0 and not locked then place(tabLine, 14, y + 27, w - 28, 1) y += 28 end
+        local fh = locked and 0 or win.footer:layout(w - 28)
+        put(foot, "Visible", fh > 0)
+        put(footLine, "Visible", fh > 0)
+        local bottom = h
+        if fh > 0 then
+          place(foot, 14, h - fh - 14, w - 28, fh)
+          bottom = h - fh - 26
+          place(footLine, 14, bottom, w - 28, 1)
+        end
+        local active = locked and "lock" or win.tab
+        for name, p in pairs(win.pages) do
+          put(p.scroll, "Visible", name == active)
+          if name == active then
+            place(p.scroll, 0, y, w, math.max(bottom - y, 10))
+            local ch = p.body:layout(w - 28)
+            place(p.body.root, 14, 10, w - 28, ch)
+            if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 20) end
+          end
+        end
+      end
+      function win.run() win.ready = true end   -- everything is described: may be drawn now
+      g.parts[key2] = win
+      return win
+    end
+    function g.ui(key2) return setmetatable({ window = function(po) return g.part(key2, po) end }, { __index = U }) end
+
+    function g.refresh()
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
       zoom = math.min(G.BC_UI_SIZE, (rw - 12) / 340)
@@ -578,73 +652,81 @@ local UI = (function()
         placed = true
         frame.Position = UDim2.fromOffset(math.clamp(rw * (o.x or 0.5), 6, math.max(rw - w * zoom - 6, 6)), math.clamp(rh * (o.y or 0.1), 6, math.max(rh - h * zoom - 6, 6)))
       end
-      put(frame, "Visible", win.visible)
+      put(frame, "Visible", g.visible)
       if cache[frame].fw ~= w or cache[frame].fh ~= h then cache[frame].fw, cache[frame].fh = w, h frame.Size = UDim2.fromOffset(w, h) end
-      put(tab, "Visible", not win.visible and not UISvc.KeyboardEnabled)
-      if not win.visible then return end
-      local locked = o.lock ~= nil and o.lock() == true
+      put(tab, "Visible", not g.visible and not UISvc.KeyboardEnabled)
+      if not g.visible then return end
+      local open = g.parts[g.section]
+      open = open and open.ready and open or nil
       place(title, 14, 10, w - 170, 24)
       place(sub, 14, 34, w - 28, 17)
-      put(sub, "Text", o.sub and o.sub() or "")
+      put(sub, "Text", open and open.o.sub and open.o.sub() or "")
       place(hide, w - 62, 10, 48, 24)
       place(keyBtn, w - 148, 10, 80, 24)
       put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
-      local y = 56
-      local n = #tabs
-      for i, t in ipairs(tabs) do
-        put(t.b, "Visible", not locked)
-        local on = t.key == win.tab
-        local tw = (w - 28) / n
-        place(t.b, 14 + (i - 1) * tw, y, tw, 27)
-        put(t.b, "Text", read(t.text))
-        put(t.b, "Font", on and BOLD or REG)
-        paint(t.b, "TextColor3", on and "text" or "meta")
-        put(t.bar, "Visible", on)
-        place(t.bar, 0, 26, tw, 2)
+      local y, n = 56, #chips
+      for i, c in ipairs(chips) do
+        local on = c.key == g.section
+        local each = (w - 28 - (n - 1) * 4) / n
+        place(c.b, 14 + (i - 1) * (each + 4), y + 2, each, 30)
+        put(c.b, "Text", c.text)
+        put(c.b, "Font", on and BOLD or REG)
+        paint(c.b, "BackgroundColor3", on and "raised" or "panel")
+        paint(c.b, "TextColor3", on and "text" or "soft")
       end
-      put(tabLine, "Visible", n > 0 and not locked)
-      if n > 0 and not locked then place(tabLine, 14, y + 27, w - 28, 1) y += 28 end
-      local fh = locked and 0 or win.footer:layout(w - 28)
-      put(foot, "Visible", fh > 0)
-      put(footLine, "Visible", fh > 0)
-      local bottom = h
-      if fh > 0 then
-        place(foot, 14, h - fh - 14, w - 28, fh)
-        bottom = h - fh - 26
-        place(footLine, 14, bottom, w - 28, 1)
-      end
-      local active = locked and "lock" or win.tab
-      for name, p in pairs(win.pages) do
-        put(p.scroll, "Visible", name == active)
-        if name == active then
-          place(p.scroll, 0, y, w, math.max(bottom - y, 10))
-          local ch = p.body:layout(w - 28)
-          place(p.body.root, 14, 10, w - 28, ch)
-          if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 20) end
+      if n > 0 then y += 40 end
+      for k, p in pairs(g.parts) do
+        local on = p == open
+        put(p.root, "Visible", on)
+        if on then
+          place(p.root, 0, y, w, h - y)
+          p.draw(w, h - y)
         end
       end
-      shownTab = active
+      put(empty, "Visible", open == nil)
+      put(empty, "Text", g.failed[g.section] and "This part could not start: " .. g.failed[g.section] or "Starting...")
+      place(empty, 16, y + 14, w - 32, 200)
       place(grip, w - 22, h - 22, 22, 22)
       place(g1, 4, 14, 12, 2)
       place(g2, 14, 4, 2, 12)
     end
-    function win.run()   -- the panel loop
+    function g.run()   -- the panel loop
       gui.Parent = GUI_PARENT
       task.spawn(function()
+        local lastError
+        local function try(fn)
+          local ok, err = pcall(fn)
+          if ok then return end
+          pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
+          if lastError ~= err then lastError = err warn("[BC panel] " .. tostring(err)) end
+        end
         while o.current() and gui.Parent do
-          local ok, err = pcall(function()
-            if o.tick then o.tick() end
-            win.refresh()
-          end)
-          if not ok then
-            pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
-            if win.lastError ~= err then win.lastError = err warn("[BC panel] " .. tostring(err)) end
+          pcall(applyLight)
+          for k, fn in pairs(g.start) do   -- opened for the first time (or all of them after a rejoin)
+            if not g.started[k] and (k == g.section and g.visible or o.resume) then
+              g.started[k] = true
+              task.spawn(function()
+                local ok, err = pcall(fn)
+                if not ok then g.failed[k] = tostring(err) warn("[BC " .. k .. "] " .. tostring(err)) end
+              end)
+            end
           end
+          try(g.refresh)
+          for _, p in pairs(g.parts) do if p.ready and p.o.tick and p.o.current() then try(p.o.tick) end end
           task.wait(drag and 0.03 or 0.12)
         end
-        if o.closed then o.closed() end
+        for _, p in pairs(g.parts) do if p.o.closed then pcall(p.o.closed) end end
       end)
     end
+    return g
+  end
+  -- a window with a single tool
+  function U.window(o)
+    local g = U.group(o)
+    local win = g.part("main", o)
+    win.gui, win.frame = g.gui, g.frame
+    win.run = function() win.ready = true g.run() end
+    win.refresh = g.refresh
     return win
   end
   return U

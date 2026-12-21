@@ -487,6 +487,9 @@ local function isStop(msg)
   return false
 end
 
+local function isAlly(e)
+  return e.owner ~= nil and ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","):find("," .. tostring(e.owner) .. ",", 1, true) ~= nil
+end
 local function markCandidates()
   local cam = workspace.CurrentCamera.CFrame.Position
   local base = selectedBase()
@@ -494,7 +497,7 @@ local function markCandidates()
   for _, e in pairs(entries) do
     local dead = isDead(e)
     local p = posOf(e)
-    if p and not isMine(e) and not dead and wanted(e, dead) and not (e.kind == "sub" and submerged(e))
+    if p and not isMine(e) and not isAlly(e) and not dead and wanted(e, dead) and not (e.kind == "sub" and submerged(e))
       and (base == nil or (math.abs(p.X - base.cx) <= base.hx and math.abs(p.Z - base.cz) <= base.hz)) then
       list[#list + 1] = { e = e, p = p, d = (p - cam).Magnitude }
     end
@@ -1057,6 +1060,175 @@ sendLog = function(note)
 end
 
 -- =====================================================================================================
+local function unitEsp()
+-- Build and Conquer: unit ESP. Squads (troops), ground vehicles, helicopters/jets and ships, with owner,
+-- type and distance. Recon Squads and Ranger Teams (stealth units the game hides from enemies: no name tag,
+-- faded model) are shown in magenta with a bigger tag.
+-- READ ONLY: only draws local tags, sends nothing to the server. Units the server does not send to your
+-- client at all (far away, fog of war) cannot be shown.
+-- Run once = on, run again = off.
+-- Options (set before running):
+--   getgenv().BCUnitLang = "id"        Indonesian text
+--   getgenv().BCUnitShowMine = true    also tag your own units (default: only others)
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
+
+local G = getgenv()
+local TEXTS = {
+  en = { off = "bc_unitesp: off", on = "bc_unitesp: on. Magenta = Recon/Ranger, red = enemy, blue = ally, green = yours. Run again to turn off.",
+    summary = "bc_unitesp: %d units tagged (%d recon/ranger)", you = "you", npc = "NPC" },
+  id = { off = "bc_unitesp: mati", on = "bc_unitesp: nyala. Magenta = Recon/Ranger, merah = musuh, biru = sekutu, hijau = milikmu. Jalankan lagi untuk mematikan.",
+    summary = "bc_unitesp: %d unit ditandai (%d recon/ranger)", you = "kamu", npc = "NPC" },
+}
+local T = TEXTS[G.BCUnitLang] or TEXTS.en
+
+local FOLDER_NAME = "BCUnitEspTags"
+local function clearTags()
+  local old = workspace:FindFirstChild(FOLDER_NAME)
+  if old then old:Destroy() end
+end
+if G.BCUnitRun then
+  G.BCUnitRun = nil
+  clearTags()
+  print(T.off)
+  return
+end
+clearTags()
+local RUN_ID = {}
+G.BCUnitRun = RUN_ID
+
+local RS = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
+
+local SCAN_SECONDS = 1
+local PRINT_EVERY_SECONDS = 15
+local MAX_DISTANCE = 3000
+local SHOW_MINE = G.BCUnitShowMine == true
+local FOLDERS = { "Squads", "MilitaryTrucks", "Helicopters", "Ships" }
+local COLORS = {
+  stealth = Color3.fromRGB(255, 70, 230),
+  enemy = Color3.fromRGB(255, 70, 60),
+  ally = Color3.fromRGB(80, 160, 255),
+  mine = Color3.fromRGB(90, 230, 120),
+}
+
+local function idSet(attr)
+  local set = {}
+  for id in tostring(lp:GetAttribute(attr) or ""):gmatch("%d+") do set[tonumber(id)] = true end
+  return set
+end
+
+local function anchorPart(model)
+  if model.PrimaryPart then return model.PrimaryPart end
+  return model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function describe(model)
+  local squadId = model:GetAttribute("SquadId")
+  if squadId then
+    local item = SquadCatalog.Get and SquadCatalog.Get(squadId)
+    local stealth = model:GetAttribute("Stealth") ~= nil or (item and item.stealth ~= nil)
+    return (item and item.displayName) or tostring(squadId), stealth
+  end
+  local kind = model:GetAttribute("VehicleKind") or model:GetAttribute("HeliKind") or model:GetAttribute("ShipKind") or model:GetAttribute("Kind")
+  return tostring(kind or model.Name), model:GetAttribute("Stealth") ~= nil
+end
+
+local function ownerText(model)
+  local owner = model:GetAttribute("OwnerUserId")
+  if owner == lp.UserId then return T.you end
+  local player = owner and Players:GetPlayerByUserId(owner)
+  if player then return player.Name end
+  return model:GetAttribute("OwnerName") or (model:GetAttribute("Faction") and T.npc) or "?"
+end
+
+local function relation(model, allies)
+  local owner = model:GetAttribute("OwnerUserId")
+  if owner == lp.UserId then return "mine" end
+  if model:GetAttribute("Faction") == "Defender" or (owner and allies[owner]) then return "ally" end
+  return "enemy"
+end
+
+local tags = {} -- model -> { gui = BillboardGui, label = TextLabel }
+local folder = Instance.new("Folder")
+folder.Name = FOLDER_NAME
+folder.Parent = workspace
+
+local function makeTag(part, stealth)
+  local gui = Instance.new("BillboardGui")
+  gui.Adornee = part
+  gui.AlwaysOnTop = true
+  gui.Size = stealth and UDim2.fromOffset(170, 34) or UDim2.fromOffset(140, 26)
+  gui.StudsOffset = Vector3.new(0, 4, 0)
+  gui.MaxDistance = MAX_DISTANCE
+  local label = Instance.new("TextLabel")
+  label.Size = UDim2.fromScale(1, 1)
+  label.BackgroundColor3 = Color3.new(0, 0, 0)
+  label.BackgroundTransparency = stealth and 0.2 or 0.45
+  label.Font = Enum.Font.GothamBold
+  label.TextScaled = true
+  label.Parent = gui
+  gui.Parent = folder
+  return { gui = gui, label = label }
+end
+
+local function scan()
+  local allies = idSet("AlliedUserIds")
+  local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+  local camera = workspace.CurrentCamera
+  local eye = (root and root.Position) or (camera and camera.CFrame.Position) or Vector3.zero
+  local seen, count, stealthCount = {}, 0, 0
+  for _, name in ipairs(FOLDERS) do
+    local container = workspace:FindFirstChild(name)
+    for _, model in ipairs(container and container:GetChildren() or {}) do
+      if model:IsA("Model") and model:GetAttribute("Destroyed") ~= true then
+        local rel = relation(model, allies)
+        local part = (SHOW_MINE or rel ~= "mine") and anchorPart(model)
+        if part then
+          local kind, stealth = describe(model)
+          local tag = tags[model]
+          if not tag or tag.gui.Adornee ~= part then
+            if tag then tag.gui:Destroy() end
+            tag = makeTag(part, stealth)
+            tags[model] = tag
+          end
+          seen[model] = true
+          count = count + 1
+          if stealth then stealthCount = stealthCount + 1 end
+          local distance = (part.Position - eye).Magnitude
+          tag.label.TextColor3 = stealth and COLORS.stealth or COLORS[rel]
+          tag.label.Text = ("%s%s | %s | %dm"):format(stealth and "!! " or "", kind, ownerText(model), math.floor(distance))
+        end
+      end
+    end
+  end
+  for model, tag in pairs(tags) do
+    if not seen[model] then
+      tag.gui:Destroy()
+      tags[model] = nil
+    end
+  end
+  return T.summary:format(count, stealthCount)
+end
+
+task.spawn(function()
+  local lastLine, lastPrint = nil, -math.huge
+  while G.BCUnitRun == RUN_ID do
+    local ok, line = pcall(scan)
+    if not ok then
+      warn("bc_unitesp: " .. tostring(line))
+    elseif line ~= lastLine and os.clock() - lastPrint >= PRINT_EVERY_SECONDS then
+      print(line)
+      lastLine, lastPrint = line, os.clock()
+    end
+    task.wait(SCAN_SECONDS)
+  end
+  if folder.Parent then folder:Destroy() end
+end)
+print(T.on)
+
+end
 -- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
 -- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
 -- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
@@ -1490,16 +1662,34 @@ local UI = (function()
     return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
   end
 
-  -- ----- window: header, tabs, scrolling page, footer with the one main action -----
-  -- o: name, title, sub(), order, x, y (0-1 of the screen), w, h, tabs = { { key, text } }, conns, current(), keyFile, blocked, tick(), lock()
-  function U.window(o)
-    local win = { conns = o.conns, visible = true, tab = o.tabs and o.tabs[1][1] or "main", pages = {} }
+  -- ----- light mode: one shared switch (G.BC_LIGHT, saved). The 3D world is not drawn and FPS is capped -----
+  if G.BC_LIGHT == nil then
+    local ok, t = pcall(readfile, "bc_ui_light.txt")
+    G.BC_LIGHT = ok and t == "1"
+  end
+  function U.setLight(on)
+    G.BC_LIGHT = on
+    pcall(writefile, "bc_ui_light.txt", on and "1" or "0")
+  end
+  local function applyLight()
+    if (G.BC_LIGHT_ON or false) == G.BC_LIGHT then return end
+    G.BC_LIGHT_ON = G.BC_LIGHT
+    pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not G.BC_LIGHT) end)
+    if setfpscap then pcall(setfpscap, G.BC_LIGHT and 10 or 60) end
+  end
+
+  -- ----- window: header, sections, then the open part (tabs, scrolling page, footer with the one main action) -----
+  -- o: name, title, order, x, y (0-1 of the screen), h, conns, current(), keyFile, blocked, sections = { { key, text } }, resume
+  -- A section starts when it is opened the first time: group.start[key] = function. It asks for its place with
+  -- group.ui(key).window(po); po: sub(), tabs = { { key, text } }, conns, current(), tick(), lock(), closed().
+  function U.group(o)
+    local g = { conns = o.conns, visible = true, section = o.sections and o.sections[1][1] or "main", parts = {}, start = {}, started = {}, failed = {} }
     local gui = Instance.new("ScreenGui")
     gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = o.name, false, o.order or 60
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     local frame = box(gui, "bg", 8)
     frame.Active, frame.Draggable = true, true
-    win.gui, win.frame = gui, frame
+    g.gui, g.frame = gui, frame
     local W, H = 372, math.min(o.h or 640, 640)
     local sizeFile = "bc_ui_box3_" .. o.name .. ".txt"
     pcall(function()
@@ -1509,7 +1699,7 @@ local UI = (function()
     local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
     sub.TextTruncate = Enum.TextTruncate.AtEnd
     title.Text = o.title
-    local hide = press(frame, "panel", 6, function() win.visible = false end, o.conns)
+    local hide = press(frame, "panel", 6, function() g.visible = false end, o.conns)
     hide.Font, hide.TextSize, hide.Text = REG, 14, "Hide"
     paint(hide, "TextColor3", "soft")
     -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
@@ -1540,28 +1730,16 @@ local UI = (function()
       else key.downAt = nil end
     end))
     table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
-    -- tabs
-    local tabs = {}
-    for i, t in ipairs(o.tabs or {}) do
-      local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
+    -- sections: big choice under the title
+    local chips = {}
+    for i, s in ipairs(o.sections or {}) do
+      local b = press(frame, "bg", 6, function() g.section = s[1] end, o.conns)
       b.TextSize = 15
-      tabs[i] = { b = b, bar = box(b, "text"), key = t[1], text = t[2] }
+      chips[i] = { b = b, key = s[1], text = s[2] }
     end
-    local tabLine = box(frame, "line")
-    function win.page(name)
-      name = name or "main"
-      if win.pages[name] then return win.pages[name].body end
-      local s = Instance.new("ScrollingFrame")
-      s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
-      paint(s, "ScrollBarImageColor3", "edge")
-      s.Parent = frame
-      local body = newBox(box(s), win, 0, 10, false)
-      win.pages[name] = { scroll = s, body = body }
-      return body
-    end
-    local footLine, foot = box(frame, "line"), box(frame)
-    win.footer = newBox(foot, win, 0, 8, false)
-    local tab = press(gui, "text", 6, function() win.visible = true end, o.conns)
+    local empty = label(frame, 14, "soft")   -- shown while a section starts, or when it could not
+    empty.TextWrapped, empty.TextYAlignment = true, Enum.TextYAlignment.Top
+    local tab = press(gui, "text", 6, function() g.visible = true end, o.conns)
     tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
     paint(tab, "TextColor3", "bg")
     tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
@@ -1582,15 +1760,83 @@ local UI = (function()
     table.insert(o.conns, UISvc.InputEnded:Connect(function(i)
       if drag and pointer(i) then drag.done = true end
       if i.UserInputType == Enum.UserInputType.Keyboard and key.downAt and isKey(i.KeyCode) and o.current() then
-        if os.clock() - key.downAt <= 0.6 then win.visible = not win.visible end
+        if os.clock() - key.downAt <= 0.6 then g.visible = not g.visible end
         key.downAt = nil
       end
     end))
     local scaler = Instance.new("UIScale")
     scaler.Parent = frame
-    local placed, zoom, shownTab
+    local placed, zoom
 
-    function win.refresh()
+    -- one part = one tool inside this window. part.visible: is it the thing on screen now?
+    function g.part(key2, po)
+      local root = box(frame)
+      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, gui = root, root = root, o = po }, {
+        __index = function(_, k) if k == "visible" then return g.visible and g.section == key2 end end,
+        __newindex = function(t, k, v) if k == "visible" then g.visible = v if v then g.section = key2 end else rawset(t, k, v) end end })
+      local tabs = {}
+      for i, t in ipairs(po.tabs or {}) do
+        local b = press(root, "bg", nil, function() win.tab = t[1] end, po.conns)
+        b.TextSize = 15
+        tabs[i] = { b = b, bar = box(b, "text"), key = t[1], text = t[2] }
+      end
+      local tabLine = box(root, "line")
+      function win.page(name)
+        name = name or "main"
+        if win.pages[name] then return win.pages[name].body end
+        local s = Instance.new("ScrollingFrame")
+        s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
+        paint(s, "ScrollBarImageColor3", "edge")
+        s.Parent = root
+        local body = newBox(box(s), win, 0, 10, false)
+        win.pages[name] = { scroll = s, body = body }
+        return body
+      end
+      local footLine, foot = box(root, "line"), box(root)
+      win.footer = newBox(foot, win, 0, 8, false)
+      function win.draw(w, h)
+        local locked = po.lock ~= nil and po.lock() == true
+        local y, n = 0, #tabs
+        for i, t in ipairs(tabs) do
+          put(t.b, "Visible", not locked)
+          local on = t.key == win.tab
+          local tw = (w - 28) / n
+          place(t.b, 14 + (i - 1) * tw, y, tw, 27)
+          put(t.b, "Text", read(t.text))
+          put(t.b, "Font", on and BOLD or REG)
+          paint(t.b, "TextColor3", on and "text" or "meta")
+          put(t.bar, "Visible", on)
+          place(t.bar, 0, 26, tw, 2)
+        end
+        put(tabLine, "Visible", n > 0 and not locked)
+        if n > 0 and not locked then place(tabLine, 14, y + 27, w - 28, 1) y += 28 end
+        local fh = locked and 0 or win.footer:layout(w - 28)
+        put(foot, "Visible", fh > 0)
+        put(footLine, "Visible", fh > 0)
+        local bottom = h
+        if fh > 0 then
+          place(foot, 14, h - fh - 14, w - 28, fh)
+          bottom = h - fh - 26
+          place(footLine, 14, bottom, w - 28, 1)
+        end
+        local active = locked and "lock" or win.tab
+        for name, p in pairs(win.pages) do
+          put(p.scroll, "Visible", name == active)
+          if name == active then
+            place(p.scroll, 0, y, w, math.max(bottom - y, 10))
+            local ch = p.body:layout(w - 28)
+            place(p.body.root, 14, 10, w - 28, ch)
+            if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 20) end
+          end
+        end
+      end
+      function win.run() win.ready = true end   -- everything is described: may be drawn now
+      g.parts[key2] = win
+      return win
+    end
+    function g.ui(key2) return setmetatable({ window = function(po) return g.part(key2, po) end }, { __index = U }) end
+
+    function g.refresh()
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
       zoom = math.min(G.BC_UI_SIZE, (rw - 12) / 340)
@@ -1605,73 +1851,81 @@ local UI = (function()
         placed = true
         frame.Position = UDim2.fromOffset(math.clamp(rw * (o.x or 0.5), 6, math.max(rw - w * zoom - 6, 6)), math.clamp(rh * (o.y or 0.1), 6, math.max(rh - h * zoom - 6, 6)))
       end
-      put(frame, "Visible", win.visible)
+      put(frame, "Visible", g.visible)
       if cache[frame].fw ~= w or cache[frame].fh ~= h then cache[frame].fw, cache[frame].fh = w, h frame.Size = UDim2.fromOffset(w, h) end
-      put(tab, "Visible", not win.visible and not UISvc.KeyboardEnabled)
-      if not win.visible then return end
-      local locked = o.lock ~= nil and o.lock() == true
+      put(tab, "Visible", not g.visible and not UISvc.KeyboardEnabled)
+      if not g.visible then return end
+      local open = g.parts[g.section]
+      open = open and open.ready and open or nil
       place(title, 14, 10, w - 170, 24)
       place(sub, 14, 34, w - 28, 17)
-      put(sub, "Text", o.sub and o.sub() or "")
+      put(sub, "Text", open and open.o.sub and open.o.sub() or "")
       place(hide, w - 62, 10, 48, 24)
       place(keyBtn, w - 148, 10, 80, 24)
       put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
-      local y = 56
-      local n = #tabs
-      for i, t in ipairs(tabs) do
-        put(t.b, "Visible", not locked)
-        local on = t.key == win.tab
-        local tw = (w - 28) / n
-        place(t.b, 14 + (i - 1) * tw, y, tw, 27)
-        put(t.b, "Text", read(t.text))
-        put(t.b, "Font", on and BOLD or REG)
-        paint(t.b, "TextColor3", on and "text" or "meta")
-        put(t.bar, "Visible", on)
-        place(t.bar, 0, 26, tw, 2)
+      local y, n = 56, #chips
+      for i, c in ipairs(chips) do
+        local on = c.key == g.section
+        local each = (w - 28 - (n - 1) * 4) / n
+        place(c.b, 14 + (i - 1) * (each + 4), y + 2, each, 30)
+        put(c.b, "Text", c.text)
+        put(c.b, "Font", on and BOLD or REG)
+        paint(c.b, "BackgroundColor3", on and "raised" or "panel")
+        paint(c.b, "TextColor3", on and "text" or "soft")
       end
-      put(tabLine, "Visible", n > 0 and not locked)
-      if n > 0 and not locked then place(tabLine, 14, y + 27, w - 28, 1) y += 28 end
-      local fh = locked and 0 or win.footer:layout(w - 28)
-      put(foot, "Visible", fh > 0)
-      put(footLine, "Visible", fh > 0)
-      local bottom = h
-      if fh > 0 then
-        place(foot, 14, h - fh - 14, w - 28, fh)
-        bottom = h - fh - 26
-        place(footLine, 14, bottom, w - 28, 1)
-      end
-      local active = locked and "lock" or win.tab
-      for name, p in pairs(win.pages) do
-        put(p.scroll, "Visible", name == active)
-        if name == active then
-          place(p.scroll, 0, y, w, math.max(bottom - y, 10))
-          local ch = p.body:layout(w - 28)
-          place(p.body.root, 14, 10, w - 28, ch)
-          if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 20) end
+      if n > 0 then y += 40 end
+      for k, p in pairs(g.parts) do
+        local on = p == open
+        put(p.root, "Visible", on)
+        if on then
+          place(p.root, 0, y, w, h - y)
+          p.draw(w, h - y)
         end
       end
-      shownTab = active
+      put(empty, "Visible", open == nil)
+      put(empty, "Text", g.failed[g.section] and "This part could not start: " .. g.failed[g.section] or "Starting...")
+      place(empty, 16, y + 14, w - 32, 200)
       place(grip, w - 22, h - 22, 22, 22)
       place(g1, 4, 14, 12, 2)
       place(g2, 14, 4, 2, 12)
     end
-    function win.run()   -- the panel loop
+    function g.run()   -- the panel loop
       gui.Parent = GUI_PARENT
       task.spawn(function()
+        local lastError
+        local function try(fn)
+          local ok, err = pcall(fn)
+          if ok then return end
+          pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
+          if lastError ~= err then lastError = err warn("[BC panel] " .. tostring(err)) end
+        end
         while o.current() and gui.Parent do
-          local ok, err = pcall(function()
-            if o.tick then o.tick() end
-            win.refresh()
-          end)
-          if not ok then
-            pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
-            if win.lastError ~= err then win.lastError = err warn("[BC panel] " .. tostring(err)) end
+          pcall(applyLight)
+          for k, fn in pairs(g.start) do   -- opened for the first time (or all of them after a rejoin)
+            if not g.started[k] and (k == g.section and g.visible or o.resume) then
+              g.started[k] = true
+              task.spawn(function()
+                local ok, err = pcall(fn)
+                if not ok then g.failed[k] = tostring(err) warn("[BC " .. k .. "] " .. tostring(err)) end
+              end)
+            end
           end
+          try(g.refresh)
+          for _, p in pairs(g.parts) do if p.ready and p.o.tick and p.o.current() then try(p.o.tick) end end
           task.wait(drag and 0.03 or 0.12)
         end
-        if o.closed then o.closed() end
+        for _, p in pairs(g.parts) do if p.o.closed then pcall(p.o.closed) end end
       end)
     end
+    return g
+  end
+  -- a window with a single tool
+  function U.window(o)
+    local g = U.group(o)
+    local win = g.part("main", o)
+    win.gui, win.frame = g.gui, g.frame
+    win.run = function() win.ready = true g.run() end
+    win.refresh = g.refresh
     return win
   end
   return U
@@ -1679,16 +1933,6 @@ end)()
 -- ===== end of BC UI KIT =====
 -- PANEL. Only reads values; does not call game functions.
 -- =====================================================================================================
--- light mode: the 3D world is not drawn and FPS is capped. The scripts keep working.
-K.LIGHT_FPS, K.NORMAL_FPS = 10, 60
-local light = { on = false }
-local RunService = game:GetService("RunService")
-local function setLight(on)
-  light.on = on
-  pcall(function() RunService:Set3dRenderingEnabled(not on) end)
-  if setfpscap then pcall(setfpscap, on and K.LIGHT_FPS or K.NORMAL_FPS) end
-  log("HUB", "mode ringan: " .. (on and "ON" or "OFF"))
-end
 local win
 win = UI.window({ name = "BCHub", title = "Main Script", order = 50, x = 0.01, y = 0.08, w = 460, h = 640, conns = conns, current = current,
   keyFile = "bc_key_hub.txt", blocked = { Equals = true, Minus = true },
@@ -1697,10 +1941,14 @@ win = UI.window({ name = "BCHub", title = "Main Script", order = 50, x = 0.01, y
     if not unlocked then return "Locked" end
     local n = 0
     for _, v in pairs(esp.perKind or {}) do n += v end
-    return ("%d enemy targets found"):format(n) .. (shuf.on and ", shuffling" or "") .. (light.on and ", light mode" or "")
+    return ("%d enemy targets found"):format(n) .. (shuf.on and ", shuffling" or "") 
   end,
-  lock = function() return not unlocked end,
+  lock = function()
+    if G.BC_HUB_OPEN then unlocked = true end
+    return not unlocked
+  end,
   tick = function()
+    if (esp.units or false) ~= (G.BCUnitRun ~= nil) then task.spawn(unitEsp) end   -- running it again switches it off
     if win.tab ~= "map" or os.clock() - (esp.countAt or -1) < 0.5 then return end
     esp.countAt = os.clock()
     local cnt, per = {}, {}
@@ -1729,7 +1977,7 @@ do
     hook.url, hook.status = url, "Saved"
     pcall(writefile, K.WEBHOOK_FILE, url)
     log("HUB", "kunci benar, hub dibuka")
-    unlocked = true
+    unlocked, G.BC_HUB_OPEN = true, true   -- War > Map and Settings share the key
     return ""
   end })
   s:note({ color = "bad", text = function() return lockMsg end })
@@ -1739,7 +1987,8 @@ do
   s:toggle({ label = "Show labels", help = "Marks enemy buildings and ships on your screen", get = function() return esp.show end, click = function() esp.show = not esp.show end })
   s:toggle({ label = "Show my own", get = function() return esp.mine end, click = function() esp.mine = not esp.mine end })
   s:toggle({ label = "Hide destroyed", get = function() return esp.hideDead end, click = function() esp.hideDead = not esp.hideDead end })
-  s = p:section("What to mark", { help = "Also decides what the Missiles tab may target." })
+  s:toggle({ label = "Troops and vehicles", help = "Red enemy, blue ally, pink hidden recon units", get = function() return esp.units end, click = function() esp.units = not esp.units end })
+  s = p:section("What to mark", { help = "Also decides what the missile tab may target." })
   for _, c in ipairs(CATS) do
     s:toggle({ label = c.label, dot = c.color, help = function() return ("%d found"):format(esp.perKind[c.id] or 0) end, get = function() return c.on end, click = function() c.on = not c.on end })
   end
@@ -1857,7 +2106,6 @@ do
   s = p:section("Comfort")
   s:toggle({ label = "Stay in the game", help = function() return afk.count > 0 and ("Stopped the idle kick %d times"):format(afk.count) or "Prevents the kick after 20 minutes without input" end,
     get = function() return afk.on end, click = function() afk.on = not afk.on end })
-  s:toggle({ label = "Light mode", help = "Stops drawing the 3D world so the PC stays cool. Scripts keep running", get = function() return light.on end, click = function() setLight(not light.on) end })
   s:toggle({ label = "Hide buildings", help = function() return hideOpt.on and ("%d hidden"):format(hideOpt.count) or "Makes the map lighter to draw" end, get = function() return hideOpt.on end, click = function() setHide(not hideOpt.on) end })
 end
 connect(UIS.InputBegan, function(i, processed)
@@ -1877,7 +2125,6 @@ local function stop()
   for m in pairs(entries) do dropEntry(m) end
   hideOpt.on = false
   pcall(showAllBuildings)      -- gedung yang disembunyikan dikembalikan
-  if light.on then pcall(setLight, false) end   -- rendering 3D + FPS normal lagi
   pcall(camrec.restore)                          -- kamera kembali ke pemain
   pcall(function() holder:Destroy() end)
   pcall(function() gui:Destroy() end)
