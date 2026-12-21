@@ -42,7 +42,7 @@ local S = { pads = {}, zones = {}, squads = {}, lines = { "memulai..." } }
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCOsprey" then old:Destroy() end end
 local GREY, GREEN, BLUE, RED = Color3.fromRGB(55, 60, 75), Color3.fromRGB(40, 150, 80), Color3.fromRGB(45, 95, 170), Color3.fromRGB(150, 55, 55)
-local V = { tab = "pads", visible = true, dirty = false, pick = nil }
+local V = { kind = "SEMUA", tab = "pads", visible = true, dirty = false, pick = nil }
 local conns = {}
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCOsprey", false, 58
@@ -84,6 +84,18 @@ local tabPads = button(frame, 10, 32, 157, 24, function() V.tab, V.pick = "pads"
 local tabZones = button(frame, 173, 32, 157, 24, function() V.tab, V.pick = "zones", nil end)
 tabPads.Text = "HELIPAD & PASUKAN"
 local lists = { pads = scroller(), zones = scroller(), pick = scroller() }
+lists.zones.Position, lists.zones.Size = UDim2.fromOffset(10, 90), UDim2.fromOffset(322, 204)
+-- kind filter above the zone list; the two blue rows then act on the shown kind only
+local KINDS = { { "SEMUA", 54 }, { "RARE METAL", 84 }, { "MINE", 44 }, { "OIL", 38 }, { "CITY", 42 }, { "LAIN", 42 } }
+local chips = {}
+do
+  local x = 10
+  for _, k in ipairs(KINDS) do
+    chips[k[1]] = button(frame, x, 62, k[2], 22, function() V.kind = k[1] end)
+    chips[k[1]].Text, chips[k[1]].TextSize = k[1], 11
+    x += k[2] + 3
+  end
+end
 local rows = { pads = {}, zones = {}, pick = {} }
 local body = label(frame, 10, 300, 320, 94, 12)
 body.TextYAlignment = Enum.TextYAlignment.Top
@@ -112,10 +124,12 @@ end
 local function zoneRow(i)
   local r = { }
   r.b = button(lists.zones, 0, (i - 1) * 28, 310, 24, function()
-    if r.key == "all" then
-      local anyOn = false
-      for _, z in ipairs(S.zones) do if ticked(z.key) then anyOn = true end end
-      C.skip, C.skipNew = {}, anyOn
+    if r.key == "only" or r.key == "none" then   -- tick just the shown kind / untick the shown kind
+      for _, z in ipairs(S.zones) do
+        local shown = V.kind == "SEMUA" or z.kind == V.kind
+        if r.key == "only" then C.skip[z.key] = not shown elseif shown then C.skip[z.key] = true end
+      end
+      C.skipNew = not (r.key == "only" and V.kind == "SEMUA")   -- zones found later follow the same choice
     else
       C.skip[r.key] = ticked(r.key)
     end
@@ -171,6 +185,7 @@ local function draw()
   if not V.visible then return end
   local show = V.pick and "pick" or V.tab
   for k, l in pairs(lists) do l.Visible = k == show end
+  for k, b in pairs(chips) do b.Visible, b.BackgroundColor3 = show == "zones", V.kind == k and BLUE or GREY end
   tabPads.BackgroundColor3 = V.tab == "pads" and BLUE or GREY
   tabZones.BackgroundColor3 = V.tab == "zones" and BLUE or GREY
   local on, items = 0, {}
@@ -184,11 +199,14 @@ local function draw()
     end
     fill("pads", padRow, 50, items)
   elseif show == "zones" then
-    if #S.zones > 0 then items[1] = { key = "all", text = "  SEMUA / KOSONGKAN", color = BLUE } end
-    for _, z in ipairs(S.zones) do
-      local ok = ticked(z.key)
-      items[#items + 1] = { key = z.key, color = ok and GREEN or GREY, text = ("  [%s] %s: %s"):format(ok and "X" or " ", z.label, z.status) }
+    if #S.zones > 0 then
+      items[1] = { key = "only", color = BLUE, text = V.kind == "SEMUA" and "  CENTANG SEMUA" or "  CENTANG " .. V.kind .. " SAJA (yang lain dilepas)" }
+      items[2] = { key = "none", color = BLUE, text = "  KOSONGKAN " .. V.kind }
     end
+    for _, z in ipairs(S.zones) do if V.kind == "SEMUA" or z.kind == V.kind then
+      local ok = ticked(z.key)
+      items[#items + 1] = { key = z.key, color = ok and GREEN or GREY, text = ("  [%s] %s: %s"):format(ok and "X" or " ", z.gives and z.label .. " (" .. z.gives .. ")" or z.label, z.status) }
+    end end
     fill("zones", zoneRow, 28, items)
   else
     for _, s in ipairs(S.squads) do
@@ -228,6 +246,7 @@ local K = {
   PATROL = 12,           -- lingkaran tambang: pindah ke titik berikutnya tiap 12 detik
   CLAIM = 20,            -- radius tanah yang diklaim satu squad (FrontLine.Capture.squadRadius)
   BACKUP = 60, MINE_SQUADS = 4,   -- tambang belum terebut setelah 60 detik: kirim Osprey kedua (total 4 unit)
+  MAX_PITS = 2,          -- pit rare metal 12/menit: yang kedua dibayar setengah, yang ketiga nol
   REFRESH = 60,          -- muat ulang zona jauh supaya statusnya baru
   LOG = "bc_osprey_log.txt", ZONE_FILE = "bc_osprey_zones.json",
   -- places to look first (old zones, map airfields); never flown to unless a zone is really there
@@ -344,6 +363,8 @@ local function friendly(owner)
   if owner == lp.UserId then return true end
   return owner ~= nil and string.find("," .. tostring(attr(lp, "AlliedUserIds") or "") .. ",", "," .. tostring(owner) .. ",", 1, true) ~= nil
 end
+local ZONE_KIND = { CaptureZone = "MINE", CaptureZone3 = "CITY", CaptureZone4 = "OIL", CaptureZone5 = "MINE" }   -- else LAIN
+local GIVES = { RareMetals = "RARE METAL", Oil = "OIL" }   -- else MINE (iron, coal, uranium)
 -- mines / oil fields: place and owner are always sent to every client, no streaming needed
 local function sites()
   local list, folder = {}, okSites and RS:FindFirstChild(SiteCatalog.StateFolder)
@@ -352,7 +373,9 @@ local function sites()
     if site and site.x then
       local pos, owner, state = Vector3.new(site.x, site.y, site.z), attr(c, "CaptureOwnerUserId"), attr(c, "CaptureState")
       local unguarded = owner == lp.UserId and attr(c, "Idle") == "Guard"   -- yours but pays nothing until a unit stands in it
-      list[#list + 1] = { key = "site_" .. c.Name, label = site.name, title = site.name, pos = pos, cf = CFrame.new(pos),
+      local gives = {}
+      for _, g in ipairs(site.gives) do gives[#gives + 1] = ("%s %d"):format(g[1], g[2]) end
+      list[#list + 1] = { kind = GIVES[site.gives[1][1]] or "MINE", gives = table.concat(gives, " + "), key = "site_" .. c.Name, label = site.name, title = site.name, pos = pos, cf = CFrame.new(pos),
         sx = site.radius * 2, sz = site.radius * 2, r = site.radius, state = state, owner = owner, unguarded = unguarded,
         done = friendly(owner) and state ~= "Contested" and not unguarded }
     end
@@ -369,7 +392,7 @@ local function zones()
   end
   for key, m in pairs(memory) do if not overMine(m) then
     local pos, kind = Vector3.new(m.x, m.y, m.z), ZoneTypes.Get(m.name)
-    list[#list + 1] = { key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
+    list[#list + 1] = { kind = ZONE_KIND[m.name] or "LAIN", key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
       title = kind and kind.title or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner }
   end end
   table.sort(list, function(a, b) if a.title ~= b.title then return a.title < b.title end return a.pos.Z < b.pos.Z end)
@@ -506,10 +529,19 @@ end)
 
 -- ===== one helipad =====
 local promised, busy, note, retryAt, landedAt = {}, {}, {}, {}, {}   -- by zone key / helipad key
+local function pitTaken(z, squads) return z.owner == lp.UserId or promised[z.key] or #squadsAt(z, squads) > 0 end
+local function pitsInHand(list, squads)   -- rare metal pits held, under way or with your squads in them
+  local n = 0
+  for _, z in ipairs(list) do if z.kind == "RARE METAL" and pitTaken(z, squads) then n += 1 end end
+  return n
+end
 local function needed()   -- ticked zones without your flag, without your squads and without an Osprey on its way
   local squads, out = mySquads(), {}
-  for _, z in ipairs(zones()) do
-    if ticked(z.key) and not z.done and not promised[z.key] then
+  local list = zones()
+  local full = pitsInHand(list, squads) >= K.MAX_PITS
+  for _, z in ipairs(list) do
+    local third = full and z.kind == "RARE METAL" and not pitTaken(z, squads)
+    if ticked(z.key) and not z.done and not promised[z.key] and not third then
       local n, since = #squadsAt(z, squads), landedAt[z.key]
       z.backup = z.r ~= nil and n > 0 and n < K.MINE_SQUADS and since ~= nil and os.clock() - since > K.BACKUP
       if n == 0 or z.backup then out[#out + 1] = z end
@@ -611,11 +643,13 @@ local function tick()
     squads[#squads + 1] = { id = item.id, name = item.displayName, count = stock(item.id) }
   end
   local mine, doneN, onN = mySquads(), 0, 0
+  local full = pitsInHand(list, mine) >= K.MAX_PITS
   for _, z in ipairs(list) do
     local at = squadsAt(z, mine)
     landedAt[z.key] = #at > 0 and (landedAt[z.key] or os.clock()) or nil
     z.status = z.done and "milikmu" or (z.state == "Contested" and "diperebutkan" or (z.unguarded and "milikmu, tanpa penjaga" or ((z.owner or 0) ~= 0 and "milik lawan" or "kosong")))
     if #at > 0 then z.status = z.status .. (", %d unitmu di sana"):format(#at) end
+    if full and z.kind == "RARE METAL" and not pitTaken(z, mine) then z.status = z.status .. ", dilewati (sudah 2 pit)" end
     if promised[z.key] then z.status = z.status .. ", Osprey menuju" end
     if ticked(z.key) then
       onN += 1
@@ -641,7 +675,7 @@ local function tick()
   end
   S.squads, S.zones, S.pads = squads, list, pads
   S.lines = {
-    ("Zona dicentang: %d dari %d sudah aman"):format(doneN, onN),
+    ("Zona dicentang: %d dari %d sudah aman   Pit rare metal: %d/%d"):format(doneN, onN, pitsInHand(list, mine), K.MAX_PITS),
     ("Stok Osprey: %s   Helipad: %d"):format(tostring(attr(lp, "MV22BTotal") or 0), #pads),
     S.scan or (#list == 0 and "Belum ada zona ditemukan (lihat log)" or ""),
     #pads == 0 and "Tidak ada helipad milikmu yang termuat: dekatkan kamera ke kotamu" or "",
