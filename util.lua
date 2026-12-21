@@ -152,8 +152,8 @@ if G.BC_RESUMED then task.spawn(autoClaim) end
 -- Faksi tiap pemain dibaca dari jendela Diplomacy (DiplomacyRemotes.State.players[].factionName). Keluar saat bertempur kena
 -- penalti game (30% uang, pendapatan diblokir sampai 7 hari): selama atribut CombatLogWarning menyala, ditunggu dulu.
 -- G.BC_LEAVE dipakai panel Settings; tersimpan di bc_leave_faction.txt (baris 1 = 1/0, baris 2 = nama, pisah koma).
-local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800 }
-local leave = { on = false, names = "Black Aurum", status = "", dirty = false }
+local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800, SURRENDER_GAP = 10, SURRENDER_TRIES = 6 }
+local leave = { on = false, names = "Black Aurum", status = "", dirty = false, v = 2 }   -- v: a window that needs a newer util.lua reloads it (bundle.py)
 pcall(function()
   local on, names = readfile(LV.FILE):match("^(%d)[^\n]*\n([^\n]*)")
   if on then leave.on, leave.names = on == "1", names end
@@ -163,35 +163,106 @@ local function plain(s) return (tostring(s or ""):lower():gsub("[^%w]", "")) end
 local function notify(text)
   pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", { Title = "Auto leave", Text = text, Duration = 8 }) end)
 end
-local function badPlayer(state)   -- first player of an unwanted faction (never your own faction)
-  local mine = plain(state.factionName)
+local function badPlayers(state)   -- first player of an unwanted faction (never your own faction), and all their user ids
+  local mine, first, ids = plain(state.factionName), nil, {}
   for _, p in ipairs(type(state.players) == "table" and state.players or {}) do
     local f = plain(p.factionName)
     if f ~= "" and f ~= mine and p.userId ~= lp.UserId then
       for name in tostring(leave.names):gmatch("[^,]+") do
         local n = plain(name)
-        if n ~= "" and f:find(n, 1, true) then return p end
+        if n ~= "" and f:find(n, 1, true) then first = first or p ids[p.userId] = true end
       end
     end
   end
+  return first, ids
 end
 local function seenServers()   -- servers left in the last half hour: do not go back there
   local list = {}
   pcall(function() for id, t in readfile(LV.SEEN):gmatch("(%S+) (%d+)") do if os.time() - tonumber(t) < LV.AVOID then list[id] = tonumber(t) end end end)
   return list
 end
-local function hop()
-  local seen, lines, free = seenServers(), {}, {}
-  seen[game.JobId] = os.time()
-  for id, t in pairs(seen) do lines[#lines + 1] = id .. " " .. t end
-  pcall(writefile, LV.SEEN, table.concat(lines, "\n"))
+local failedServers = {}   -- asked for once already: full or gone
+local function hop(onlyQuieter)   -- to the server with the fewest players; false = none is quieter than this one
+  local seen, lines, free, fewest = seenServers(), {}, {}, onlyQuieter and #Players:GetPlayers() - 1 or math.huge
   pcall(function()
     local d = game:GetService("HttpService"):JSONDecode(game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(game.PlaceId)))
-    for _, s in ipairs(d.data) do if not seen[s.id] and s.playing < s.maxPlayers - 1 then free[#free + 1] = s.id end end
+    for _, s in ipairs(d.data) do
+      local n = tonumber(s.playing) or 0
+      if s.id ~= game.JobId and not seen[s.id] and not failedServers[s.id] and n < s.maxPlayers - 1 and n <= fewest then
+        if n < fewest then free, fewest = {}, n end
+        free[#free + 1] = s.id
+      end
+    end
   end)
+  if #free == 0 and onlyQuieter then return false end
+  if not onlyQuieter then   -- left because of someone: do not come back here for a while
+    seen[game.JobId] = os.time()
+    for id, t in pairs(seen) do lines[#lines + 1] = id .. " " .. t end
+    pcall(writefile, LV.SEEN, table.concat(lines, "\n"))
+  end
   queueScripts()
-  if #free > 0 then pcall(TeleportService.TeleportToPlaceInstance, TeleportService, game.PlaceId, free[math.random(#free)], lp)
-  else pcall(TeleportService.Teleport, TeleportService, game.PlaceId, lp) end
+  local pick = free[math.random(math.max(#free, 1))]
+  if pick then
+    failedServers[pick] = true
+    pcall(TeleportService.TeleportToPlaceInstance, TeleportService, game.PlaceId, pick, lp)
+  else
+    failedServers = {}
+    pcall(TeleportService.Teleport, TeleportService, game.PlaceId, lp)
+  end
+  return true, fewest
+end
+task.spawn(function()   -- the "quiet server" button: works without the faction switch
+  while current() do
+    if leave.quiet and not disconnectedAt then
+      if lp:GetAttribute("CombatLogWarning") == true then leave.quietStatus = "Waiting for the fight to end, leaving now costs 30% of your money"
+      else
+        leave.quietStatus = "Looking for a quiet server"
+        local found, n = hop(true)
+        if found then leave.quietStatus = ("Going to a server with %d players"):format(n) task.wait(LV.RETRY)   -- still here: that one was full, try the next
+        else leave.quiet, failedServers, leave.quietStatus = false, {}, "No quieter server found" end
+      end
+    end
+    task.wait(1)
+  end
+end)
+
+-- They declared war on you: surrender first. It costs nothing before the fighting starts or while they have under 30 points
+-- (WarRoom surrenderText); later it is 10-30% of your money with a cap, still less than the penalty for leaving a fight.
+local wars, warAction, warAnswer, tried = {}, nil, "", {}
+task.spawn(function()
+  local remotes = game:GetService("ReplicatedStorage"):WaitForChild("WarRemotes", 60)
+  local a, s = remotes and remotes:WaitForChild("Action", 30), remotes and remotes:WaitForChild("State", 30)
+  if not (a and s) then return end
+  warAction = a
+  table.insert(conns, s.OnClientEvent:Connect(function(d)
+    if type(d) ~= "table" then return end
+    if type(d.wars) == "table" then wars = d.wars end
+    if type(d.result) == "table" and d.result.op == "surrender" then
+      warAnswer = d.result.ok and "" or tostring(d.result.message or "refused")
+      warn("BC auto leave: surrender " .. (d.result.ok and "accepted" or warAnswer))
+    end
+  end))
+end)
+local function surrenderTo(ids)   -- true while a war they declared on you is still open and worth another try
+  local open = false
+  for _, w in ipairs(wars) do
+    local other = w.side == "defender" and w.state ~= "Ended" and type(w.sides) == "table" and w.sides.attacker
+    for _, m in ipairs(type(other) == "table" and other.members or {}) do
+      if ids[m.userId] then
+        local t = tried[w.id] or { n = 0, at = -math.huge }
+        tried[w.id] = t
+        if t.n < LV.SURRENDER_TRIES then
+          open = true
+          if os.clock() - t.at >= LV.SURRENDER_GAP then
+            t.n, t.at = t.n + 1, os.clock()
+            pcall(warAction.FireServer, warAction, "surrender", { warId = w.id })
+          end
+        end
+        break
+      end
+    end
+  end
+  return open
 end
 task.spawn(function()
   local remotes = game:GetService("ReplicatedStorage"):WaitForChild("DiplomacyRemotes", 60)
@@ -210,9 +281,12 @@ task.spawn(function()
       pcall(writefile, LV.FILE, (leave.on and "1" or "0") .. "\n" .. leave.names)
     end
     if leave.on and not disconnectedAt then
-      if os.clock() >= askAt then askAt = os.clock() + LV.ASK pcall(action.FireServer, action, "RequestState") end
-      local p = state and badPlayer(state)
+      if os.clock() >= askAt then askAt = os.clock() + LV.ASK pcall(action.FireServer, action, "RequestState") if warAction then pcall(warAction.FireServer, warAction, "requestState") end end
+      local p, ids = nil, nil
+      if state then p, ids = badPlayers(state) end
       if not p then leave.status = state and "Nobody of them is here" or "Checking players"
+      elseif surrenderTo(ids) then
+        leave.status = ("%s declared war on you. Surrendering, then leaving%s"):format(tostring(p.username or p.name), warAnswer ~= "" and " (" .. warAnswer .. ")" or "")
       elseif lp:GetAttribute("CombatLogWarning") == true then
         leave.status = ("%s is here. Waiting for the fight to end, leaving now costs 30%% of your money"):format(tostring(p.username or p.name))
       else
@@ -220,7 +294,7 @@ task.spawn(function()
         notify(leave.status)
         warn("BC auto leave: " .. leave.status)
         task.wait(LV.NOTICE)
-        if current() and leave.on and lp:GetAttribute("CombatLogWarning") ~= true then hop() task.wait(LV.RETRY) end
+        if current() and leave.on and lp:GetAttribute("CombatLogWarning") ~= true and not surrenderTo(ids) then hop() task.wait(LV.RETRY) end
         state = nil   -- still here (server full): ask again, then try another one
       end
     end
