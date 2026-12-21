@@ -27,7 +27,7 @@ local SCRIPTS = {
   { file = "automatic_building.lua", key = "BC_BPBUILD", name = "Automatic Building", info = "bangun kota dari blueprint" },
   { file = "order.lua", key = "BC_ORDER", name = "Auto Order", info = "produksi sampai stok + antrean = target" },
   { file = "stoporder.lua", key = "BC_STOPORDER", name = "Stop Order Industri", info = "hentikan produksi pabrik: pilih / semua" },
-  { file = "osprey.lua", key = "BC_OSPREY", name = "Auto Capture (Osprey)", info = "Osprey helipad bawa 2 Recon Squad per zona" },
+  { file = "osprey.lua", key = "BC_OSPREY", name = "Auto Capture (Osprey)", info = "pilih pasukan tiap helipad dan zona tujuan" },
 }
 local alive, conns = true, {}
 local function current() return alive and G.BCMainRun == RUN_ID end
