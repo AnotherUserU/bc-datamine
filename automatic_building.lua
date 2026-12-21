@@ -2022,7 +2022,7 @@ end)
 -- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
 -- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
 -- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
--- Text size is shared by all panels: G.BC_UI_ZOOM (set in BC Main).
+-- Text size is shared by all panels: G.BC_UI_SIZE (set in BC Main).
 local UI = (function()
   local U = {}
   local rgb, V2 = Color3.fromRGB, Vector2.new
@@ -2032,9 +2032,9 @@ local UI = (function()
     soft = rgb(232, 242, 248), meta = rgb(212, 228, 238), navy = rgb(34, 114, 164), accent = rgb(34, 114, 164), onAccent = rgb(255, 255, 255),
     free = rgb(122, 150, 170), link = rgb(116, 194, 236), danger = rgb(170, 58, 52), track = rgb(74, 113, 141), knob = rgb(240, 247, 251), bad = rgb(255, 150, 138) }
   local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
-  if type(G.BC_UI_ZOOM) ~= "number" then
-    local ok, t = pcall(readfile, "bc_ui_zoom.txt")
-    G.BC_UI_ZOOM = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
+  if type(G.BC_UI_SIZE) ~= "number" then
+    local ok, t = pcall(readfile, "bc_ui_size.txt")
+    G.BC_UI_SIZE = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
   end
   -- ----- properties: written only when they change; colours are names from the palette -----
   local painted, cache = {}, {}
@@ -2558,7 +2558,7 @@ local UI = (function()
     function win.refresh()
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
-      zoom = math.min(G.BC_UI_ZOOM, (rw - 12) / 340)
+      zoom = math.min(G.BC_UI_SIZE * 0.74, (rw - 12) / 340)   -- 0.74: "Normal" is as big as the first BC panels (about 340 wide)
       if drag then
         W, H = math.floor(drag.w + drag.dx / zoom), math.floor(drag.h + drag.dy / zoom)
         if drag.done then drag = nil pcall(writefile, sizeFile, W .. "," .. H) end
