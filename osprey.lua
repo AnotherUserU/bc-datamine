@@ -35,101 +35,161 @@ local function ticked(key) return C.zones[key] == true end
 
 -- ===== panel: 1 pick troops, 2 pick zones, 3 start / stop. Built before any game module is required; only the panel
 -- thread touches it (Potassium: a thread that called game modules may not touch GUI). Worker writes S, buttons write C, V. =====
-local S = { pads = {}, zones = {}, squads = {}, lines = { "memulai..." } }
-local V = { run = false, tab = "pads", kind = "SEMUA", visible = true, dirty = false, pick = nil, warn = nil }
+local S = { pads = {}, zones = {}, squads = {}, helis = {}, line = "Loading", yours = 0, flying = 0 }
+local V = { run = false, tab = "pads", kind = "All", owner = "all", visible = true, dirty = false, pick = nil, hover = nil }
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCOsprey" then old:Destroy() end end
+-- neutral dark; the only hues say who owns a zone (green yours, red enemy), white means chosen
 local rgb = Color3.fromRGB
-local BG, CARD, EDGE, TEXT, DIM = rgb(20, 22, 28), rgb(36, 40, 50), rgb(52, 58, 72), rgb(235, 238, 245), rgb(150, 156, 170)
-local GREEN, BLUE, RED, GOLD, DARK = rgb(38, 145, 80), rgb(48, 100, 185), rgb(180, 60, 60), rgb(255, 205, 80), rgb(27, 29, 36)
-local ON = rgb(30, 62, 46)   -- background of a ticked row
-local W = 360
+local GROUND, PANEL, RAISED, LINE, EDGE = rgb(17, 17, 17), rgb(26, 26, 26), rgb(42, 42, 42), rgb(40, 40, 40), rgb(80, 80, 80)
+local INK, SOFT, META = rgb(245, 245, 245), rgb(184, 184, 184), rgb(148, 148, 148)
+local MINE, ENEMY, FREE, STOPBG, STOPINK = rgb(63, 192, 122), rgb(229, 96, 88), rgb(120, 120, 120), rgb(58, 27, 26), rgb(255, 160, 152)
+local function font(name, fallback)
+  local ok, f = pcall(function() return Enum.Font[name] end)
+  return ok and f or fallback
+end
+local REGULAR, BOLD = font("BuilderSansMedium", Enum.Font.GothamMedium), font("BuilderSansBold", Enum.Font.GothamBold)
+local W, H, M = 372, 640, 14   -- panel width, height, outer margin
+local IN = W - 2 * M
 local conns = {}
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCOsprey", false, 58
-local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(W, 520), UDim2.new(0, 12, 0.5, -260)
-frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = BG, 0, true, true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+local function box(parent, x, y, w, h, color, radius)
+  local f = Instance.new("Frame")
+  f.Position, f.Size, f.BackgroundColor3, f.BorderSizePixel = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), color, 0
+  f.Parent = parent
+  if radius then Instance.new("UICorner", f).CornerRadius = UDim.new(0, radius) end
+  return f
+end
 local function label(parent, x, y, w, h, size, color, bold)
   local l = Instance.new("TextLabel")
   l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
-  l.Font, l.TextSize, l.TextColor3 = bold and Enum.Font.GothamBold or Enum.Font.GothamMedium, size, color
+  l.Font, l.TextSize, l.TextColor3 = bold and BOLD or REGULAR, size, color
   l.TextXAlignment, l.TextTruncate, l.Text = Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd, ""
   l.Parent = parent
   return l
 end
-local function button(parent, x, y, w, h, onClick)
+local function button(parent, x, y, w, h, color, radius, onClick)
   local b = Instance.new("TextButton")
-  b.Position, b.Size, b.Text = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), ""
-  b.BackgroundColor3, b.TextColor3, b.BorderSizePixel = CARD, TEXT, 0
-  b.Font, b.TextSize = Enum.Font.GothamBold, 12
+  b.Position, b.Size, b.Text, b.AutoButtonColor = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), "", true
+  b.BackgroundColor3, b.TextColor3, b.BorderSizePixel = color, INK, 0
+  b.Font, b.TextSize = REGULAR, 14
   b.Parent = parent
-  Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+  if radius then Instance.new("UICorner", b).CornerRadius = UDim.new(0, radius) end
   table.insert(conns, b.MouseButton1Click:Connect(onClick))
   return b
 end
-label(frame, 14, 10, 280, 20, 16, TEXT, true).Text = "Auto Capture Osprey"
-button(frame, W - 38, 9, 26, 22, function() V.visible = false end).Text = "-"
-local tabPads = button(frame, 12, 40, 166, 30, function() V.tab, V.pick = "pads", nil end)
-local tabZones = button(frame, 182, 40, 166, 30, function() V.tab, V.pick = "zones", nil end)
-local hint = label(frame, 14, 74, W - 28, 18, 12, DIM)
-local chips = {}
-do
-  local x = 12
-  for _, k in ipairs({ { "SEMUA", 54 }, { "RARE METAL", 86 }, { "MINE", 46 }, { "OIL", 40 }, { "CITY", 44 }, { "LAIN", 44 } }) do
-    chips[k[1]] = button(frame, x, 96, k[2], 24, function() V.kind = k[1] end)
-    chips[k[1]].Text, chips[k[1]].TextSize = k[1], 11
-    x += k[2] + 4
-  end
+local frame = box(gui, 0, 0, W, H, GROUND, 8)
+frame.Position, frame.Active, frame.Draggable = UDim2.new(0, 12, 0.5, -H / 2), true, true
+local scale = Instance.new("UIScale", frame)
+label(frame, M, 10, 240, 24, 20, INK, true).Text = "Osprey capture"
+local state = label(frame, M, 34, IN, 16, 13, SOFT)
+local hideBtn = button(frame, W - M - 48, 10, 48, 24, PANEL, 6, function() V.visible = false end)
+hideBtn.Text, hideBtn.TextSize, hideBtn.TextColor3 = "Hide", 13, SOFT
+
+-- two views, underlined tab
+local tabs, underline = {}, {}
+for i, t in ipairs({ "pads", "zones" }) do
+  local x, w = M + (i - 1) * IN / 2, IN / 2
+  tabs[t] = button(frame, x, 56, w, 28, GROUND, nil, function() V.tab, V.pick = t, nil end)
+  box(frame, x, 84, w, 1, LINE)
+  underline[t] = box(frame, x, 83, w, 2, INK)
 end
-local function scroller(y, h)
+local function scroller(y, bottom)
   local s = Instance.new("ScrollingFrame")
-  s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 5
-  s.Position, s.Size, s.CanvasSize = UDim2.fromOffset(12, y), UDim2.fromOffset(W - 18, h), UDim2.new()
+  s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness, s.ScrollBarImageColor3 = 1, 0, 4, EDGE
+  s.Position, s.Size, s.CanvasSize = UDim2.fromOffset(M, y), UDim2.fromOffset(IN + 8, bottom - y), UDim2.new()
   s.Parent = frame
   return s
 end
-local lists = { pads = scroller(96, 292), zones = scroller(156, 232), pick = scroller(96, 292) }
-local function isShown(z) return V.kind == "SEMUA" or z.kind == V.kind end
-local function pitFull()   -- two rare metal pits ticked or already yours
+local LIST_END = 566
+local lists = { pads = scroller(92, LIST_END), zones = scroller(326, LIST_END), pick = scroller(120, LIST_END) }
+local pickTitle = label(frame, M, 94, IN - 60, 22, 14, INK, true)
+local pickBack = button(frame, W - M - 48, 94, 48, 22, PANEL, 6, function() V.pick = nil end)
+pickBack.Text, pickBack.TextSize, pickBack.TextColor3 = "Back", 13, SOFT
+
+-- ===== zones view: map, owner filter with counts, kind filter =====
+local function owned(z) return z.mine and "mine" or (z.enemy and "enemy" or "free") end
+local OWNERS = { { "all", "All zones" }, { "mine", "Captured by you" }, { "enemy", "Held by others" }, { "free", "Not captured" }, { "chosen", "Chosen" } }
+local OWNER_COLOR = { mine = MINE, enemy = ENEMY, free = FREE, chosen = INK }
+local function pitFull()   -- two rare metal pits chosen or already yours
   local n = 0
-  for _, z in ipairs(S.zones) do if z.kind == "RARE METAL" and (ticked(z.key) or z.mine) then n += 1 end end
+  for _, z in ipairs(S.zones) do if z.kind == "Rare metal" and (ticked(z.key) or z.mine) then n += 1 end end
   return n >= MAX_PITS
 end
-local function locked(z) return z.kind == "RARE METAL" and not ticked(z.key) and not z.mine and pitFull() end
-local tickAll = button(frame, 12, 126, 166, 24, function()
-  local order = table.clone(S.zones)   -- your own pits first, then the nearest ones
+local function locked(z) return z.kind == "Rare metal" and not ticked(z.key) and not z.mine and pitFull() end
+local function ofOwner(z, o) return o == "all" or (o == "chosen" and ticked(z.key)) or owned(z) == o end
+local function shown(z) return (V.kind == "All" or z.kind == V.kind) and ofOwner(z, V.owner) end
+local function toggle(z)
+  if ticked(z.key) then C.zones[z.key] = nil elseif not locked(z) then C.zones[z.key] = true end
+  V.dirty = true
+end
+local zoneOnly = {}
+local MAP = 168
+local map = box(frame, M, 94, MAP, MAP, PANEL, 8)
+map.ClipsDescendants = true
+zoneOnly[1] = map
+local caption = label(map, 8, MAP - 20, MAP - 16, 16, 12, SOFT)
+local ownerRows = {}
+for i, o in ipairs(OWNERS) do
+  local b = button(frame, M + MAP + 8, 94 + (i - 1) * 34, IN - MAP - 8, 32, GROUND, 6, function() V.owner = o[1] end)
+  local dot = OWNER_COLOR[o[1]] and box(b, 10, 13, 7, 7, OWNER_COLOR[o[1]], 4)
+  label(b, dot and 24 or 10, 0, 112, 32, 13, INK).Text = o[2]
+  local n = label(b, IN - MAP - 8 - 40, 0, 30, 32, 14, INK, true)
+  n.TextXAlignment = Enum.TextXAlignment.Right
+  ownerRows[o[1]] = { b = b, n = n }
+  zoneOnly[#zoneOnly + 1] = b
+end
+local chips = {}
+do
+  local x = M
+  for _, k in ipairs({ { "All", 38 }, { "Rare metal", 80 }, { "Mine", 50 }, { "Oil", 40 }, { "City", 46 }, { "Other", 54 } }) do
+    local b = button(frame, x, 270, k[2], 24, PANEL, 6, function() V.kind = k[1] end)
+    b.Text, b.TextSize = k[1], 13
+    chips[k[1]] = b
+    zoneOnly[#zoneOnly + 1] = b
+    x += k[2] + 6
+  end
+end
+local listNote = label(frame, M, 302, 150, 18, 12, META)
+local chooseShown = button(frame, W - M - 178, 300, 94, 22, GROUND, 6, function()
+  local order = {}   -- your own pits first, then the nearest ones: only two pits fit
+  for _, z in ipairs(S.zones) do if shown(z) then order[#order + 1] = z end end
   table.sort(order, function(a, b)
     if a.mine ~= b.mine then return a.mine end
     return a.dist < b.dist
   end)
-  for _, z in ipairs(order) do if isShown(z) and not locked(z) then C.zones[z.key] = true end end
+  for _, z in ipairs(order) do if not locked(z) then C.zones[z.key] = true end end
   V.dirty = true
 end)
-local untickAll = button(frame, 182, 126, 166, 24, function()
-  for _, z in ipairs(S.zones) do if isShown(z) then C.zones[z.key] = nil end end
+local clearShown = button(frame, W - M - 80, 300, 80, 22, GROUND, 6, function()
+  local list = {}
+  for _, z in ipairs(S.zones) do if shown(z) then list[#list + 1] = z.key end end
+  for _, key in ipairs(list) do C.zones[key] = nil end
   V.dirty = true
 end)
-local info = label(frame, 14, 398, W - 28, 60, 12, DIM)
-info.TextYAlignment, info.TextWrapped = Enum.TextYAlignment.Top, true
+chooseShown.Text, clearShown.Text = "Choose these", "Clear these"
+for _, b in ipairs({ chooseShown, clearShown }) do b.TextSize = 13 zoneOnly[#zoneOnly + 1] = b end
+zoneOnly[#zoneOnly + 1] = listNote
+
+-- ===== one action =====
 local function counts()
   local pads, zones = 0, 0
   for _, p in ipairs(S.pads) do local id = C.pads[p.key] if id and id ~= "off" then pads += 1 end end
   for _, z in ipairs(S.zones) do if ticked(z.key) then zones += 1 end end
   return pads, zones
 end
-local start = button(frame, 12, 464, W - 24, 44, function()
-  if V.run then V.run = false return end
+box(frame, M, 572, IN, 1, LINE)
+local start = button(frame, M, 584, IN, 42, INK, 6, function()   -- says what is missing and takes you there
   local pads, zones = counts()
-  if pads == 0 then V.warn, V.tab, V.pick = "Pilih pasukan dulu untuk minimal 1 helipad.", "pads", nil return end
-  if zones == 0 then V.warn, V.tab, V.pick = "Centang dulu minimal 1 zona.", "zones", nil return end
-  V.warn, V.run = nil, true
+  if V.run then V.run = false
+  elseif pads == 0 then V.tab, V.pick = "pads", nil
+  elseif zones == 0 then V.tab, V.pick = "zones", nil
+  else V.run = true end
 end)
-start.TextSize = 16
-local open = button(gui, 0, 0, 150, 30, function() V.visible = true end)
-open.Position, open.Visible = UDim2.new(0, 12, 0.5, -15), false
+start.Font, start.TextSize = BOLD, 16
+local open = button(gui, 0, 0, 158, 32, GROUND, 6, function() V.visible = true end)
+open.Position, open.Visible = UDim2.new(0, 12, 0.5, -16), false
 gui.Parent = GUI_PARENT
 local marks = {}   -- helipad key -> number floating above the helipad
 G.BC_OSPREY = { stop = function()
@@ -143,60 +203,64 @@ local function squadName(id)
   for _, s in ipairs(S.squads) do if s.id == id then return s.name, s.count end end
   return id, 0
 end
--- one card per row: title, small line under it, tag on the right. items: { title, sub, tag, color, tagColor, subColor, click }
+-- list row: owner dot, title, small line, word on the right, and a check for zones
 local ROW_H = 44
 local rows = { pads = {}, zones = {}, pick = {} }
-local function fill(kind, items)
+local function fill(kind, items)   -- items: { title, sub, side, dot, check = nil / true / false, dim, click }
   local pool = rows[kind]
   for i = 1, math.max(#items, #pool) do
     local r, it = pool[i], items[i]
     if not r then
-      r = {}
-      r.b = button(lists[kind], 0, (i - 1) * (ROW_H + 4), W - 28, ROW_H, function() if r.click then r.click() end end)
-      r.t, r.s = label(r.b, 12, 5, 200, 18, 13, TEXT, true), label(r.b, 12, 23, W - 52, 16, 11, DIM)
-      r.g = label(r.b, 120, 5, W - 28 - 132, 18, 11, TEXT, true)
-      r.g.TextXAlignment = Enum.TextXAlignment.Right
+      r = { b = button(lists[kind], 0, (i - 1) * ROW_H, IN, ROW_H, GROUND, nil, function() if r and r.click then r.click() end end) }
+      box(r.b, 0, ROW_H - 1, IN, 1, LINE)
+      r.dot = box(r.b, 2, 11, 7, 7, FREE, 4)
+      r.t, r.s = label(r.b, 0, 5, 220, 18, 14, INK, true), label(r.b, 0, 23, IN - 46, 16, 12, SOFT)
+      r.side = label(r.b, 110, 5, IN - 114, 18, 13, SOFT)
+      r.side.TextXAlignment = Enum.TextXAlignment.Right
+      r.edge = box(r.b, IN - 22, 13, 18, 18, EDGE, 4)
+      r.hole = box(r.edge, 1, 1, 16, 16, GROUND, 3)
+      r.tick = box(r.edge, 5, 5, 8, 8, GROUND, 2)
       pool[i] = r
     end
     r.b.Visible, r.click = it ~= nil, it and it.click
     if it then
-      r.b.BackgroundColor3 = it.color or CARD
-      r.t.Text, r.s.Text, r.g.Text = it.title, it.sub or "", it.tag or ""
-      r.t.TextColor3, r.s.TextColor3, r.g.TextColor3 = it.dim and DIM or TEXT, it.subColor or DIM, it.tagColor or TEXT
+      local x = it.dot and 16 or 2
+      r.t.Position, r.s.Position = UDim2.fromOffset(x, 5), UDim2.fromOffset(x, 23)
+      r.t.Text, r.s.Text, r.side.Text = it.title, it.sub or "", it.side or ""
+      r.t.TextColor3, r.s.TextColor3 = it.dim and META or INK, it.dim and META or SOFT
+      r.dot.Visible, r.dot.BackgroundColor3 = it.dot ~= nil, it.dot or FREE
+      r.edge.Visible, r.edge.BackgroundColor3 = it.check ~= nil, it.check and INK or EDGE
+      r.hole.Visible, r.tick.Visible = not it.check, it.check == true
     end
   end
-  lists[kind].CanvasSize = UDim2.fromOffset(0, #items * (ROW_H + 4))
+  lists[kind].CanvasSize = UDim2.fromOffset(0, #items * ROW_H)
 end
 local function padItems()
   local items = {}
   if #S.pads > 1 then
-    items[1] = { title = "Semua helipad sekaligus", sub = "isi semua helipad dengan pasukan yang sama", tag = "PILIH >", tagColor = GOLD, color = EDGE,
-      click = function() V.pick = "*" end }
+    items[1] = { title = "All helipads", sub = "Give every helipad the same troops", side = "Choose", click = function() V.pick = "*" end }
   end
   for _, p in ipairs(S.pads) do
     local id = C.pads[p.key]
     local name, count = squadName(id)
-    items[#items + 1] = { title = "Helipad " .. p.n, click = function() V.pick = p.key end,
-      color = id and id ~= "off" and ON or CARD,
-      tag = not id and "PILIH PASUKAN >" or (id == "off" and "TIDAK DIPAKAI >" or "2x " .. name .. " >"),
-      tagColor = not id and GOLD or (id == "off" and DIM or TEXT),
-      sub = not id and "No troops chosen" or (id == "off" and "Not used" or (V.run and p.note or ("Ready, %d squads in Barracks"):format(count))) }
+    local used = id ~= nil and id ~= "off"
+    items[#items + 1] = { title = "Helipad " .. p.n, dim = not used, side = used and "2 x " .. name or (id and "Not used" or "Choose troops"),
+      sub = not used and (id and "Skipped" or "No troops chosen") or ((V.run or p.busy) and p.note or ("Ready, %d in Barracks"):format(count)),
+      click = function() V.pick = p.key end }
   end
+  if #S.pads == 0 then items[1] = { title = "No helipad loaded", sub = "Move the camera close to your city", dim = true } end
   return items
 end
 local function zoneItems()
   local items = {}
-  for _, z in ipairs(S.zones) do if isShown(z) then
-    local on, lock = ticked(z.key), locked(z)
-    items[#items + 1] = { title = z.label, dim = lock, color = lock and DARK or (on and ON or CARD),
-      sub = (z.gives and z.gives .. "/menit  -  " or "") .. (lock and "Locked: a third pit pays nothing" or z.status),
-      subColor = not lock and (z.done and rgb(110, 210, 140) or (z.enemy and rgb(235, 130, 120))) or DIM,
-      tag = lock and "TERKUNCI" or (on and "DIPILIH" or "PILIH"), tagColor = lock and DIM or (on and rgb(110, 220, 145) or GOLD),
-      click = function()
-        if on then C.zones[z.key] = nil elseif not locked(z) then C.zones[z.key] = true end
-        V.dirty = true
-      end }
+  for _, z in ipairs(S.zones) do if shown(z) then
+    local lock = locked(z)
+    items[#items + 1] = { title = z.label, dim = lock, dot = OWNER_COLOR[owned(z)],
+      sub = lock and "A third rare metal pit pays nothing" or z.status .. (z.gives and ".  " .. z.gives .. " a minute" or ""),
+      click = function() toggle(z) end }
+    if lock then items[#items].side = "Locked" else items[#items].check = ticked(z.key) end
   end end
+  if #items == 0 then items[1] = { title = "No zones here", sub = #S.zones == 0 and "Still looking for zones" or "No zone matches both filters", dim = true } end
   return items
 end
 local function pickItems()
@@ -206,12 +270,55 @@ local function pickItems()
     V.pick, V.dirty = nil, true
   end end
   for _, s in ipairs(S.squads) do
-    if s.count > 0 then items[#items + 1] = { title = s.name, sub = s.count .. " unit siap di barak", tag = "PILIH", tagColor = GOLD, click = choose(s.id) } end
+    if s.count > 0 then items[#items + 1] = { title = s.name, sub = ("Loads 2 of the %d in Barracks"):format(s.count), side = "Choose", click = choose(s.id) } end
   end
-  if #items == 0 then items[1] = { title = "Barak kosong", sub = "rekrut unit dulu di Barracks", dim = true } end
-  items[#items + 1] = { title = "Jangan pakai", sub = "helipad ini dilewati", tag = "PILIH", tagColor = GOLD, click = choose("off") }
-  items[#items + 1] = { title = "< Kembali", click = function() V.pick = nil end, color = EDGE }
+  if #items == 0 then items[1] = { title = "Barracks is empty", sub = "Recruit a unit there first", dim = true } end
+  items[#items + 1] = { title = "Do not use", sub = "No Osprey will fly from here", side = "Choose", click = choose("off") }
   return items
+end
+-- map: north up, zones where they really are. Click a dot = choose the zone; diamonds = your Ospreys
+local dots, planes = {}, {}
+local function drawMap()
+  local x0, x1, z0, z1 = math.huge, -math.huge, math.huge, -math.huge
+  for _, z in ipairs(S.zones) do
+    x0, x1, z0, z1 = math.min(x0, z.pos.X), math.max(x1, z.pos.X), math.min(z0, z.pos.Z), math.max(z1, z.pos.Z)
+  end
+  local room, pad = MAP - 40, 14
+  local k = room / math.max(x1 - x0, z1 - z0, 1)
+  local ox, oz = (MAP - (x1 - x0) * k) / 2, pad + (room - (z1 - z0) * k) / 2
+  local function at(pos) return ox + (pos.X - x0) * k, oz + (pos.Z - z0) * k end
+  for i = 1, math.max(#S.zones, #dots) do
+    local z, d = S.zones[i], dots[i]
+    if not d then
+      d = { b = button(map, 0, 0, 14, 14, PANEL, 7, function() if d and d.z then toggle(d.z) end end) }
+      d.core = box(d.b, 3, 3, 8, 8, FREE, 4)
+      table.insert(conns, d.b.MouseEnter:Connect(function() V.hover = d.z end))
+      table.insert(conns, d.b.MouseLeave:Connect(function() if V.hover == d.z then V.hover = nil end end))
+      dots[i] = d
+    end
+    d.b.Visible, d.z = z ~= nil, z
+    if z then
+      local x, y = at(z.pos)
+      d.b.Position, d.b.BackgroundColor3 = UDim2.fromOffset(x - 7, y - 7), ticked(z.key) and INK or PANEL   -- white ring = chosen
+      d.core.BackgroundColor3 = OWNER_COLOR[owned(z)]
+      d.b.BackgroundTransparency = ticked(z.key) and 0 or 1
+      d.core.BackgroundTransparency = shown(z) and 0 or 0.75
+    end
+  end
+  for i = 1, math.max(#S.helis, #planes) do
+    local p, d = S.helis[i], planes[i]
+    if not d then
+      d = box(map, 0, 0, 7, 7, INK)
+      d.Rotation, d.ZIndex = 45, 3
+      planes[i] = d
+    end
+    d.Visible = p ~= nil and #S.zones > 0
+    if d.Visible then
+      local x, y = at(p)
+      d.Position = UDim2.fromOffset(math.clamp(x, 6, MAP - 6) - 3, math.clamp(y, 6, MAP - 26) - 3)
+    end
+  end
+  caption.Text = V.hover and V.hover.label or (S.scan or "White ring: chosen")
 end
 local function drawMarks()
   local seen = {}
@@ -221,10 +328,10 @@ local function drawMarks()
     if not m or m.Adornee ~= p.model then
       if m then m:Destroy() end
       m = Instance.new("BillboardGui")
-      m.Name, m.Adornee, m.AlwaysOnTop, m.Size = "BCOsprey", p.model, true, UDim2.fromOffset(110, 24)
+      m.Name, m.Adornee, m.AlwaysOnTop, m.Size = "BCOsprey", p.model, true, UDim2.fromOffset(90, 22)
       m.StudsOffsetWorldSpace = Vector3.new(0, 12, 0)
-      local t = label(m, 0, 0, 110, 24, 14, GOLD, true)
-      t.TextStrokeTransparency, t.TextXAlignment, t.Text = 0.3, Enum.TextXAlignment.Center, "HELIPAD " .. p.n
+      local t = label(m, 0, 0, 90, 22, 14, INK, true)
+      t.TextStrokeTransparency, t.TextXAlignment, t.Text = 0.3, Enum.TextXAlignment.Center, "Helipad " .. p.n
       m.Parent = GUI_PARENT
       marks[p.key] = m
     end
@@ -232,31 +339,55 @@ local function drawMarks()
   end
   for k, m in pairs(marks) do if not seen[k] then m:Destroy() marks[k] = nil end end
 end
+local function drawZones()
+  local n, total = {}, 0
+  for _, z in ipairs(S.zones) do if V.kind == "All" or z.kind == V.kind then
+    for _, o in ipairs(OWNERS) do if ofOwner(z, o[1]) then n[o[1]] = (n[o[1]] or 0) + 1 end end
+    if shown(z) then total += 1 end
+  end end
+  for o, r in pairs(ownerRows) do
+    r.n.Text, r.n.TextColor3 = tostring(n[o] or 0), n[o] and INK or META
+    r.b.BackgroundColor3 = V.owner == o and RAISED or GROUND
+  end
+  for k, b in pairs(chips) do b.BackgroundColor3, b.TextColor3 = V.kind == k and RAISED or GROUND, V.kind == k and INK or SOFT end
+  listNote.Text = ("%d zone%s listed"):format(total, total == 1 and "" or "s")
+  chooseShown.TextColor3, clearShown.TextColor3 = SOFT, SOFT
+  drawMap()
+  fill("zones", zoneItems())
+end
 local function draw()
   frame.Visible, open.Visible = V.visible, not V.visible
-  open.Text, open.BackgroundColor3 = V.run and "OSPREY: JALAN" or "OSPREY: BERHENTI", V.run and GREEN or CARD
+  open.Text = V.run and "Osprey: capturing" or "Osprey: stopped"
   drawMarks()
   if V.dirty then
     V.dirty = false
     pcall(function() writefile(CHOICE_FILE, Http:JSONEncode(C)) end)
   end
   if not V.visible then return end
+  local cam = workspace.CurrentCamera
+  if cam then scale.Scale = math.clamp((cam.ViewportSize.Y - 24) / H, 0.6, 1) end   -- small window: shrink, never cut off
   local show = V.pick and "pick" or V.tab
   local pads, zones = counts()
   for k, l in pairs(lists) do l.Visible = k == show end
-  for k, b in pairs(chips) do b.Visible, b.BackgroundColor3 = show == "zones", V.kind == k and BLUE or CARD end
-  tickAll.Visible, untickAll.Visible = show == "zones", show == "zones"
-  tickAll.Text, untickAll.Text = "PILIH " .. V.kind, "LEPAS " .. V.kind
-  tabPads.Text, tabPads.BackgroundColor3 = ("1. PASUKAN (%d/%d)"):format(pads, #S.pads), V.tab == "pads" and BLUE or CARD
-  tabZones.Text, tabZones.BackgroundColor3 = ("2. ZONA (%d dipilih)"):format(zones), V.tab == "zones" and BLUE or CARD
-  hint.Text = show == "pick" and (V.pick == "*" and "Pasukan untuk semua helipad:" or "Pasukan untuk helipad ini:")
-    or (show == "pads" and "Klik helipad untuk memilih pasukannya" or (V.kind == "RARE METAL" and "Maksimal 2 pit; yang kedua dibayar setengah" or "Klik zona yang mau direbut"))
-  if show == "pads" then fill("pads", padItems()) elseif show == "zones" then fill("zones", zoneItems()) else fill("pick", pickItems()) end
-  if (V.tab == "pads" and pads > 0) or (V.tab == "zones" and zones > 0) then V.warn = nil end
-  info.Text = V.warn or table.concat(S.lines, "\n")
-  info.TextColor3 = V.warn and GOLD or DIM
-  start.Text = V.run and "STOP" or "3. MULAI CAPTURE"
-  start.BackgroundColor3 = V.run and RED or ((pads > 0 and zones > 0) and GREEN or EDGE)
+  for _, o in ipairs(zoneOnly) do o.Visible = show == "zones" end
+  pickTitle.Visible, pickBack.Visible = show == "pick", show == "pick"
+  tabs.pads.Text, tabs.zones.Text = ("Troops  %d of %d"):format(pads, #S.pads), ("Zones  %d chosen"):format(zones)
+  for t, b in pairs(tabs) do
+    b.TextColor3, b.Font, underline[t].Visible = V.tab == t and INK or META, V.tab == t and BOLD or REGULAR, V.tab == t
+  end
+  state.Text = S.line
+  if show == "pads" then fill("pads", padItems())
+  elseif show == "zones" then drawZones()
+  else
+    local n
+    for _, p in ipairs(S.pads) do if p.key == V.pick then n = p.n end end
+    pickTitle.Text = n and "Troops for helipad " .. n or "Troops for all helipads"
+    fill("pick", pickItems())
+  end
+  local ready = pads > 0 and zones > 0
+  start.Text = V.run and "Stop capture" or (pads == 0 and "Choose troops first" or (zones == 0 and "Choose a zone first" or "Start capture"))
+  start.BackgroundColor3 = V.run and STOPBG or (ready and INK or RAISED)
+  start.TextColor3 = V.run and STOPINK or (ready and GROUND or SOFT)
 end
 task.spawn(function()
   while current() and gui.Parent do
@@ -318,7 +449,7 @@ if Result then
     if text and not ok then log("jawaban game: " .. tostring(text)) end
   end))
 end
-local function reason(since) return (answer.at >= since and not answer.ok) and answer.text or "tidak ada jawaban game" end
+local function reason(since) return (answer.at >= since and not answer.ok) and answer.text or "no answer from the game" end
 
 local nextBase = 0
 local function baseOrder(pad, action, arg)
@@ -400,8 +531,8 @@ local function friendly(owner)
   if owner == lp.UserId then return true end
   return owner ~= nil and string.find("," .. tostring(attr(lp, "AlliedUserIds") or "") .. ",", "," .. tostring(owner) .. ",", 1, true) ~= nil
 end
-local ZONE_KIND = { CaptureZone = "MINE", CaptureZone3 = "CITY", CaptureZone4 = "OIL", CaptureZone5 = "MINE" }   -- else LAIN
-local GIVES = { RareMetals = "RARE METAL", Oil = "OIL" }   -- else MINE (iron, coal, uranium)
+local ZONE_KIND = { CaptureZone = "Mine", CaptureZone3 = "City", CaptureZone4 = "Oil", CaptureZone5 = "Mine" }   -- else Other
+local GIVES = { RareMetals = "Rare metal", Oil = "Oil" }   -- else Mine (iron, coal, uranium)
 -- mines / oil fields: place and owner are always sent to every client, no streaming needed
 local function sites()
   local list, folder = {}, okSites and RS:FindFirstChild(SiteCatalog.StateFolder)
@@ -412,9 +543,9 @@ local function sites()
       local unguarded = owner == lp.UserId and attr(c, "Idle") == "Guard"   -- yours but pays nothing until a unit stands in it
       local gives = {}
       for _, g in ipairs(site.gives) do gives[#gives + 1] = ("%d %s"):format(g[2], SiteCatalog.Kinds[g[1]].word) end
-      list[#list + 1] = { kind = GIVES[site.gives[1][1]] or "MINE", gives = table.concat(gives, " + "), key = "site_" .. c.Name, label = site.name, title = site.name, pos = pos, cf = CFrame.new(pos),
+      list[#list + 1] = { kind = GIVES[site.gives[1][1]] or "Mine", gives = table.concat(gives, " + "), key = "site_" .. c.Name, label = site.name, title = site.name, pos = pos, cf = CFrame.new(pos),
         sx = site.radius * 2, sz = site.radius * 2, r = site.radius, state = state, owner = owner, by = attr(c, "CaptureOwnerName"),
-        share = SiteCatalog.Share(attr(c, "Shares"), lp.UserId), unguarded = unguarded,
+        share = SiteCatalog.Share(attr(c, "Shares"), lp.UserId), unguarded = unguarded, idle = attr(c, "Idle"),
         done = friendly(owner) and state ~= "Contested" and not unguarded }
     end
   end
@@ -430,14 +561,15 @@ local function zones()
   end
   for key, m in pairs(memory) do if not overMine(m) then
     local pos, kind = Vector3.new(m.x, m.y, m.z), ZoneTypes.Get(m.name)
-    list[#list + 1] = { kind = ZONE_KIND[m.name] or "LAIN", key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
-      title = kind and kind.title or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner, by = m.by }
+    list[#list + 1] = { kind = ZONE_KIND[m.name] or "Other", key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
+      title = kind and kind.title:sub(1, 1) .. kind.title:sub(2):lower() or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner, by = m.by }
   end end
   table.sort(list, function(a, b) if a.title ~= b.title then return a.title < b.title end return a.pos.Z < b.pos.Z end)
   for _, z in ipairs(list) do
     count[z.title] = (count[z.title] or 0) + 1
-    z.label = z.title .. " " .. count[z.title]
+    z.n = count[z.title]
   end
+  for _, z in ipairs(list) do z.label = count[z.title] > 1 and z.title .. " " .. z.n or z.title end
   table.sort(mines, function(a, b) return a.label < b.label end)
   for _, s in ipairs(mines) do list[#list + 1] = s end
   return list
@@ -535,7 +667,7 @@ local function scan()
     end)
   end
   while workers > 0 do
-    S.scan = not V.run and ("mencari zona lain %d/%d (ketemu %d%s)"):format(i, #points, knownCount(), total and " dari " .. total or "") or nil
+    S.scan = not V.run and ("Searching the map, %d%%"):format(i / #points * 100) or nil
     task.wait(0.5)
   end
   S.scan = nil
@@ -573,7 +705,7 @@ local function pitTaken(z, squads)   -- troops standing in a pit you did not cho
 end
 local function pitsInHand(list, squads)   -- rare metal pits held, under way or with your squads in them
   local n = 0
-  for _, z in ipairs(list) do if z.kind == "RARE METAL" and pitTaken(z, squads) then n += 1 end end
+  for _, z in ipairs(list) do if z.kind == "Rare metal" and pitTaken(z, squads) then n += 1 end end
   return n
 end
 local function needed()   -- ticked zones without your flag, without your squads and without an Osprey on its way
@@ -581,7 +713,7 @@ local function needed()   -- ticked zones without your flag, without your squads
   local list = zones()
   local full = pitsInHand(list, squads) >= MAX_PITS
   for _, z in ipairs(list) do
-    local third = full and z.kind == "RARE METAL" and not pitTaken(z, squads)
+    local third = full and z.kind == "Rare metal" and not pitTaken(z, squads)
     if ticked(z.key) and not z.done and not promised[z.key] and not third then
       local n, since = #squadsAt(z, squads), landedAt[z.key]
       z.backup = z.r ~= nil and n > 0 and n < K.MINE_SQUADS and since ~= nil and os.clock() - since > K.BACKUP
@@ -602,7 +734,7 @@ local function boardAll(pad, h, squadId)
     note[pad.key] = ("Boarding troops (%d/%d)"):format(before, K.SEATS)
     baseOrder(pad, "Board", squadId)
     if not waitFor(K.BOARD_WAIT, function() return aboard(h) > before end) then
-      return fail(pad, "unit tidak naik: " .. reason(t0))
+      return fail(pad, "Troops did not board: " .. reason(t0))
     end
   end
   log(("helipad %d: %d x %s naik, sisa di barak %d"):format(pad.n, aboard(h), squadId, stock(squadId)))
@@ -626,8 +758,8 @@ local function deliver(pad, h, z)
     if not now and os.clock() - asked > 10 then asked = os.clock() task.spawn(stream, z.pos) end
     return now ~= nil and aboard(now) == 0 or (now == nil and wing(pad) == nil)
   end)
-  if wing(pad) == nil and not current_h() then return fail(pad, "Osprey hilang / ditembak jatuh di jalan ke " .. z.label) end
-  if not out then return fail(pad, "belum menurunkan pasukan di " .. z.label .. ": " .. reason(t0)) end
+  if wing(pad) == nil and not current_h() then return fail(pad, "Osprey was lost on the way to " .. z.label) end
+  if not out then return fail(pad, "Troops not dropped yet at " .. z.label .. ": " .. reason(t0)) end
   if not current() then return end
   droppedAt[z.key] = os.clock()
   task.spawn(stream, z.pos)   -- never wait for it: requests can queue for minutes
@@ -639,9 +771,19 @@ local function deliver(pad, h, z)
 end
 local function goHome(pad, h)
   note[pad.key] = "Heli is going back to the helipad"
+  local sent = os.clock()
   heliOrder("Return", h)
-  if not waitFor(K.HOME_WAIT, function() local rec, now = wing(pad) return (now and attr(now, "HeliMode") == "Parked") or (not now and not rec) end) then
-    fail(pad, "Osprey belum kembali ke helipad")
+  local mode
+  if not waitFor(K.HOME_WAIT, function()
+    local rec, now = wing(pad)
+    mode = now and attr(now, "HeliMode")
+    if now and mode ~= "Parked" and mode ~= "Flying" and os.clock() - sent > 20 then   -- still on the ground: the order was missed
+      sent = os.clock()
+      heliOrder("Return", now)
+    end
+    return mode == "Parked" or (not now and not rec)
+  end) then
+    fail(pad, "Osprey has not come back to the helipad (" .. tostring(mode or "not loaded") .. ")")
   end
 end
 local function nearestZone(pad)   -- a mine waiting for its second Osprey goes first
@@ -655,18 +797,18 @@ end
 local function work(pad, squadId)
   local rec, h = wing(pad)
   if not rec and not h then
-    if (tonumber(attr(lp, "MV22BTotal")) or 0) < 1 then return fail(pad, "helipad kosong dan stok Osprey 0 (buat di Large Military Factory)") end
+    if (tonumber(attr(lp, "MV22BTotal")) or 0) < 1 then return fail(pad, "No Osprey in stock. Build one at a Large Military Factory") end
     local t0 = os.clock()
     note[pad.key] = "Spawning Osprey"
     baseOrder(pad, "Buy", "MV22B")
-    if not waitFor(K.BUY_WAIT, function() rec, h = wing(pad) return h ~= nil end) then return fail(pad, "Osprey tidak muncul: " .. reason(t0)) end
+    if not waitFor(K.BUY_WAIT, function() rec, h = wing(pad) return h ~= nil end) then return fail(pad, "Osprey did not spawn: " .. reason(t0)) end
     log(("helipad %d: Osprey di-spawn"):format(pad.n))
   end
-  if not h then return fail(pad, "Osprey di helipad ini belum termuat (kamera terlalu jauh?)") end
+  if not h then return fail(pad, "Its Osprey is not loaded here yet") end
   local kind = tostring(attr(h, "HeliKind") or (rec and rec.kind))
-  if kind ~= "MV22B" then return fail(pad, "dipakai heli lain (" .. kind .. "), pindahkan / scrap dulu") end
+  if kind ~= "MV22B" then return fail(pad, "Occupied by another aircraft (" .. kind .. ")") end
   if aboard(h) < K.SEATS and attr(h, "HeliMode") == "Parked" and (aboard(h) == 0 or stock(squadId) > 0) then
-    if aboard(h) == 0 and stock(squadId) == 0 then return fail(pad, squadId .. " habis di barak") end
+    if aboard(h) == 0 and stock(squadId) == 0 then return fail(pad, "None left in Barracks: " .. squadId) end
     if aboard(h) == 0 and not nearestZone(pad) then note[pad.key] = "Ready: every chosen zone is handled" return end
     boardAll(pad, h, squadId)
   end
@@ -687,7 +829,16 @@ end
 
 -- ===== main loop =====
 log("panel Osprey dimuat, menunggu MULAI")
-local wasRun, wasOwner = false, {}
+local wasRun, wasOwner, diagAt = false, {}, {}
+pcall(function()   -- why the game refuses a move order
+  local last = 0
+  GameActions.UnitOrderStatusChanged:Connect(function(st)
+    if type(st) == "table" and (st.blocked or 0) > 0 and os.clock() - last > 20 then
+      last = os.clock()
+      log(("perintah gerak ditolak: %s, %s dari %s unit"):format(tostring(st.reason), tostring(st.blocked), tostring(st.total)))
+    end
+  end)
+end)
 local function zoneStatus(z, squadsInside, pitsUsed)
   if pitsUsed and ticked(z.key) then return "Waiting: you already have 2 pits" end
   if promised[z.key] == "drop" then return "Dropping troops" end
@@ -725,7 +876,7 @@ local function tick()
     end
     wasOwner[z.key] = z.owner or 0
     landedAt[z.key] = #at > 0 and (landedAt[z.key] or os.clock()) or nil
-    z.status = zoneStatus(z, #at, full and z.kind == "RARE METAL" and not pitTaken(z, mine))
+    z.status = zoneStatus(z, #at, full and z.kind == "Rare metal" and not pitTaken(z, mine))
     if started and ticked(z.key) then log(("pilihan %s: %s, %d squad di dalam"):format(z.label, z.status, #at)) end
     if V.run and not z.done and #at == 0 and droppedAt[z.key] and os.clock() - droppedAt[z.key] < K.UNSEEN and os.clock() - (lookedAt[z.key] or -1e9) > 15 then
       lookedAt[z.key] = os.clock()
@@ -734,6 +885,11 @@ local function tick()
     if ticked(z.key) then
       onN += 1
       if z.done then doneN += 1
+      elseif V.run and #at > 0 and os.clock() - (diagAt[z.key] or 0) > 30 then
+        diagAt[z.key] = os.clock()
+        local p = {}
+        for _, q in ipairs(at) do local o = posOf(q) - z.pos p[#p + 1] = ("(%d,%d)"):format(o.X, o.Z) end
+        log(("progres %s: state=%s owner=%s milikku=%s%% idle=%s pasukan=%s"):format(z.label, tostring(z.state), tostring(z.owner), tostring(z.share), tostring(z.idle), table.concat(p, " ")))
       elseif V.run and #at > 0 and not promised[z.key] and os.clock() - (spreadAt[z.key] or 0) > (z.r and K.PATROL or K.RESPREAD) then spread(z, at) end
     end
   end
@@ -751,22 +907,23 @@ local function tick()
         busy[pad.key] = nil
       end)
     end
-    pad.note = note[pad.key] or "..."
+    pad.note, pad.busy = note[pad.key] or "Waiting", busy[pad.key] == true
   end
   S.squads, S.zones, S.pads = squads, list, pads
-  local flying = 0
+  local flying, helis = 0, {}
   for _ in pairs(promised) do flying += 1 end
-  S.lines = {
-    #pads == 0 and "Tidak ada helipad milikmu yang termuat: dekatkan kamera ke kotamu"
-      or (V.run and "Sedang capture" or (flying > 0 and "Berhenti (menunggu " .. flying .. " Osprey selesai mengantar)" or "Berhenti. Tekan MULAI kalau sudah siap")),
-    ("Zona pilihan aman: %d dari %d   Osprey mengantar: %d"):format(doneN, onN, flying),
-    S.scan or ("Stok Osprey di gudang: %s"):format(tostring(attr(lp, "MV22BTotal") or 0)),
-  }
+  for _, h in ipairs(workspace:FindFirstChild("Helicopters") and workspace.Helicopters:GetChildren() or {}) do
+    if attr(h, "OwnerUserId") == lp.UserId and attr(h, "HeliKind") == "MV22B" and attr(h, "HeliMode") ~= "Parked" then helis[#helis + 1] = posOf(h) end
+  end
+  S.helis = helis
+  local held = ("%d of %d chosen zones are yours"):format(doneN, onN)
+  S.line = (V.run and "Capturing. " or (flying > 0 and "Stopped, last flights finishing. " or "Stopped. ")) .. (onN > 0 and held or "No zone chosen yet")
+    .. (flying > 0 and V.run and (", %d in flight"):format(flying) or "")
 end
 task.spawn(function()
   while current() do
     local ok, err = pcall(tick)
-    if not ok then log("ERROR: " .. tostring(err)) S.lines = { "ERROR: " .. tostring(err) } end
+    if not ok then log("ERROR: " .. tostring(err)) S.line = "Error: " .. tostring(err) end
     task.wait(K.TICK)
   end
   log("auto capture Osprey berhenti")
