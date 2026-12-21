@@ -180,7 +180,7 @@ local function padItems()
       color = id and id ~= "off" and ON or CARD,
       tag = not id and "PILIH PASUKAN >" or (id == "off" and "TIDAK DIPAKAI >" or "2x " .. name .. " >"),
       tagColor = not id and GOLD or (id == "off" and DIM or TEXT),
-      sub = not id and "belum dipilih" or (id == "off" and "helipad ini dilewati" or (V.run and p.note or ("siap, %d unit di barak"):format(count))) }
+      sub = not id and "No troops chosen" or (id == "off" and "Not used" or (V.run and p.note or ("Ready, %d squads in Barracks"):format(count))) }
   end
   return items
 end
@@ -189,7 +189,7 @@ local function zoneItems()
   for _, z in ipairs(S.zones) do if isShown(z) then
     local on, lock = ticked(z.key), locked(z)
     items[#items + 1] = { title = z.label, dim = lock, color = lock and DARK or (on and ON or CARD),
-      sub = (z.gives and z.gives .. "/menit  -  " or "") .. (lock and "pit ketiga tidak menghasilkan apa-apa" or z.status),
+      sub = (z.gives and z.gives .. "/menit  -  " or "") .. (lock and "Locked: a third pit pays nothing" or z.status),
       subColor = not lock and (z.done and rgb(110, 210, 140) or (z.enemy and rgb(235, 130, 120))) or DIM,
       tag = lock and "TERKUNCI" or (on and "DIPILIH" or "PILIH"), tagColor = lock and DIM or (on and rgb(110, 220, 145) or GOLD),
       click = function()
@@ -390,7 +390,7 @@ local function seeZones()
       local m = memory[key]
       if not m or m.state ~= state or m.owner ~= owner then changed = true end
       local _, yaw = part.CFrame:ToOrientation()
-      memory[key] = { name = part.Name, x = p.X, y = p.Y, z = p.Z, sx = part.Size.X, sz = part.Size.Z, yaw = yaw, state = state, owner = owner }
+      memory[key] = { name = part.Name, x = p.X, y = p.Y, z = p.Z, sx = part.Size.X, sz = part.Size.Z, yaw = yaw, state = state, owner = owner, by = attr(part, "CaptureOwnerName") }
       live[key] = true
     end
   end
@@ -413,7 +413,8 @@ local function sites()
       local gives = {}
       for _, g in ipairs(site.gives) do gives[#gives + 1] = ("%d %s"):format(g[2], SiteCatalog.Kinds[g[1]].word) end
       list[#list + 1] = { kind = GIVES[site.gives[1][1]] or "MINE", gives = table.concat(gives, " + "), key = "site_" .. c.Name, label = site.name, title = site.name, pos = pos, cf = CFrame.new(pos),
-        sx = site.radius * 2, sz = site.radius * 2, r = site.radius, state = state, owner = owner, unguarded = unguarded,
+        sx = site.radius * 2, sz = site.radius * 2, r = site.radius, state = state, owner = owner, by = attr(c, "CaptureOwnerName"),
+        share = SiteCatalog.Share(attr(c, "Shares"), lp.UserId), unguarded = unguarded,
         done = friendly(owner) and state ~= "Contested" and not unguarded }
     end
   end
@@ -430,7 +431,7 @@ local function zones()
   for key, m in pairs(memory) do if not overMine(m) then
     local pos, kind = Vector3.new(m.x, m.y, m.z), ZoneTypes.Get(m.name)
     list[#list + 1] = { kind = ZONE_KIND[m.name] or "LAIN", key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
-      title = kind and kind.title or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner }
+      title = kind and kind.title or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner, by = m.by }
   end end
   table.sort(list, function(a, b) if a.title ~= b.title then return a.title < b.title end return a.pos.Z < b.pos.Z end)
   for _, z in ipairs(list) do
@@ -567,7 +568,9 @@ end)
 
 -- ===== one helipad =====
 local promised, busy, note, retryAt, landedAt, droppedAt, lookedAt = {}, {}, {}, {}, {}, {}, {}   -- by zone key / helipad key
-local function pitTaken(z, squads) return z.owner == lp.UserId or promised[z.key] or #squadsAt(z, squads) > 0 end
+local function pitTaken(z, squads)   -- troops standing in a pit you did not choose do not use up a place
+  return z.owner == lp.UserId or promised[z.key] ~= nil or (ticked(z.key) and #squadsAt(z, squads) > 0)
+end
 local function pitsInHand(list, squads)   -- rare metal pits held, under way or with your squads in them
   local n = 0
   for _, z in ipairs(list) do if z.kind == "RARE METAL" and pitTaken(z, squads) then n += 1 end end
@@ -596,7 +599,7 @@ end
 local function boardAll(pad, h, squadId)
   while current() and V.run and aboard(h) < K.SEATS and stock(squadId) > 0 do
     local before, t0 = aboard(h), os.clock()
-    note[pad.key] = ("menaikkan %s (%d/%d)"):format(squadId, before, K.SEATS)
+    note[pad.key] = ("Boarding troops (%d/%d)"):format(before, K.SEATS)
     baseOrder(pad, "Board", squadId)
     if not waitFor(K.BOARD_WAIT, function() return aboard(h) > before end) then
       return fail(pad, "unit tidak naik: " .. reason(t0))
@@ -606,7 +609,7 @@ local function boardAll(pad, h, squadId)
 end
 local function deliver(pad, h, z)
   log(("helipad %d: terbang ke %s dengan %d unit%s"):format(pad.n, z.label, aboard(h), z.backup and " (Osprey kedua)" or ""))
-  note[pad.key] = "terbang ke " .. z.label
+  note[pad.key] = "On the way to " .. z.label
   local t0, asked = os.clock(), 0
   heliOrder("Unload", h, z.pos)
   local function current_h()   -- the model is replaced when it streams out and in again
@@ -616,6 +619,10 @@ local function deliver(pad, h, z)
   end
   local out = waitFor(K.FLY_WAIT, function()
     local now = current_h()
+    local p = now and posOf(now)
+    if p and Vector3.new(p.X - z.pos.X, 0, p.Z - z.pos.Z).Magnitude < 60 then
+      promised[z.key], note[pad.key] = "drop", "Dropping troops at " .. z.label
+    end
     if not now and os.clock() - asked > 10 then asked = os.clock() task.spawn(stream, z.pos) end
     return now ~= nil and aboard(now) == 0 or (now == nil and wing(pad) == nil)
   end)
@@ -631,7 +638,7 @@ local function deliver(pad, h, z)
   log(("helipad %d: turun di %s setelah %d detik, %d unit terlihat dan disebar; Osprey pulang"):format(pad.n, z.label, os.clock() - t0, #squads))
 end
 local function goHome(pad, h)
-  note[pad.key] = "Osprey pulang ke helipad"
+  note[pad.key] = "Heli is going back to the helipad"
   heliOrder("Return", h)
   if not waitFor(K.HOME_WAIT, function() local rec, now = wing(pad) return (now and attr(now, "HeliMode") == "Parked") or (not now and not rec) end) then
     fail(pad, "Osprey belum kembali ke helipad")
@@ -650,7 +657,7 @@ local function work(pad, squadId)
   if not rec and not h then
     if (tonumber(attr(lp, "MV22BTotal")) or 0) < 1 then return fail(pad, "helipad kosong dan stok Osprey 0 (buat di Large Military Factory)") end
     local t0 = os.clock()
-    note[pad.key] = "spawn Osprey"
+    note[pad.key] = "Spawning Osprey"
     baseOrder(pad, "Buy", "MV22B")
     if not waitFor(K.BUY_WAIT, function() rec, h = wing(pad) return h ~= nil end) then return fail(pad, "Osprey tidak muncul: " .. reason(t0)) end
     log(("helipad %d: Osprey di-spawn"):format(pad.n))
@@ -660,7 +667,7 @@ local function work(pad, squadId)
   if kind ~= "MV22B" then return fail(pad, "dipakai heli lain (" .. kind .. "), pindahkan / scrap dulu") end
   if aboard(h) < K.SEATS and attr(h, "HeliMode") == "Parked" and (aboard(h) == 0 or stock(squadId) > 0) then
     if aboard(h) == 0 and stock(squadId) == 0 then return fail(pad, squadId .. " habis di barak") end
-    if aboard(h) == 0 and not nearestZone(pad) then note[pad.key] = "siap; semua zona yang dicentang sudah aman" return end
+    if aboard(h) == 0 and not nearestZone(pad) then note[pad.key] = "Ready: every chosen zone is handled" return end
     boardAll(pad, h, squadId)
   end
   if aboard(h) == 0 then
@@ -669,8 +676,8 @@ local function work(pad, squadId)
   end
   if not V.run then return end
   local z = nearestZone(pad)
-  if not z then note[pad.key] = "pasukan siap di Osprey; semua zona pilihan aman" return end
-  promised[z.key] = true
+  if not z then note[pad.key] = "Troops aboard, waiting: every chosen zone is handled" return end
+  promised[z.key] = "way"
   local ok, err = pcall(deliver, pad, h, z)
   promised[z.key] = nil
   if not ok then log("ERROR antar: " .. tostring(err)) end
@@ -681,7 +688,24 @@ end
 -- ===== main loop =====
 log("panel Osprey dimuat, menunggu MULAI")
 local wasRun, wasOwner = false, {}
+local function zoneStatus(z, squadsInside, pitsUsed)
+  if pitsUsed and ticked(z.key) then return "Waiting: you already have 2 pits" end
+  if promised[z.key] == "drop" then return "Dropping troops" end
+  if promised[z.key] then return "Heli is on the way" end
+  local who = z.by and z.by ~= "" and z.by or "another player"
+  if z.unguarded then return "Captured by you, but no guard inside" end
+  if z.mine and z.state ~= "Contested" then return "Captured by you" end
+  if z.state == "Contested" then return "Contested: enemy units inside" end
+  if squadsInside > 0 then
+    local held = z.share and (" (%d%%)"):format(z.share) or ""   -- a mine is yours above 50%
+    if not V.run then return "Troops inside, capture stopped" .. held end
+    return (z.r and "Circling the capture zone" or "Capturing the zone") .. held
+  end
+  if (z.owner or 0) ~= 0 then return "Captured by " .. (z.done and "ally " or "") .. who end
+  return "Not captured"
+end
 local function tick()
+  local started = V.run and not wasRun
   if V.run ~= wasRun then
     wasRun = V.run
     log(V.run and "MULAI ditekan" or "STOP ditekan: tidak ada perintah baru, Osprey yang sudah terbang menyelesaikan antarannya")
@@ -692,6 +716,7 @@ local function tick()
     squads[#squads + 1] = { id = item.id, name = item.displayName, count = stock(item.id) }
   end
   local mine, doneN, onN = mySquads(), 0, 0
+  local full = pitsInHand(list, mine) >= MAX_PITS
   for _, z in ipairs(list) do
     z.mine, z.enemy, z.dist = z.owner == lp.UserId, (z.owner or 0) ~= 0 and not friendly(z.owner), pads[1] and (z.pos - pads[1].pos).Magnitude or 0
     local at = squadsAt(z, mine)
@@ -700,13 +725,12 @@ local function tick()
     end
     wasOwner[z.key] = z.owner or 0
     landedAt[z.key] = #at > 0 and (landedAt[z.key] or os.clock()) or nil
-    z.status = z.done and "milikmu" or (z.state == "Contested" and "diperebutkan" or (z.unguarded and "milikmu, tanpa penjaga" or ((z.owner or 0) ~= 0 and "milik lawan" or "kosong")))
-    if #at > 0 then z.status = z.status .. (", %d unitmu di sana"):format(#at) end
+    z.status = zoneStatus(z, #at, full and z.kind == "RARE METAL" and not pitTaken(z, mine))
+    if started and ticked(z.key) then log(("pilihan %s: %s, %d squad di dalam"):format(z.label, z.status, #at)) end
     if V.run and not z.done and #at == 0 and droppedAt[z.key] and os.clock() - droppedAt[z.key] < K.UNSEEN and os.clock() - (lookedAt[z.key] or -1e9) > 15 then
       lookedAt[z.key] = os.clock()
       task.spawn(stream, z.pos)
     end
-    if promised[z.key] then z.status = z.status .. ", Osprey menuju" end
     if ticked(z.key) then
       onN += 1
       if z.done then doneN += 1
