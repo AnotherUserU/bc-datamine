@@ -227,6 +227,7 @@ local K = {
   RESPREAD = 45,         -- ulangi perintah menyebar selama zona belum milikmu
   PATROL = 12,           -- lingkaran tambang: pindah ke titik berikutnya tiap 12 detik
   CLAIM = 20,            -- radius tanah yang diklaim satu squad (FrontLine.Capture.squadRadius)
+  BACKUP = 60, MINE_SQUADS = 4,   -- tambang belum terebut setelah 60 detik: kirim Osprey kedua (total 4 unit)
   REFRESH = 60,          -- muat ulang zona jauh supaya statusnya baru
   LOG = "bc_osprey_log.txt", ZONE_FILE = "bc_osprey_zones.json",
   -- places to look first (old zones, map airfields); never flown to unless a zone is really there
@@ -504,11 +505,15 @@ task.spawn(function()
 end)
 
 -- ===== one helipad =====
-local promised, busy, note, retryAt = {}, {}, {}, {}   -- by zone key / helipad key
+local promised, busy, note, retryAt, landedAt = {}, {}, {}, {}, {}   -- by zone key / helipad key
 local function needed()   -- ticked zones without your flag, without your squads and without an Osprey on its way
   local squads, out = mySquads(), {}
   for _, z in ipairs(zones()) do
-    if ticked(z.key) and not z.done and not promised[z.key] and #squadsAt(z, squads) == 0 then out[#out + 1] = z end
+    if ticked(z.key) and not z.done and not promised[z.key] then
+      local n, since = #squadsAt(z, squads), landedAt[z.key]
+      z.backup = z.r ~= nil and n > 0 and n < K.MINE_SQUADS and since ~= nil and os.clock() - since > K.BACKUP
+      if n == 0 or z.backup then out[#out + 1] = z end
+    end
   end
   return out
 end
@@ -528,7 +533,7 @@ local function boardAll(pad, h, squadId)
   log(("helipad %d: %d x %s naik, sisa di barak %d"):format(pad.n, aboard(h), squadId, stock(squadId)))
 end
 local function deliver(pad, h, z)
-  log(("helipad %d: terbang ke %s dengan %d unit"):format(pad.n, z.label, aboard(h)))
+  log(("helipad %d: terbang ke %s dengan %d unit%s"):format(pad.n, z.label, aboard(h), z.backup and " (Osprey kedua)" or ""))
   note[pad.key] = "terbang ke " .. z.label
   local t0, asked = os.clock(), 0
   heliOrder("Unload", h, z.pos)
@@ -558,10 +563,11 @@ local function goHome(pad, h)
     fail(pad, "Osprey belum kembali ke helipad")
   end
 end
-local function nearestZone(pad)
-  local best
+local function nearestZone(pad)   -- a mine waiting for its second Osprey goes first
+  local best, bestD
   for _, z in ipairs(needed()) do
-    if not best or (z.pos - pad.pos).Magnitude < (best.pos - pad.pos).Magnitude then best = z end
+    local d = (z.pos - pad.pos).Magnitude - (z.backup and 1e6 or 0)
+    if not best or d < bestD then best, bestD = z, d end
   end
   return best
 end
@@ -607,6 +613,7 @@ local function tick()
   local mine, doneN, onN = mySquads(), 0, 0
   for _, z in ipairs(list) do
     local at = squadsAt(z, mine)
+    landedAt[z.key] = #at > 0 and (landedAt[z.key] or os.clock()) or nil
     z.status = z.done and "milikmu" or (z.state == "Contested" and "diperebutkan" or (z.unguarded and "milikmu, tanpa penjaga" or ((z.owner or 0) ~= 0 and "milik lawan" or "kosong")))
     if #at > 0 then z.status = z.status .. (", %d unitmu di sana"):format(#at) end
     if promised[z.key] then z.status = z.status .. ", Osprey menuju" end
