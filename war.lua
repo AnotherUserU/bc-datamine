@@ -3444,7 +3444,7 @@ do
   end })
   s:buttons({ { text = "6 helis each", click = function() for _, z in ipairs(S.zones) do if ticked(z.key) then C.helis[z.key] = 6 end end V.dirty = true end },
     { text = "All automatic", click = function() C.helis = {} V.dirty = true end } })
-  s = p:section("Before the helis fly", { help = "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first. Uses your missiles." })
+  s = p:section("Before the helis fly", { help = "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait." })
   s:toggle({ label = "Clear the zone first", help = function() return C.strike and "On, one zone at a time" or "Off: helis fly without looking" end,
     get = function() return C.strike end, click = function() C.strike, V.dirty = not C.strike, true end })
   s:field({ label = "Look for ships after", help = "Failed drops at an empty zone", width = 70, when = function() return C.strike end, get = function() return C.tries end, set = function(t)
@@ -3452,7 +3452,7 @@ do
     if n then C.tries, V.dirty = math.clamp(math.floor(n), 1, 10), true end
     return C.tries
   end })
-  s:note({ when = function() return C.strike end, text = function() return "1.  Enemy units inside: 2 heavy MRBM\n2.  Still there: 5 SRBM\n3.  Enemy ships within 1500 studs: 40 SRBM\n4.  No ship was hit: every SRBM\n5.  Still failing: capture stops\nOnly targets that stand still. Never allies." end })
+  s:note({ when = function() return C.strike end, text = function() return "1.  Enemies inside: 2 heavy MRBM, repeated while they kill\n2.  Nothing killed: 5 SRBM, then 20 SRBM\n3.  Still nothing: 40 SRBM at ships within 1500 studs\n4.  No ship hit: every SRBM, then capture stops\nTroops leave after 5 minutes without enemies.\nOnly targets that stand still. Never allies." end })
   p:section("No zone chosen yet", { help = "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", when = function() local _, n = counts() return n == 0 end })
   win.footer:buttons({ { text = function()
     local pads, zones = counts()
@@ -3784,7 +3784,8 @@ end)
 local promised, busy, note, retryAt, landedAt, droppedAt, lookedAt = {}, {}, {}, {}, {}, {}, {}   -- by zone key / helipad key
 local fails, step, striking, gaveUp, had, heldAt = {}, {}, {}, {}, {}, {}   -- a failing zone, by zone key
 local inflight, drops, dropped = {}, {}, {}   -- by zone key: Ospreys on the way, times of the last drops, drops since Start
-local clearAt, waits, checkAt = {}, {}, {}   -- when a zone was last seen without enemies; looks that found only moving ones; next look
+local clearAt, waits, checkAt = {}, {}, {}   -- when a zone was cleared for take-off; looks that found only moving ones; next look
+local seenAt, shipShots = {}, {}   -- last enemy seen inside; how often ships were shot at
 local function mayFly(key, have)   -- "clear the zone first": an Osprey leaves only for a zone just seen empty, or one your troops are in
   if not C.strike or not G.BC_STRIKE then return true end
   return have > 0 or inflight[key] ~= nil or os.clock() - (clearAt[key] or -1e9) < K.CLEAR
@@ -3824,10 +3825,12 @@ local function needed()   -- ticked zones without your flag, without your squads
   return out
 end
 -- ===== a zone that keeps failing: shoot what holds it, step by step (only when the player switched it on) =====
--- Before Ospreys leave, look: empty -> go. Enemies inside -> step 1: 2 heavy MRBM, 2: 5 SRBM, looking again after each.
--- Still there, or the zone is empty and drops keep failing -> 3: enemy ships around -> 40 SRBM, 4: none was hit -> every SRBM. 5: give up.
-K.LAND, K.SHIP_NEAR, K.RELOAD_WAIT, K.HOLD, K.CLEAR, K.WAITS = 110, 1500, 180, 60, 60, 5   -- s flight + launch, studs, s, s in your hands = the ladder starts over
-local STEPS = { { "heavy", 2, "2 heavy MRBM" }, { "srbm", 5, "5 SRBM" }, { "srbm", 40, "40 SRBM" }, { "srbm", 9999, "every SRBM" } }
+-- Before Ospreys leave, look. Never an enemy there: go. Enemies inside: 2 heavy MRBM, again and again as long as they kill.
+-- Nothing killed: 5 SRBM, then 20 SRBM. Still nothing, or the zone is empty and drops keep failing: enemy ships around get
+-- 40 SRBM, none hit: every SRBM. Then give up. Troops leave only after the zone was without enemies for K.CLEAN seconds.
+K.LAND, K.SHIP_NEAR, K.RELOAD_WAIT, K.HOLD, K.CLEAR, K.WAITS, K.CLEAN = 110, 1500, 180, 60, 60, 5, 300   -- s flight + launch, studs, s, s in your hands = the ladder starts over
+local SHIPS_FROM = 4   -- steps from here on are for ships
+local STEPS = { { "heavy", 2, "2 heavy MRBM" }, { "srbm", 5, "5 SRBM" }, { "srbm", 20, "20 SRBM" }, { "srbm", 40, "40 SRBM" }, { "srbm", 9999, "every SRBM" } }
 local function failed(z, why)
   fails[z.key] = (fails[z.key] or 0) + 1
   log(("GAGAL %s ke-%d: %s"):format(z.label, fails[z.key], why))
@@ -3841,8 +3844,8 @@ local function giveUp(z, why)
 end
 local function strikeOnce(z, api, s)   -- "hit", "miss", "wait" (nothing stands still) or "none" (no ships)
   local kind, count, name = STEPS[s][1], STEPS[s][2], STEPS[s][3]
-  local ships, targets, t0 = s >= 3, {}, os.clock()
-  striking[z.key] = ships and "Looking for enemy ships nearby" or "Enemies in the zone, taking aim"
+  local ships, targets, t0 = s >= SHIPS_FROM, {}, os.clock()
+  striking[z.key] = ships and "Looking for enemy ships" or "Enemies inside, aiming"
   while current() and V.run do   -- only what stands still is shot at; wait up to a minute for that
     local n
     if ships then n, targets = api.ships(z.pos, K.SHIP_NEAR) else local all all, targets = api.units(z) n = #all end
@@ -3850,7 +3853,7 @@ local function strikeOnce(z, api, s)   -- "hit", "miss", "wait" (nothing stands 
     if #targets > 0 then break end
     if n == 0 and (not ships or t > 10) then return ships and "none" or "hit" end
     if t > 60 then return "wait" end
-    striking[z.key] = "Waiting until the enemy stands still"
+    striking[z.key] = "Waiting: enemy is moving"
     task.wait(1)
   end
   local since = os.clock()
@@ -3864,7 +3867,7 @@ local function strikeOnce(z, api, s)   -- "hit", "miss", "wait" (nothing stands 
       local sent = api.fire(kind, count, targets)
       if sent == 0 then return "miss" end
       if sent then
-        striking[z.key] = "Waiting for the missiles to land"
+        striking[z.key] = "Missiles in the air"
         local at, dead, hurt = os.clock(), 0, 0
         while current() and V.run and os.clock() - at < K.LAND and dead < #targets do
           task.wait(1)
@@ -3876,7 +3879,7 @@ local function strikeOnce(z, api, s)   -- "hit", "miss", "wait" (nothing stands 
           end
         end
         log(("SERANGAN %s langkah %d (%s): %d rudal ke %d sasaran, %d hancur, %d rusak"):format(z.label, s, name, sent, #targets, dead, hurt))
-        return dead + hurt > 0 and "hit" or "miss"
+        return (dead > 0 or ships and hurt > 0) and "hit" or "miss"   -- in the zone only a kill counts
       end
     end
     striking[z.key] = "Waiting for launchers"
@@ -3884,7 +3887,7 @@ local function strikeOnce(z, api, s)   -- "hit", "miss", "wait" (nothing stands 
   end
 end
 local function enemiesInside(z, api)   -- far zones need a moment to load: "empty" only counts after 10 seconds
-  striking[z.key] = "Checking for enemies in the zone"
+  striking[z.key] = "Checking for enemies"
   local t0, n = os.clock(), 0
   while current() and V.run do
     n = #api.units(z)
@@ -3900,24 +3903,33 @@ local function ladder(z)
   while current() and V.run do
     local n = enemiesInside(z, api)
     if not V.run then break end
+    if n > 0 then seenAt[z.key] = os.clock() else step[z.key] = nil end   -- empty: whoever comes next gets heavy MRBM first
     if n == 0 and (fails[z.key] or 0) < C.tries then
-      clearAt[z.key], waits[z.key] = os.clock(), 0
-      if step[z.key] then log(z.label .. ": kosong, pasukan dikirim") end
+      waits[z.key] = 0
+      local clean = seenAt[z.key] and os.clock() - seenAt[z.key] or K.CLEAN
+      if clean >= K.CLEAN then
+        if seenAt[z.key] then log(z.label .. ": bersih 5 menit, pasukan dikirim") end
+        clearAt[z.key], seenAt[z.key] = os.clock(), nil
+      else checkAt[z.key] = os.clock() + 15 end
       break
     end
     local s = (step[z.key] or 0) + 1
-    if n == 0 then s = math.max(s, 3) end   -- nobody inside, yet the drops fail: look at the ships
+    if n == 0 or s >= SHIPS_FROM then s = math.max(s, SHIPS_FROM + (shipShots[z.key] or 0)) end
     if s > #STEPS then giveUp(z, "every step failed") break end
     local result = strikeOnce(z, api, s)
     if not V.run then break end
     if result == "none" then giveUp(z, n > 0 and "enemies stay inside, no ships nearby" or "no enemy found, but drops keep failing") break end
     if result == "wait" then
       waits[z.key] = (waits[z.key] or 0) + 1
-      if waits[z.key] > K.WAITS then giveUp(z, "the enemy keeps moving") else checkAt[z.key] = os.clock() + 20 end
+      if s >= SHIPS_FROM and waits[z.key] > K.WAITS then giveUp(z, "the ships keep moving") else checkAt[z.key] = os.clock() + 20 end
       break
     end
-    step[z.key] = s
-    if result == "hit" or s == #STEPS then fails[z.key] = 0 end   -- worth another try, if the zone is empty now
+    if s >= SHIPS_FROM then
+      shipShots[z.key] = (shipShots[z.key] or 0) + 1
+      if result == "hit" or s == #STEPS then fails[z.key], step[z.key] = 0, nil else step[z.key] = s end   -- look at the zone again
+      if s == #STEPS and result == "miss" and n > 0 then giveUp(z, "every step failed") break end
+    elseif result == "hit" then fails[z.key], step[z.key] = 0, s - 1   -- it kills: the same again if some are left
+    else step[z.key] = s end
   end
   striking[z.key] = nil
   if G.BC_LOOK == z.pos then G.BC_LOOK = nil end
@@ -3927,7 +3939,7 @@ local function judge(z, squadsInside)   -- once per tick for every chosen zone w
   if z.done then
     heldAt[z.key] = heldAt[z.key] or now
     had[z.key] = nil
-    if now - heldAt[z.key] > K.HOLD then fails[z.key], step[z.key] = nil, nil end
+    if now - heldAt[z.key] > K.HOLD then fails[z.key], step[z.key], shipShots[z.key] = nil, nil, nil end
     return
   end
   if heldAt[z.key] then clearAt[z.key] = nil failed(z, z.enemy and "direbut musuh" or "lepas lagi") end
@@ -3938,7 +3950,7 @@ local function judge(z, squadsInside)   -- once per tick for every chosen zone w
   if not C.strike or not api or not api.alive() or striking[z.key] or gaveUp[z.key] or squadsInside > 0 or inflight[z.key] then return end
   if mayFly(z.key, 0) or now < (checkAt[z.key] or 0) then return end
   for _ in pairs(striking) do return end   -- one zone at a time
-  striking[z.key] = "Checking for enemies in the zone"
+  striking[z.key] = "Checking for enemies"
   task.spawn(function()
     local ok, err = pcall(ladder, z)
     if not ok then log("ERROR serangan: " .. tostring(err)) striking[z.key], G.BC_LOOK, checkAt[z.key] = nil, nil, os.clock() + 30 end
@@ -4161,6 +4173,10 @@ end)
 local function zoneStatus(z, squadsInside, pitsUsed)
   if pitsUsed and ticked(z.key) then return "Waiting: you already have 2 pits" end
   if striking[z.key] then return striking[z.key] end
+  if V.run and C.strike and seenAt[z.key] and not z.done then
+    local t = math.min(os.clock() - seenAt[z.key], K.CLEAN)
+    return ("Clear for %d:%02d of %d:00"):format(t // 60, t % 60, K.CLEAN / 60)
+  end
   if gaveUp[z.key] then return "Given up: " .. gaveUp[z.key] end
   if promised[z.key] == "drop" then return "Dropping troops" end
   if promised[z.key] then return "Heli is on the way" end
@@ -4184,7 +4200,7 @@ local function tick()
     if V.run then
       retryAt, dropped, drops, S.stopped = {}, {}, {}, nil
       fails, step, striking, gaveUp, had, heldAt = {}, {}, {}, {}, {}, {}
-      clearAt, waits, checkAt = {}, {}, {}
+      clearAt, waits, checkAt, seenAt, shipShots = {}, {}, {}, {}, {}
     end
   end
   local squads, list, pads = {}, zones(), helipads()
