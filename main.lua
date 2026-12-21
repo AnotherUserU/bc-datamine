@@ -18,6 +18,7 @@ local K = {
   -- versi script yang dimuat (commit), supaya tidak kena cache 5 menit GitHub. "main" = selalu yang terbaru.
   REF = "main",
   BASE = "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/",
+  API = "https://api.github.com/repos/AnotherUserU/bc-datamine/commits/main",
   PICK_FILE = "bc_main_pick2.txt",
   TIMEOUT = 25,            -- detik sampai script dianggap gagal muncul
 }
@@ -42,12 +43,22 @@ local function savePicks()
 end
 local function loaded(s) return G[s.key] ~= nil end
 
+-- GitHub menyimpan file "main" sekitar 5 menit. Commit terbaru ditanyakan dulu supaya yang dimuat selalu versi baru;
+-- kalau gagal (batas 60 kali per jam), pakai "main" seperti biasa.
+local refAt, ref = -math.huge, K.REF
+local function latest()
+  if os.clock() - refAt < 30 then return ref end
+  local ok, body = pcall(game.HttpGet, game, K.API)
+  ref, refAt = ok and tostring(body):match('"sha"%s*:%s*"(%x+)"') or K.REF, os.clock()
+  return ref
+end
+
 -- dipanggil dari thread utama saja
 local function load(s)
   if s.busy or loaded(s) then return end
   s.busy, s.err, s.at = true, nil, os.clock()
   task.spawn(function()
-    local ok, src = pcall(game.HttpGet, game, K.BASE .. K.REF .. "/" .. s.file)
+    local ok, src = pcall(game.HttpGet, game, K.BASE .. latest() .. "/" .. s.file)
     local f, err
     if ok then f, err = loadstring(src) end
     if not f then

@@ -2183,15 +2183,8 @@ function st.scanUnits()
 end
 K.SWEEP_MAX, K.SWEEP_EVERY = 20, 90
 st.sweepAt, st.sweepLive = 0, 0
-function st.roadsLoading()   -- the server is still building your roads: every request to it waits in line
-  local f = workspace:FindFirstChild("Plots")
-  for _, p in ipairs(f and f:GetChildren() or {}) do
-    if p:GetAttribute("OwnerUserId") == lp.UserId then return (tonumber(p:GetAttribute("RoadBakeLeft")) or 0) > 0 end
-  end
-  return false
-end
 function st.sweepUnits()   -- ask the game for the parts of the island where troops usually stand; the list fills while this runs
-  if st.unitScan or st.sweepLive > 0 or st.roadsLoading() then return end
+  if st.unitScan or st.sweepLive > 0 then return end
   st.unitScan = 0
   local t0, sent, done = os.clock(), 0, 0
   for _ = 1, 4 do
@@ -2346,7 +2339,7 @@ end
 task.spawn(function()
   local remote, spot, holding, best = RS:WaitForChild("RemoteViewFocus", 20), 0, false, 0
   while current() and remote do
-    if G.BC_MIDVIEW and not cameraAway() and not st.roadsLoading() then
+    if G.BC_MIDVIEW and not cameraAway() then
       spot = spot % #K.MID_SPOTS + 1
       holding = true
       pcall(remote.FireServer, remote, Vector3.new(K.MID_SPOTS[spot][1], 2, K.MID_SPOTS[spot][2]))
@@ -2756,7 +2749,7 @@ do
     tabs = { { "attack", "Attack" }, { "plan", "Plan" }, { "auto", "Automatic" }, { "weapons", "Weapons" } },
     sub = function()
       if running then return st.mode == "units" and (st.unitLoop and "Attacking units non-stop" or "Attacking units") or "Attack is running" end
-      if st.mode == "units" then return ("%d enemy units found"):format(#st.units) .. (st.unitScan and (", still looking (%d%%)"):format(st.unitScan * 100) or st.roadsLoading() and ", your roads are still loading" or "") end
+      if st.mode == "units" then return ("%d enemy units found"):format(#st.units) .. (st.unitScan and (", still looking (%d%%)"):format(st.unitScan * 100) or "") end
       local name
       for _, e in ipairs(st.list) do if e.uid == st.enemyUid then name = e.country or e.who end end
       return st.scanning and "Loading the enemy city..." or st.target and ((st.enemyUid == nil or st.warActive(st.enemyUid)) and "Ready to attack " or "Target: ") .. (name or ("%.0f, %.0f"):format(st.target.X, st.target.Z)) or "No target yet"
@@ -2875,7 +2868,7 @@ do
     end
   end })
   s = p:section("Whose units", { when = units, help = "Troops and vehicles on the main island. You do not need to declare war. Allies are never listed." })
-  s:list({ empty = "No enemy units found", emptyHelp = function() return st.roadsLoading() and "The game is still loading your roads. The search starts when that is done" or st.unitScan and "Still looking" or "Press Search again to look over the whole island" end, items = function()
+  s:list({ empty = "No enemy units found", emptyHelp = function() return st.unitScan and "Still looking" or "Press Search again to look over the whole island" end, items = function()
     local rows = {}
     for _, o in ipairs(st.unitOwners) do
       local parts = {}
@@ -2888,7 +2881,7 @@ do
   end })
   s:buttons({ { text = function() return next(st.unitPick) and "Clear" or "Choose everyone" end, click = function()
     if next(st.unitPick) then st.unitPick = {} else for _, o in ipairs(st.unitOwners) do st.unitPick[tostring(o.uid)] = true end end
-  end }, { text = function() return st.unitScan and "Searching..." or st.roadsLoading() and "Waiting for roads" or "Search again" end, kind = function() return (st.unitScan or st.roadsLoading()) and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
+  end }, { text = function() return st.unitScan and "Searching..." or "Search again" end, kind = function() return st.unitScan and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
   s:toggle({ label = "See the middle from here", help = "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", get = function() return G.BC_MIDVIEW == true end, click = function() G.BC_MIDVIEW = not G.BC_MIDVIEW end })
   s = p:section("Weapons to use", { when = units, help = "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper." })
   s:list({ items = function()
