@@ -2106,6 +2106,8 @@ K.MID = { x0 = -3700, x1 = 2300, z0 = -1600, z1 = 3700 }
 K.MID_SPOTS = { { 1321, 1452 }, { 336, 2097 }, { 86, 1637 }, { 510, 723 }, { -1864, 1997 }, { -171, 3197 }, { -2309, 2969 }, { -1148, 3017 }, { -556, 1009 },
   { -1964, 236 }, { -1374, -842 }, { -2128, -1144 }, { 572, -940 }, { 1877, 1809 }, { -1327, 1252 }, { -1248, 1675 }, { -2975, 2390 }, { 206, 2665 }, { 590, 1281 } }
 K.UNIT_OWN_GAP = 35        -- never aim this close to your own or allied troops
+K.UNIT_DRIFT, K.UNIT_STILL = 3, 3   -- studs, seconds
+K.UNIT_WATCH, K.UNIT_MISS = 100, 15  -- seconds until every missile has landed; studs from the aim point = it walked away
 K.UNIT_FILE = "bc_attack_unit.txt"
 st.unitPick, st.unitPer, st.unitWait, st.unitSkipMoving, st.unitLoop, st.unitReady = {}, 2, 20, true, false, {}
 -- weapons that can be ticked: every missile and drone launcher type except the silo; missiles first, they arrive sooner
@@ -2155,12 +2157,10 @@ function st.scanUnits()
         if not st.isEnemy(m) then own[#own + 1] = pos   -- friends: never a target, and nothing lands next to them
         elseif pos.X > K.MID.x0 and pos.X < K.MID.x1 and pos.Z > K.MID.z0 and pos.Z < K.MID.z1 and not inPlot(pos) then
           local seen = unitSeen[m]
-          if not seen then seen = { pos = pos, at = now } unitSeen[m] = seen
-          elseif now - seen.at >= 2 then
-            seen.moving = (seen.pos - pos).Magnitude / (now - seen.at) > 1
-            seen.pos, seen.at = pos, now
-          end
-          list[#list + 1] = { model = m, uid = uid, pos = pos, squad = name == "Squads", moving = seen.moving == true }
+          -- standing still = seen on the same spot for a while; a unit that just came into view is not known yet
+          if not seen or (seen.pos - pos).Magnitude > K.UNIT_DRIFT then seen = { pos = pos, since = now } unitSeen[m] = seen end
+          list[#list + 1] = { model = m, uid = uid, pos = pos, squad = name == "Squads", still = now - seen.since,
+            moving = m:GetAttribute("Moving") == true or now - seen.since < K.UNIT_STILL }
         end
       end
     end
@@ -2216,7 +2216,40 @@ function st.unitTargets()   -- chosen owners, standing still (if wanted), away f
   for _, u in ipairs(st.units) do
     if st.unitPick[tostring(u.uid)] and not u.close and not (u.moving and st.unitSkipMoving) then out[#out + 1] = u end
   end
+  table.sort(out, function(a, b) return a.still > b.still end)   -- the longest still first: it will most likely still be there on impact
   return out
+end
+local function unitHealth(m)   -- vehicles: health, squads: men alive
+  return tonumber(m:GetAttribute("TankHealth")) or tonumber(m:GetAttribute("VehicleHealth")) or tonumber(m:GetAttribute("UnitCount"))
+end
+function st.watchUnits(shots)   -- shots[model] = aim point. Missiles fly to a point, so look afterwards what became of each unit
+  if st.unitWatching then return end
+  st.unitWatching = true
+  local list, count, t0 = {}, 0, os.clock()
+  for m, p in pairs(shots) do list[m], count = { aim = p, health = unitHealth(m) }, count + 1 end
+  local function look(final)
+    local dead, hurt, moved = 0, 0, 0
+    for m, w in pairs(list) do
+      if not w.result then
+        local h = unitHealth(m)
+        if m:GetAttribute("Destroyed") == true or h == 0 then w.result = "dead"
+        elseif not m.Parent then w.result = w.hurt and "dead" or "gone"
+        else
+          if h and w.health and h < w.health then w.hurt = true end
+          local ok, cf = pcall(m.GetPivot, m)
+          if ok and not w.hurt and Vector2.new(cf.Position.X - w.aim.X, cf.Position.Z - w.aim.Z).Magnitude > K.UNIT_MISS then w.moved = true end
+        end
+      end
+      if w.result == "dead" then dead += 1 elseif w.hurt then hurt += 1 elseif w.moved then moved += 1 elseif w.result == "gone" then w.gone = true end
+    end
+    local gone = 0
+    for _, w in pairs(list) do if w.gone then gone += 1 end end
+    st.unitResult = ("%s of %d units: %d destroyed, %d damaged, %d walked away, %d out of view, %d not hit."):format(final and "Last attack," or "Landing now,", count, dead, hurt, moved, gone, count - dead - hurt - moved - gone)
+  end
+  while current() and os.clock() - t0 < K.UNIT_WATCH do pcall(look) task.wait(1) end
+  local ok, err = pcall(look, true)
+  note("HASIL UNIT " .. (ok and st.unitResult or tostring(err)))
+  st.unitWatching = false
 end
 function st.runUnits()
   st.stopReason, st.tail = nil, {}
@@ -2226,6 +2259,8 @@ function st.runUnits()
     if not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY then
       st.status = "Looking for units on the island..."
       st.sweepUnits()
+      pcall(st.scanUnits)
+      task.wait(K.UNIT_STILL + 0.5)   -- long enough to see which of them are moving
     end
     pcall(st.scanUnits)
     local targets = st.unitTargets()
@@ -2243,14 +2278,16 @@ function st.runUnits()
         for _, p in ipairs(parts) do ready += (shotsReady(p.templates, {})) end
       end
       -- one hit on every unit first, then the second on every unit
-      local turn = 0
+      local turn, shots = 0, {}
       local function aim()
         while turn < #targets * st.unitPer do
           turn += 1
           local u = targets[(turn - 1) % #targets + 1]
-          if u.model.Parent and u.model:GetAttribute("Destroyed") ~= true and st.isEnemy(u.model) then   -- checked again: alliances change
+          if u.model.Parent and u.model:GetAttribute("Destroyed") ~= true and st.isEnemy(u.model)   -- checked again: alliances change
+            and not (st.unitSkipMoving and u.model:GetAttribute("Moving") == true) then
             local ok, cf = pcall(u.model.GetPivot, u.model)
-            return ok and cf.Position or u.pos
+            shots[u.model] = ok and cf.Position or u.pos
+            return shots[u.model]
           end
         end
       end
@@ -2268,6 +2305,7 @@ function st.runUnits()
           i = j
         end
       end
+      if sent > 0 then task.spawn(st.watchUnits, shots) end
       note(("UNIT putaran %d: %d misil ke %d unit"):format(round, sent, #targets))
       st.status = sent > 0 and ("Fired %d at %d unit%s."):format(sent, #targets, #targets == 1 and "" or "s") or "Nothing left the launchers."
     else
@@ -2841,7 +2879,8 @@ do
     return st.unitWait
   end })
   s:choice({ label = "Shots at each unit", options = { { 1, "1" }, { 2, "2" }, { 3, "3" }, { 5, "5" } }, get = function() return st.unitPer end, pick = function(k) st.unitPer = k end })
-  s:toggle({ label = "Skip moving units", help = "They are gone before the missile lands", get = function() return st.unitSkipMoving end, click = function() st.unitSkipMoving = not st.unitSkipMoving end })
+  s:toggle({ label = "Skip moving units", help = "Missiles fly to a spot and need about a minute, a moving unit is gone by then", get = function() return st.unitSkipMoving end, click = function() st.unitSkipMoving = not st.unitSkipMoving end })
+  s:note({ color = "text", text = function() return st.unitResult or "" end })
   s:note({ text = function()
     local n = 0
     for _, u in ipairs(st.units) do if u.close and picked(u.uid) then n += 1 end end
