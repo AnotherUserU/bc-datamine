@@ -714,7 +714,7 @@ end)()
 -- ===== end of BC UI KIT =====
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
-  sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map" } } })
+  sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -4906,11 +4906,12 @@ do
   s:note({ color = "bad", text = function() return lockMsg end })
 
   p = win.page("map")
-  s = p:section("Labels in the world")
+  s = p:section("Unit ESP")
+  s:toggle({ label = "Show troops, vehicles, helis and ships", help = "Name, owner and distance. Red enemy, blue ally, pink hidden recon", get = function() return esp.units end, click = function() esp.units = not esp.units end })
+  s = p:section("Building labels")
   s:toggle({ label = "Show labels", help = "Marks enemy buildings and ships on your screen", get = function() return esp.show end, click = function() esp.show = not esp.show end })
   s:toggle({ label = "Show my own", get = function() return esp.mine end, click = function() esp.mine = not esp.mine end })
   s:toggle({ label = "Hide destroyed", get = function() return esp.hideDead end, click = function() esp.hideDead = not esp.hideDead end })
-  s:toggle({ label = "Troops and vehicles", help = "Red enemy, blue ally, pink hidden recon units", get = function() return esp.units end, click = function() esp.units = not esp.units end })
   s = p:section("What to mark", { help = "Also decides what the missile tab may target." })
   for _, c in ipairs(CATS) do
     s:toggle({ label = c.label, dot = c.color, help = function() return ("%d found"):format(esp.perKind[c.id] or 0) end, get = function() return c.on end, click = function() c.on = not c.on end })
