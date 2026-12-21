@@ -1578,9 +1578,9 @@ local UI = (function()
   local rgb, V2 = Color3.fromRGB, Vector2.new
   local UISvc = game:GetService("UserInputService")
   -- one look for every panel: deep navy, sea blue for what is on and for the main action
-  U.colors = { bg = rgb(9, 34, 54), card = rgb(14, 49, 76), field = rgb(27, 68, 99), line = rgb(30, 70, 100), text = rgb(229, 240, 246),
-    soft = rgb(183, 206, 220), meta = rgb(150, 180, 198), navy = rgb(34, 114, 164), accent = rgb(34, 114, 164), onAccent = rgb(255, 255, 255),
-    link = rgb(116, 194, 236), danger = rgb(170, 58, 52), track = rgb(74, 113, 141), knob = rgb(240, 247, 251), bad = rgb(255, 150, 138) }
+  U.colors = { bg = rgb(7, 27, 43), card = rgb(12, 41, 64), field = rgb(26, 65, 95), line = rgb(36, 76, 106), text = rgb(255, 255, 255),
+    soft = rgb(232, 242, 248), meta = rgb(212, 228, 238), navy = rgb(34, 114, 164), accent = rgb(34, 114, 164), onAccent = rgb(255, 255, 255),
+    free = rgb(122, 150, 170), link = rgb(116, 194, 236), danger = rgb(170, 58, 52), track = rgb(74, 113, 141), knob = rgb(240, 247, 251), bad = rgb(255, 150, 138) }
   local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
   if type(G.BC_UI_ZOOM) ~= "number" then
     local ok, t = pcall(readfile, "bc_ui_zoom.txt")
@@ -1697,18 +1697,18 @@ local UI = (function()
   function Box:section(title, o)
     o = o or {}
     local root = box(self.root)
-    local head = label(root, 15, "text", true)
-    local note = label(root, 13, "meta")
+    local head = label(root, 18, "text", true)
+    local note = label(root, 15, "meta")
     note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
     local card = box(root, "card", 10)
     local inner = newBox(card, self.win, 0, 0, true)
     local cardH = 0
     self:add({ root = root, when = o.when, above = 18, height = function(w)
-      local top = title and 24 or 0
+      local top = title and 27 or 0
       local text = read(o.help) or ""
-      local nh = textHeight(text, 13, w - 8)
+      local nh = textHeight(text, 15, w - 8)
       put(head, "Text", read(title) or "")
-      place(head, 4, 0, w - 8, 20)
+      place(head, 4, 0, w - 8, 23)
       put(note, "Text", text)
       place(note, 4, top, w - 8, nh)
       if nh > 0 then top += nh + 6 end
@@ -1720,18 +1720,18 @@ local UI = (function()
   end
   -- label + help on the left; returns what the right side needs
   local function rowText(root, o, rightW)
-    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    local name, help = label(root, 17, "text", true), label(root, 15, "meta")
     name.TextTruncate = Enum.TextTruncate.AtEnd
     help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
     local function height(w)
       local t = read(o.help) or ""
-      local hh = textHeight(t, 13, w - 32 - rightW)
+      local hh = textHeight(t, 15, w - 32 - rightW)
       put(name, "Text", read(o.label) or "")
       put(help, "Text", t)
-      local h = math.max(hh > 0 and 36 + hh + 8 or 46, 46)
+      local h = math.max(hh > 0 and 36 + hh + 10 or 48, 48)
       local x = o.dot and 38 or 16
       place(name, x, hh > 0 and 9 or 0, w - 16 - x - rightW, hh > 0 and 22 or h)
-      place(help, x, 32, w - 16 - x - rightW, hh)
+      place(help, x, 33, w - 16 - x - rightW, hh)
       return h
     end
     return height, name
@@ -1748,7 +1748,7 @@ local UI = (function()
       place(track, w - 62, (h - 26) / 2, 46, 26)
       paint(track, "BackgroundColor3", on and "accent" or "track")
       place(knob, on and 23 or 3, 3, 20, 20)
-      paint(name, "TextColor3", on and "text" or "soft")
+      paint(name, "TextColor3", "text")
       if dot then place(dot, 16, h / 2 - 6, 12, 12) end
     end })
   end
@@ -1773,7 +1773,7 @@ local UI = (function()
     local root = box(self.root)
     local height = rowText(root, o, bw + 12)
     local b = press(root, "field", 8, o.click, self.win.conns)
-    b.Font, b.TextSize = BOLD, 14
+    b.Font, b.TextSize = BOLD, 15
     return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
       put(b, "Text", read(o.text))
       dressButton(b, read(o.kind) or "plain")
@@ -1785,7 +1785,7 @@ local UI = (function()
     local root, bs = box(self.root), {}
     for i, d in ipairs(list) do
       bs[i] = press(root, "field", 8, d.click, self.win.conns)
-      bs[i].Font, bs[i].TextSize = BOLD, o.big and 17 or 14
+      bs[i].Font, bs[i].TextSize = BOLD, o.big and 18 or 15
       bs[i].TextTruncate = Enum.TextTruncate.AtEnd
     end
     local side, bh = self.lines and 12 or 0, o.big and 46 or 36
@@ -1807,13 +1807,13 @@ local UI = (function()
   end
   function Box:choice(o)   -- one of several: options = { { key, text }, ... }
     local root = box(self.root)
-    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    local name, help = label(root, 17, "text", true), label(root, 15, "meta")
     help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
     local tone = self.lines and "field" or "card"
     local tray, bs = box(root, tone, 8), {}
     for i, op in ipairs(o.options) do
       bs[i] = press(tray, tone, 6, function() o.pick(op[1]) end, self.win.conns)
-      bs[i].Font, bs[i].TextSize = REG, 14
+      bs[i].Font, bs[i].TextSize = BOLD, 15
       bs[i].TextTruncate = Enum.TextTruncate.AtEnd
     end
     local cols = o.cols or #o.options
@@ -1822,7 +1822,7 @@ local UI = (function()
     local top = 0
     return self:add({ root = root, when = o.when, height = function(w)
       local t = read(o.help) or ""
-      local hh = textHeight(t, 13, w - side * 2)
+      local hh = textHeight(t, 15, w - side * 2)
       put(name, "Text", read(o.label) or "")
       put(help, "Text", t)
       top = side > 0 and 10 or 0
@@ -1836,7 +1836,7 @@ local UI = (function()
       for i, op in ipairs(o.options) do
         local on = op[1] == now
         put(bs[i], "Text", read(op[2]))
-        put(bs[i], "Font", on and BOLD or REG)
+        put(bs[i], "Font", BOLD)
         paint(bs[i], "BackgroundColor3", on and "navy" or tone)
         paint(bs[i], "TextColor3", on and "onAccent" or "soft")
         place(bs[i], 3 + ((i - 1) % cols) * each, 3 + math.floor((i - 1) / cols) * 34, each, 34)
@@ -1847,7 +1847,7 @@ local UI = (function()
   local function editor(parent, o)
     local t = Instance.new("TextBox")
     t.BorderSizePixel, t.ClearTextOnFocus, t.Text = 0, false, tostring(o.get and o.get() or "")
-    t.Font, t.TextSize = o.lines and CODE or REG, 15
+    t.Font, t.TextSize = o.lines and CODE or BOLD, 16
     t.PlaceholderText = o.placeholder or ""
     t.TextTruncate = o.lines and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
     paint(t, "BackgroundColor3", "field")
@@ -1875,14 +1875,14 @@ local UI = (function()
   function Box:field(o)
     local root, fw = box(self.root), o.width or 110
     if o.lines then
-      local name, help = label(root, 16, "text"), label(root, 13, "meta")
+      local name, help = label(root, 17, "text", true), label(root, 15, "meta")
       help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
       local t, sync = editor(root, o)
       t.MultiLine, t.TextXAlignment, t.TextYAlignment = true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
       local top, fh = 0, o.lines * 18 + 16
       return self:add({ root = root, when = o.when, height = function(w)
         local text = read(o.help) or ""
-        local hh = textHeight(text, 13, w - 32)
+        local hh = textHeight(text, 15, w - 32)
         put(name, "Text", o.label)
         put(help, "Text", text)
         place(name, 16, 10, w - 32, 22)
@@ -1900,13 +1900,13 @@ local UI = (function()
   end
   function Box:note(o)   -- running text
     local root = box(self.root)
-    local t = label(root, o.size or 14, o.color or "soft")
+    local t = label(root, math.max(o.size or 15, 15), o.color or "soft")
     t.TextWrapped, t.TextYAlignment = true, Enum.TextYAlignment.Top
-    if o.code then t.Font, t.TextSize = CODE, 13 end
+    if o.code then t.Font, t.TextSize = CODE, 14 end
     local side = self.lines and 16 or 4
     return self:add({ root = root, when = function() return (o.when == nil or o.when() == true) and (read(o.text) or "") ~= "" end, height = function(w)
       local text = read(o.text) or ""
-      local h = textHeight(text, o.code and 13 or o.size or 14, w - side * 2, o.code and CODE or REG)
+      local h = textHeight(text, o.code and 14 or math.max(o.size or 15, 15), w - side * 2, o.code and CODE or REG)
       if o.max then h = math.min(h, o.max) end
       put(t, "Text", text)
       if type(o.color) == "function" then paint(t, "TextColor3", o.color()) end
@@ -1927,17 +1927,17 @@ local UI = (function()
       r.hole = box(r.edge, "card", 5)
       r.mark = box(r.edge, "onAccent", 2)
       r.dot = box(r.b, "meta", 5)
-      r.t, r.s = label(r.b, 16, "text"), label(r.b, 13, "meta")
+      r.t, r.s = label(r.b, 17, "text", true), label(r.b, 15, "meta")
       r.t.TextTruncate, r.s.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
-      r.g = label(r.b, 14, "soft", false, "Right")
+      r.g = label(r.b, 15, "soft", true, "Right")
       r.g.TextTruncate = Enum.TextTruncate.AtEnd
       r.b1 = press(r.b, "field", 8, function() if r.it and r.it.onButton then r.it.onButton() end end, self.win.conns)
       r.b2 = press(r.b, "field", 8, function() if r.it and r.it.onButton2 then r.it.onButton2() end end, self.win.conns)
-      for _, x in ipairs({ r.b1, r.b2 }) do x.Font, x.TextSize = BOLD, 14 end
+      for _, x in ipairs({ r.b1, r.b2 }) do x.Font, x.TextSize = BOLD, 15 end
       pool[i] = r
       return r
     end
-    local function rowH(it) return it.sub and it.sub ~= "" and 56 or 46 end
+    local function rowH(it) return it.sub and it.sub ~= "" and 60 or 48 end
     return self:add({ root = root, when = o.when, height = function()
       shownItems = o.items()
       if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
@@ -1983,7 +1983,7 @@ local UI = (function()
             end
           end
           local sideText = it.side or ""
-          local sideW = sideText ~= "" and math.min(#sideText * 8 + 8, w * 0.45) or 0
+          local sideW = sideText ~= "" and math.min(#sideText * 9 + 10, w * 0.45) or 0
           put(r.g, "Text", sideText)
           paint(r.g, "TextColor3", it.sideColor or "soft")
           place(r.g, right - sideW, 0, sideW, h)
@@ -1993,7 +1993,7 @@ local UI = (function()
           put(r.s, "Text", it.sub or "")
           paint(r.t, "TextColor3", it.dim and "meta" or "text")
           place(r.t, x, two and 8 or 0, right - x, two and 22 or h)
-          place(r.s, x, 30, right - x, two and 18 or 0)
+          place(r.s, x, 32, right - x, two and 20 or 0)
           y += h
         end
       end
@@ -2015,13 +2015,13 @@ local UI = (function()
     local frame = box(gui, "bg", 12)
     frame.Active, frame.Draggable = true, true
     win.gui, win.frame = gui, frame
-    local W, H = o.w or 440, o.h or 600
-    local sizeFile = "bc_ui_box_" .. o.name .. ".txt"
+    local W, H = (o.w or 440) + 30, (o.h or 600) + 40
+    local sizeFile = "bc_ui_box2_" .. o.name .. ".txt"
     pcall(function()
       local a, b = readfile(sizeFile):match("(%d+),(%d+)")
       if a then W, H = tonumber(a), tonumber(b) end
     end)
-    local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
+    local title, sub = label(frame, 22, "text", true), label(frame, 16, "soft")
     sub.TextTruncate = Enum.TextTruncate.AtEnd
     title.Text = o.title
     local hide = press(frame, "card", 8, function() win.visible = false end, o.conns)
@@ -2038,7 +2038,7 @@ local UI = (function()
       return code.Name == key.name
     end
     local keyBtn = press(frame, "bg", 8, function() key.listening = not key.listening end, o.conns)
-    keyBtn.Font, keyBtn.TextSize = REG, 13
+    keyBtn.Font, keyBtn.TextSize = BOLD, 14
     paint(keyBtn, "TextColor3", "meta")
     table.insert(o.conns, UISvc.InputBegan:Connect(function(input)
       if not o.current() then return end
@@ -2059,7 +2059,7 @@ local UI = (function()
     local tabs = {}
     for i, t in ipairs(o.tabs or {}) do
       local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
-      b.TextSize = 15
+      b.TextSize = 16
       tabs[i] = { b = b, bar = box(b, "accent", 2), key = t[1], text = t[2] }
     end
     local tabLine = box(frame, "line")
@@ -2126,7 +2126,7 @@ local UI = (function()
       if not win.visible then return end
       local locked = o.lock ~= nil and o.lock() == true
       place(title, 18, 12, w - 180, 26)
-      place(sub, 18, 38, w - 36, 18)
+      place(sub, 18, 39, w - 36, 20)
       put(sub, "Text", o.sub and o.sub() or "")
       place(hide, w - 76, 12, 62, 28)
       place(keyBtn, w - 166, 12, 86, 28)
@@ -2139,7 +2139,7 @@ local UI = (function()
         local tw = (w - 24) / n
         place(t.b, 12 + (i - 1) * tw, y, tw, 34)
         put(t.b, "Text", read(t.text))
-        put(t.b, "Font", on and BOLD or REG)
+        put(t.b, "Font", BOLD)
         paint(t.b, "TextColor3", on and "text" or "meta")
         put(t.bar, "Visible", on)
         place(t.bar, 8, 31, tw - 16, 3)
