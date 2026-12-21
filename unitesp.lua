@@ -37,6 +37,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
+local okVisual, Visual = pcall(function() return require(RS:WaitForChild("VehicleVisualState", 10)) end)
 
 local SCAN_SECONDS = 1
 local PRINT_EVERY_SECONDS = 15
@@ -59,6 +60,16 @@ end
 local function anchorPart(model)
   if model.PrimaryPart then return model.PrimaryPart end
   return model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- The game makes enemies that none of your units sees fully transparent and stops moving their vehicles on screen
+-- (RemoteVehicleCulling), except while the missile camera is open. Undo that, on your screen only.
+local function reveal(model, probe)
+  if probe.LocalTransparencyModifier < 0.95 then return end
+  if okVisual then pcall(Visual.SetSuspended, model, false) end
+  for _, d in ipairs(model:GetDescendants()) do
+    if (d:IsA("BasePart") or d:IsA("Decal")) and d.LocalTransparencyModifier >= 0.95 then d.LocalTransparencyModifier = 0 end
+  end
 end
 
 local function describe(model)
@@ -123,6 +134,7 @@ local function scan()
         local rel = relation(model, allies)
         local part = (SHOW_MINE or rel ~= "mine") and anchorPart(model)
         if part then
+          if rel ~= "mine" then reveal(model, part) end
           local kind, stealth = describe(model)
           local tag = tags[model]
           if not tag or tag.gui.Adornee ~= part then

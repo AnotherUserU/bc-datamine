@@ -2136,6 +2136,16 @@ function st.isEnemy(m)   -- same rule as the game's unit labels (UnitLabel.Relat
   return uid == nil or not ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","):find("," .. tostring(uid) .. ",", 1, true)
 end
 local unitSeen = setmetatable({}, { __mode = "k" })
+local okVisual, Visual = pcall(function() return require(RS:WaitForChild("VehicleVisualState", 10)) end)
+function st.unitPos(m)   -- where the unit really is. The game hides enemies nobody of yours sees and stops moving them on screen:
+  if m:GetAttribute("SquadId") ~= nil then   -- a squad is where its soldiers are, not where its group was made
+    for _, c in ipairs(m:GetChildren()) do if c:IsA("Model") and c:GetAttribute("Garrison") == nil then return c:GetPivot().Position end end
+  elseif okVisual then                       -- a vehicle is on its route, by server time
+    local ok, pos = pcall(Visual.Sample, m, workspace:GetServerTimeNow())
+    if ok and typeof(pos) == "Vector3" then return pos end
+  end
+  return m:GetPivot().Position
+end
 function st.scanUnits()
   local plots, own, list, now = {}, {}, {}, os.clock()
   local f = workspace:FindFirstChild("Plots")
@@ -2151,9 +2161,8 @@ function st.scanUnits()
     local folder = workspace:FindFirstChild(name)
     for _, m in ipairs(folder and folder:GetChildren() or {}) do
       local uid = tonumber(m:GetAttribute("OwnerUserId")) or 0
-      local ok, cf = pcall(m.GetPivot, m)
+      local ok, pos = pcall(st.unitPos, m)
       if ok and m:GetAttribute("Destroyed") ~= true then
-        local pos = cf.Position
         if not st.isEnemy(m) then own[#own + 1] = pos   -- friends: never a target, and nothing lands next to them
         elseif pos.X > K.MID.x0 and pos.X < K.MID.x1 and pos.Z > K.MID.z0 and pos.Z < K.MID.z1 and not inPlot(pos) then
           local seen = unitSeen[m]
@@ -2229,8 +2238,8 @@ function st.watchUnits(shots)   -- shots[model] = aim point. Missiles fly to a p
         elseif not m.Parent then w.result = w.hurt and "dead" or "gone"
         else
           if h and w.health and h < w.health then w.hurt = true end
-          local ok, cf = pcall(m.GetPivot, m)
-          if ok and not w.hurt and Vector2.new(cf.Position.X - w.aim.X, cf.Position.Z - w.aim.Z).Magnitude > K.UNIT_MISS then w.moved = true end
+          local ok, pos = pcall(st.unitPos, m)
+          if ok and not w.hurt and Vector2.new(pos.X - w.aim.X, pos.Z - w.aim.Z).Magnitude > K.UNIT_MISS then w.moved = true end
         end
       end
       if w.result == "dead" then dead += 1 elseif w.hurt then hurt += 1 elseif w.moved then moved += 1 elseif w.result == "gone" then w.gone = true end
@@ -2279,8 +2288,8 @@ function st.runUnits()
           local u = targets[(turn - 1) % #targets + 1]
           if u.model.Parent and u.model:GetAttribute("Destroyed") ~= true and st.isEnemy(u.model)   -- checked again: alliances change
             and not (st.unitSkipMoving and u.model:GetAttribute("Moving") == true) then
-            local ok, cf = pcall(u.model.GetPivot, u.model)
-            shots[u.model] = ok and cf.Position or u.pos
+            local ok, pos = pcall(st.unitPos, u.model)
+            shots[u.model] = ok and pos or u.pos
             return shots[u.model]
           end
         end
@@ -4801,6 +4810,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local lp = Players.LocalPlayer
 local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
+local okVisual, Visual = pcall(function() return require(RS:WaitForChild("VehicleVisualState", 10)) end)
 
 local SCAN_SECONDS = 1
 local PRINT_EVERY_SECONDS = 15
@@ -4823,6 +4833,16 @@ end
 local function anchorPart(model)
   if model.PrimaryPart then return model.PrimaryPart end
   return model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- The game makes enemies that none of your units sees fully transparent and stops moving their vehicles on screen
+-- (RemoteVehicleCulling), except while the missile camera is open. Undo that, on your screen only.
+local function reveal(model, probe)
+  if probe.LocalTransparencyModifier < 0.95 then return end
+  if okVisual then pcall(Visual.SetSuspended, model, false) end
+  for _, d in ipairs(model:GetDescendants()) do
+    if (d:IsA("BasePart") or d:IsA("Decal")) and d.LocalTransparencyModifier >= 0.95 then d.LocalTransparencyModifier = 0 end
+  end
 end
 
 local function describe(model)
@@ -4887,6 +4907,7 @@ local function scan()
         local rel = relation(model, allies)
         local part = (SHOW_MINE or rel ~= "mine") and anchorPart(model)
         if part then
+          if rel ~= "mine" then reveal(model, part) end
           local kind, stealth = describe(model)
           local tag = tags[model]
           if not tag or tag.gui.Adornee ~= part then
