@@ -25,7 +25,7 @@ G.BC_DISPATCHPROBE = { stop = function()
 end }
 
 local RS = game:GetService("ReplicatedStorage")
-local lp = game:GetService("Players").LocalPlayer
+local lp = game:GetService("Players").LocalPlayer or game:GetService("Players").PlayerAdded:Wait()   -- autoexec runs before the player exists
 local OUT = "bc_dispatch_log.txt"
 local function out(line)
   local text = os.date("%m-%d %H:%M:%S ") .. line .. "\n"

@@ -380,7 +380,7 @@ local UI = (function()
     local function rowH(it) return it.sub and it.sub ~= "" and 44 or 38 end
     return self:add({ root = root, when = o.when, height = function()
       shownItems = o.items()
-      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
+      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = read(o.emptyHelp), dim = true } } end
       local h = 0
       for _, it in ipairs(shownItems) do h += rowH(it) end
       return h

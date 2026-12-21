@@ -380,7 +380,7 @@ local UI = (function()
     local function rowH(it) return it.sub and it.sub ~= "" and 44 or 38 end
     return self:add({ root = root, when = o.when, height = function()
       shownItems = o.items()
-      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
+      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = read(o.emptyHelp), dim = true } } end
       local h = 0
       for _, it in ipairs(shownItems) do h += rowH(it) end
       return h
@@ -2181,24 +2181,34 @@ function st.scanUnits()
   table.sort(owners, function(a, b) local x, y = a.squads + a.vehicles, b.squads + b.vehicles if x ~= y then return x > y end return a.name < b.name end)
   st.units, st.unitOwners, st.unitOwn = list, owners, own
 end
-function st.sweepUnits()   -- ask the game for every part of the island where troops usually stand
-  if st.unitScan then return end
+K.SWEEP_MAX, K.SWEEP_EVERY = 20, 90
+st.sweepAt, st.sweepLive = 0, 0
+function st.roadsLoading()   -- the server is still building your roads: every request to it waits in line
+  local f = workspace:FindFirstChild("Plots")
+  for _, p in ipairs(f and f:GetChildren() or {}) do
+    if p:GetAttribute("OwnerUserId") == lp.UserId then return (tonumber(p:GetAttribute("RoadBakeLeft")) or 0) > 0 end
+  end
+  return false
+end
+function st.sweepUnits()   -- ask the game for the parts of the island where troops usually stand; the list fills while this runs
+  if st.unitScan or st.sweepLive > 0 or st.roadsLoading() then return end
   st.unitScan = 0
-  local n, live = 0, 0
-  for _ = 1, 6 do
-    live += 1
+  local t0, sent, done = os.clock(), 0, 0
+  for _ = 1, 4 do
+    st.sweepLive += 1
     task.spawn(function()
-      while current() and n < #K.MID_SPOTS do
-        n += 1
-        local s = K.MID_SPOTS[n]
-        pcall(lp.RequestStreamAroundAsync, lp, Vector3.new(s[1], 2, s[2]), 5)
-        st.unitScan = math.min(n / #K.MID_SPOTS, 0.99)
+      while current() and sent < #K.MID_SPOTS and os.clock() - t0 < K.SWEEP_MAX do
+        sent += 1
+        st.sweepAt = st.sweepAt % #K.MID_SPOTS + 1   -- a slow server: the next sweep goes on where this one stopped
+        local s = K.MID_SPOTS[st.sweepAt]
+        pcall(lp.RequestStreamAroundAsync, lp, Vector3.new(s[1], 2, s[2]), 4)
+        done += 1
+        if st.unitScan then st.unitScan = math.min(done / #K.MID_SPOTS, 0.99) end
       end
-      live -= 1
+      st.sweepLive -= 1
     end)
   end
-  while live > 0 and current() do task.wait(0.2) end
-  pcall(st.scanUnits)
+  while st.sweepLive > 0 and current() and os.clock() - t0 < K.SWEEP_MAX do task.wait(0.2) end
   st.unitScan, st.unitSwept = nil, os.clock()
 end
 function st.unitTargets()   -- chosen owners, standing still (if wanted), away from your own troops
@@ -2213,10 +2223,11 @@ function st.runUnits()
   local round = 0
   repeat
     round += 1
-    if not st.unitSwept or os.clock() - st.unitSwept > 45 then
+    if not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY then
       st.status = "Looking for units on the island..."
       st.sweepUnits()
-    else pcall(st.scanUnits) end
+    end
+    pcall(st.scanUnits)
     local targets = st.unitTargets()
     local parts = {}
     for _, w in ipairs(st.unitTypes) do if st.unitWeapon[w.key] then parts[#parts + 1] = { templates = w.templates, count = K.ALL_COUNT, name = w.name } end end
@@ -2292,7 +2303,8 @@ task.spawn(function()   -- keeps the list fresh while it is on screen or in use
         local a, b = shotsOwned(w.templates)
         st.unitReady[w.key] = { a, b }
       end
-      if not st.unitSwept or (os.clock() - st.unitSwept > 45 and not running) then st.sweepUnits() else pcall(st.scanUnits) end
+      pcall(st.scanUnits)
+      if not running and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then task.spawn(st.sweepUnits) end
     end
     task.wait(1.5)
   end
@@ -2674,7 +2686,7 @@ do
     tabs = { { "attack", "Attack" }, { "plan", "Plan" }, { "auto", "Automatic" }, { "weapons", "Weapons" } },
     sub = function()
       if running then return st.mode == "units" and (st.unitLoop and "Attacking units non-stop" or "Attacking units") or "Attack is running" end
-      if st.mode == "units" then return st.unitScan and ("Looking over the island, %d%%"):format(st.unitScan * 100) or ("%d enemy units on the island"):format(#st.units) end
+      if st.mode == "units" then return ("%d enemy units found"):format(#st.units) .. (st.unitScan and (", still looking (%d%%)"):format(st.unitScan * 100) or st.roadsLoading() and ", your roads are still loading" or "") end
       local name
       for _, e in ipairs(st.list) do if e.uid == st.enemyUid then name = e.country or e.who end end
       return st.scanning and "Loading the enemy city..." or st.target and ((st.enemyUid == nil or st.warActive(st.enemyUid)) and "Ready to attack " or "Target: ") .. (name or ("%.0f, %.0f"):format(st.target.X, st.target.Z)) or "No target yet"
@@ -2793,7 +2805,7 @@ do
     end
   end })
   s = p:section("Whose units", { when = units, help = "Troops and vehicles on the main island. You do not need to declare war. Allies are never listed." })
-  s:list({ empty = "No enemy units found", emptyHelp = "Press Search again to look over the whole island", items = function()
+  s:list({ empty = "No enemy units found", emptyHelp = function() return st.roadsLoading() and "The game is still loading your roads. The search starts when that is done" or st.unitScan and "Still looking" or "Press Search again to look over the whole island" end, items = function()
     local rows = {}
     for _, o in ipairs(st.unitOwners) do
       local parts = {}
@@ -2806,7 +2818,7 @@ do
   end })
   s:buttons({ { text = function() return next(st.unitPick) and "Clear" or "Choose everyone" end, click = function()
     if next(st.unitPick) then st.unitPick = {} else for _, o in ipairs(st.unitOwners) do st.unitPick[tostring(o.uid)] = true end end
-  end }, { text = function() return st.unitScan and "Searching..." or "Search again" end, kind = function() return st.unitScan and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
+  end }, { text = function() return st.unitScan and "Searching..." or st.roadsLoading() and "Waiting for roads" or "Search again" end, kind = function() return (st.unitScan or st.roadsLoading()) and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
   s = p:section("Weapons to use", { when = units, help = "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper." })
   s:list({ items = function()
     local rows = {}
