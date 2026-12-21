@@ -105,25 +105,16 @@ end
 -- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
 -- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
 -- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
--- Theme and text size are shared by all panels: G.BC_UI_THEME ("dark" / "light"), G.BC_UI_ZOOM (set in BC Main).
+-- Text size is shared by all panels: G.BC_UI_ZOOM (set in BC Main).
 local UI = (function()
   local U = {}
   local rgb, V2 = Color3.fromRGB, Vector2.new
   local UISvc = game:GetService("UserInputService")
-  local PAL = {
-    dark = { bg = rgb(11, 23, 33), card = rgb(20, 37, 50), field = rgb(33, 55, 72), line = rgb(38, 60, 77), text = rgb(238, 245, 249),
-      soft = rgb(182, 201, 214), meta = rgb(146, 169, 184), accent = rgb(22, 118, 164), onAccent = rgb(255, 255, 255), sel = rgb(24, 74, 101),
-      link = rgb(124, 208, 247), danger = rgb(176, 58, 50), track = rgb(70, 97, 117), knob = rgb(255, 255, 255), bad = rgb(255, 146, 136) },
-    light = { bg = rgb(240, 246, 250), card = rgb(255, 255, 255), field = rgb(222, 234, 242), line = rgb(214, 227, 236), text = rgb(10, 32, 46),
-      soft = rgb(50, 74, 90), meta = rgb(82, 104, 119), accent = rgb(14, 107, 148), onAccent = rgb(255, 255, 255), sel = rgb(196, 225, 241),
-      link = rgb(8, 90, 130), danger = rgb(176, 52, 44), track = rgb(150, 173, 188), knob = rgb(255, 255, 255), bad = rgb(180, 38, 32) },
-  }
-  U.colors = PAL.dark
+  -- one look for every panel: white cards on pale sea blue, navy for the main action, sea blue for what is on
+  U.colors = { bg = rgb(232, 242, 247), card = rgb(255, 255, 255), field = rgb(232, 242, 247), line = rgb(217, 231, 239), text = rgb(13, 53, 83),
+    soft = rgb(54, 86, 108), meta = rgb(80, 108, 128), navy = rgb(13, 53, 83), accent = rgb(32, 108, 156), onAccent = rgb(255, 255, 255),
+    link = rgb(20, 99, 158), danger = rgb(178, 56, 50), track = rgb(163, 187, 202), knob = rgb(255, 255, 255), bad = rgb(184, 42, 38) }
   local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
-  if G.BC_UI_THEME == nil then
-    local ok, t = pcall(readfile, "bc_ui_theme.txt")
-    G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
-  end
   if type(G.BC_UI_ZOOM) ~= "number" then
     local ok, t = pcall(readfile, "bc_ui_zoom.txt")
     G.BC_UI_ZOOM = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
@@ -304,7 +295,7 @@ local UI = (function()
       place(v, w - 180, 0, 164, h)
     end })
   end
-  local KINDS = { primary = { "accent", "onAccent" }, plain = { "field", "text" }, danger = { "danger", "onAccent" }, off = { "field", "meta" } }
+  local KINDS = { hero = { "navy", "onAccent" }, primary = { "accent", "onAccent" }, plain = { "field", "text" }, danger = { "danger", "onAccent" }, off = { "field", "meta" }, quiet = { "card", "meta" }, white = { "card", "text" } }
   local function dressButton(b, kind)
     local k = KINDS[kind] or KINDS.plain
     paint(b, "BackgroundColor3", k[1])
@@ -341,7 +332,8 @@ local UI = (function()
       local each = (w - side * 2 - (#shown - 1) * 8) / math.max(#shown, 1)
       for n, i in ipairs(shown) do
         put(bs[i], "Text", read(list[i].text))
-        dressButton(bs[i], read(list[i].kind) or "plain")
+        local kind = read(list[i].kind) or "plain"
+        dressButton(bs[i], o.big and (kind == "primary" and "hero" or kind == "off" and "quiet" or kind == "plain" and "white") or kind)
         place(bs[i], side + (n - 1) * (each + 8), side, each, bh)
       end
     end })
@@ -350,9 +342,10 @@ local UI = (function()
     local root = box(self.root)
     local name, help = label(root, 16, "text"), label(root, 13, "meta")
     help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
-    local tray, bs = box(root, "field", 8), {}
+    local tone = self.lines and "field" or "card"
+    local tray, bs = box(root, tone, 8), {}
     for i, op in ipairs(o.options) do
-      bs[i] = press(tray, "field", 6, function() o.pick(op[1]) end, self.win.conns)
+      bs[i] = press(tray, tone, 6, function() o.pick(op[1]) end, self.win.conns)
       bs[i].Font, bs[i].TextSize = REG, 14
       bs[i].TextTruncate = Enum.TextTruncate.AtEnd
     end
@@ -377,7 +370,7 @@ local UI = (function()
         local on = op[1] == now
         put(bs[i], "Text", read(op[2]))
         put(bs[i], "Font", on and BOLD or REG)
-        paint(bs[i], "BackgroundColor3", on and "accent" or "field")
+        paint(bs[i], "BackgroundColor3", on and "navy" or tone)
         paint(bs[i], "TextColor3", on and "onAccent" or "soft")
         place(bs[i], 3 + ((i - 1) % cols) * each, 3 + math.floor((i - 1) / cols) * 34, each, 34)
       end
@@ -564,7 +557,7 @@ local UI = (function()
     local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
     sub.TextTruncate = Enum.TextTruncate.AtEnd
     title.Text = o.title
-    local hide = press(frame, "field", 8, function() win.visible = false end, o.conns)
+    local hide = press(frame, "card", 8, function() win.visible = false end, o.conns)
     hide.Font, hide.TextSize, hide.Text = BOLD, 14, "Hide"
     paint(hide, "TextColor3", "text")
     -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
@@ -616,7 +609,7 @@ local UI = (function()
     end
     local footLine, foot = box(frame, "line"), box(frame)
     win.footer = newBox(foot, win, 0, 10, false)
-    local tab = press(gui, "accent", 8, function() win.visible = true end, o.conns)
+    local tab = press(gui, "navy", 8, function() win.visible = true end, o.conns)
     tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
     paint(tab, "TextColor3", "onAccent")
     tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
@@ -646,11 +639,6 @@ local UI = (function()
     local placed, zoom, shownTab
 
     function win.refresh()
-      local want = PAL[G.BC_UI_THEME == "light" and "light" or "dark"]
-      if want ~= U.colors then
-        U.colors = want
-        for obj, props in pairs(painted) do for prop, name in pairs(props) do obj[prop] = want[name] end end
-      end
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
       zoom = math.min(G.BC_UI_ZOOM, (rw - 12) / 340)
