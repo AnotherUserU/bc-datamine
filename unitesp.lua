@@ -40,7 +40,7 @@ local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
 
 local SCAN_SECONDS = 1
 local PRINT_EVERY_SECONDS = 15
-local MAX_DISTANCE = 3000
+local MAX_DISTANCE, FAR_DISTANCE = 3000, 20000   -- far: while "See the middle from here" is on
 local SHOW_MINE = G.BCUnitShowMine == true
 local FOLDERS = { "Squads", "MilitaryTrucks", "Helicopters", "Ships" }
 local COLORS = {
@@ -134,6 +134,7 @@ local function scan()
           count = count + 1
           if stealth then stealthCount = stealthCount + 1 end
           local distance = (part.Position - eye).Magnitude
+          tag.gui.MaxDistance = G.BC_MIDVIEW and FAR_DISTANCE or MAX_DISTANCE
           tag.label.TextColor3 = stealth and COLORS.stealth or COLORS[rel]
           tag.label.Text = ("%s%s | %s | %dm"):format(stealth and "!! " or "", kind, ownerText(model), math.floor(distance))
         end

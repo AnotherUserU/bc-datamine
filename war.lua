@@ -2249,6 +2249,7 @@ function st.watchUnits(shots)   -- shots[model] = aim point. Missiles fly to a p
   while current() and os.clock() - t0 < K.UNIT_WATCH do pcall(look) task.wait(1) end
   local ok, err = pcall(look, true)
   note("HASIL UNIT " .. (ok and st.unitResult or tostring(err)))
+  flog("HASIL UNIT " .. (ok and st.unitResult or tostring(err)))
   st.unitWatching = false
 end
 function st.runUnits()
@@ -2256,7 +2257,7 @@ function st.runUnits()
   local round = 0
   repeat
     round += 1
-    if not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY then
+    if not G.BC_MIDVIEW and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then
       st.status = "Looking for units on the island..."
       st.sweepUnits()
       pcall(st.scanUnits)
@@ -2334,6 +2335,37 @@ local function shotsOwned(templates)   -- ready now, owned in total (ticked or n
   end
   return ready, total
 end
+-- See the middle from anywhere: when the missile camera goes far away the game tells the server where it looks
+-- (RemoteViewFocus) and the server sends the units there. This sends the same message without moving the camera, one
+-- spot after the other. Switch: G.BC_MIDVIEW (also on the Map & ESP page).
+K.VIEW_HOLD = 3
+local function cameraAway()   -- the game is sending its own focus now, keep out of its way
+  local cam, root = workspace.CurrentCamera, lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+  return cam ~= nil and root ~= nil and Vector2.new(cam.CFrame.Position.X - root.Position.X, cam.CFrame.Position.Z - root.Position.Z).Magnitude > 500
+end
+task.spawn(function()
+  local remote, spot, holding, best = RS:WaitForChild("RemoteViewFocus", 20), 0, false, 0
+  while current() and remote do
+    if G.BC_MIDVIEW and not cameraAway() and not st.roadsLoading() then
+      spot = spot % #K.MID_SPOTS + 1
+      holding = true
+      pcall(remote.FireServer, remote, Vector3.new(K.MID_SPOTS[spot][1], 2, K.MID_SPOTS[spot][2]))
+      local t0 = os.clock()
+      while current() and G.BC_MIDVIEW and not cameraAway() and os.clock() - t0 < K.VIEW_HOLD do task.wait(0.25) end
+      pcall(st.scanUnits)
+      best = math.max(best, #st.units)
+      if spot == #K.MID_SPOTS then
+        flog(("LIHAT TENGAH: satu putaran selesai, paling banyak %d unit musuh, sekarang %d"):format(best, #st.units))
+        best = 0
+      end
+    else
+      if holding and not cameraAway() then pcall(remote.FireServer, remote, nil) end
+      holding = false
+      task.wait(0.5)
+    end
+  end
+  if holding then pcall(remote.FireServer, remote, nil) end
+end)
 task.spawn(function()   -- keeps the list fresh while it is on screen or in use
   while current() do
     if st.mode == "units" and (st.unitsShown or running) then
@@ -2342,7 +2374,7 @@ task.spawn(function()   -- keeps the list fresh while it is on screen or in use
         st.unitReady[w.key] = { a, b }
       end
       pcall(st.scanUnits)
-      if not running and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then task.spawn(st.sweepUnits) end
+      if not running and not G.BC_MIDVIEW and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then task.spawn(st.sweepUnits) end
     end
     task.wait(1.5)
   end
@@ -2857,6 +2889,7 @@ do
   s:buttons({ { text = function() return next(st.unitPick) and "Clear" or "Choose everyone" end, click = function()
     if next(st.unitPick) then st.unitPick = {} else for _, o in ipairs(st.unitOwners) do st.unitPick[tostring(o.uid)] = true end end
   end }, { text = function() return st.unitScan and "Searching..." or st.roadsLoading() and "Waiting for roads" or "Search again" end, kind = function() return (st.unitScan or st.roadsLoading()) and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
+  s:toggle({ label = "See the middle from here", help = "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", get = function() return G.BC_MIDVIEW == true end, click = function() G.BC_MIDVIEW = not G.BC_MIDVIEW end })
   s = p:section("Weapons to use", { when = units, help = "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper." })
   s:list({ items = function()
     local rows = {}
@@ -4778,7 +4811,7 @@ local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
 
 local SCAN_SECONDS = 1
 local PRINT_EVERY_SECONDS = 15
-local MAX_DISTANCE = 3000
+local MAX_DISTANCE, FAR_DISTANCE = 3000, 20000   -- far: while "See the middle from here" is on
 local SHOW_MINE = G.BCUnitShowMine == true
 local FOLDERS = { "Squads", "MilitaryTrucks", "Helicopters", "Ships" }
 local COLORS = {
@@ -4872,6 +4905,7 @@ local function scan()
           count = count + 1
           if stealth then stealthCount = stealthCount + 1 end
           local distance = (part.Position - eye).Magnitude
+          tag.gui.MaxDistance = G.BC_MIDVIEW and FAR_DISTANCE or MAX_DISTANCE
           tag.label.TextColor3 = stealth and COLORS.stealth or COLORS[rel]
           tag.label.Text = ("%s%s | %s | %dm"):format(stealth and "!! " or "", kind, ownerText(model), math.floor(distance))
         end
@@ -4959,6 +4993,7 @@ do
   p = win.page("map")
   s = p:section("Unit ESP")
   s:toggle({ label = "Show troops, vehicles, helis and ships", help = "Name, owner and distance. Red enemy, blue ally, pink hidden recon", get = function() return esp.units end, click = function() esp.units = not esp.units end })
+  s:toggle({ label = "See the middle from here", help = "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", get = function() return G.BC_MIDVIEW == true end, click = function() G.BC_MIDVIEW = not G.BC_MIDVIEW end })
   s = p:section("Building labels")
   s:toggle({ label = "Show labels", help = "Marks enemy buildings and ships on your screen", get = function() return esp.show end, click = function() esp.show = not esp.show end })
   s:toggle({ label = "Show my own", get = function() return esp.mine end, click = function() esp.mine = not esp.mine end })
