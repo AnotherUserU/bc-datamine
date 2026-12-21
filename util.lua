@@ -16,14 +16,14 @@ local lp = Players.LocalPlayer or Players.PlayerAdded:Wait()
 
 local K = {
   BASE = "https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/",
-  REJOIN_DELAY = 5,        -- detik setelah terputus sebelum mencoba masuk lagi
+  REJOIN_DELAY = 60,       -- detik setelah terputus sebelum mencoba masuk lagi (waktu untuk klik Reconnect sendiri)
   REJOIN_RETRY = 20,       -- detik antar-percobaan kalau belum berhasil
   CLAIM_LIMIT = 900,       -- detik menunggu kota dimuat dan plot bisa diklaim
   DUPLICATE = 273,         -- akun yang sama masuk dari perangkat lain
   DISCONNECT_MIN = 256, DISCONNECT_MAX = 511,   -- kode putus koneksi (gagal teleport = 768 ke atas)
 }
 local alive, conns = true, {}
-local disconnectedAt, lastTry, tries = nil, -math.huge, 0
+local disconnectedAt, lastTry, tries, queued = nil, -math.huge, 0, false
 local function current() return alive and G.BCUtilRun == RUN_ID end
 
 -- kode yang jalan di server baru. Boleh terantre berkali-kali: hanya yang pertama yang bekerja.
@@ -156,6 +156,10 @@ task.spawn(function()
       checked = os.clock()
       local p = ownedPlot()
       G.BC_LASTPLOT = p and plotKey(p.CFrame) or G.BC_LASTPLOT
+    end
+    if disconnectedAt and not queued and not sawDuplicate then   -- pemain klik Reconnect sendiri: script tetap ikut
+      queued = true
+      queueScripts()
     end
     if disconnectedAt and os.clock() - disconnectedAt >= K.REJOIN_DELAY and os.clock() - lastTry >= K.REJOIN_RETRY
       and not sawDuplicate and errorCode() ~= K.DUPLICATE then

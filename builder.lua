@@ -1,2 +1,2 @@
--- Nama lama. Script ini sekarang bernama automatic_building.lua; file ini hanya meneruskan supaya loadstring/autoexec lama tetap jalan.
-loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/automatic_building.lua"))()
+-- Nama lama. Sekarang bagian dari city.lua (atau pakai menu: main.lua); file ini hanya meneruskan.
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/city.lua"))()

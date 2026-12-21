@@ -1,2 +1,2 @@
--- Nama lama. Script ini sekarang bernama advance_attack.lua; file ini hanya meneruskan supaya loadstring/autoexec lama tetap jalan.
-loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/advance_attack.lua"))()
+-- Nama lama. Sekarang bagian dari war.lua (atau pakai menu: main.lua); file ini hanya meneruskan.
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/war.lua"))()

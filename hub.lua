@@ -1,2 +1,2 @@
--- Nama lama. Script ini sekarang bernama mainscript.lua; file ini hanya meneruskan supaya loadstring/autoexec lama tetap jalan.
-loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/mainscript.lua"))()
+-- Nama lama. Sekarang bagian dari war.lua (atau pakai menu: main.lua); file ini hanya meneruskan.
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/war.lua"))()

@@ -3967,12 +3967,11 @@ local function playerName(id)
 end
 
 -- ===== log aktivitas: satu file per KATEGORI per SESI (rejoin = sesi baru, file lama tidak tertimpa) =====
--- bchub/<tanggal_jam>_<server>_<kategori>.txt  + 6 baris terakhir per kategori untuk panel.
+-- bchub/<tanggal_jam>_<server>_<kategori>.txt
 local HUB_DIR = "bchub"
 local SESSION = os.date("%Y%m%d_%H%M%S") .. "_" .. tostring(game.JobId):sub(1, 8)
 K.CATEGORY_FILE = { HUB = "hub", ESP = "esp", MIS = "rudal", CAP = "capture", SHUF = "shuffle" }
 pcall(makefolder, HUB_DIR)
-local recent = { ESP = {}, MIS = {}, CAP = {}, SHUF = {}, HUB = {} }
 local logStarted = {}
 -- Sensor data rahasia sebelum ditulis ke file / dikirim: URL webhook dan cookie Roblox (.ROBLOSECURITY).
 -- Dipakai di setiap jalur tulis log dan di setiap data yang dikirim ke Discord.
@@ -3986,9 +3985,6 @@ end
 local function log(tag, msg)
   msg = redact(msg)
   local stamp = os.date("%H:%M:%S")
-  local list = recent[tag]
-  list[#list + 1] = stamp .. " " .. msg
-  if #list > 6 then table.remove(list, 1) end
   local file = ("%s/%s_%s.txt"):format(HUB_DIR, SESSION, K.CATEGORY_FILE[tag] or "hub")
   local line = stamp .. " " .. msg .. "\n"
   pcall(function()
@@ -3998,7 +3994,6 @@ local function log(tag, msg)
   end)
 end
 log("HUB", "=== BC Hub mulai ===")
-local sendLog                  -- kirim log ke webhook Discord (didefinisikan di bagian WEBHOOK)
 local ownerNotify              -- kabar shuffle ke webhook pemilik (didefinisikan di bagian WEBHOOK)
 
 -- =====================================================================================================
@@ -4448,7 +4443,8 @@ local function mark()
 end
 
 -- =====================================================================================================
--- AUTO SHUFFLE sampai Augustus Vale (Politics.Rare, penanda r = true di pool)
+-- AUTO SHUFFLE sampai salah satu target bintang 5 muncul. Target: dua kandidat langka (Augustus Vale = r di pool,
+-- Dark Horse = potret tetap Politics.RarePortraits) dan / atau kandidat bintang 5 dari ideologi yang dicentang.
 -- State dibaca sendiri dari atribut JSON (tanpa fungsi game). Statistik + riwayat disimpan per akun di workspace.
 -- =====================================================================================================
 local SHUFFLE_COST = tonumber(Politics.ShuffleCost) or 25
@@ -4488,13 +4484,58 @@ local function poolText(pool)
   local parts = {}
   for _, c in ipairs(pool) do
     if type(c) == "table" then
-      parts[#parts + 1] = c.r == true and "AUGUSTUS VALE 5*" or ("%s %s*"):format(tostring(c.n or "?"), tostring(c.s or "?"))
+      parts[#parts + 1] = c.r == true and "Augustus Vale 5*" or ("%s %s* %s"):format(tostring(c.n or "?"), tostring(c.s or "?"), tostring(c.i or "?"))
     end
   end
   return #parts > 0 and table.concat(parts, ", ") or "(kosong)"
 end
-local function rareIndex(pool)
-  for i, c in ipairs(pool) do if type(c) == "table" and c.r == true then return i end end
+-- targets the player can tick: id, name, info, chance per candidate
+local TARGETS, slotTarget = {}, {}
+do
+  TARGETS[1] = { id = "Augustus", rare = true, name = Politics.Rare.name, info = "Everything at once, leaves after 7 days in office", chance = tonumber(Politics.RareChance) or 0 }
+  for _, v in ipairs(Politics.RarePortraits or {}) do
+    local t = { id = "slot" .. v.slot, rare = true, name = v.name, chance = tonumber(v.chance) or 0 }
+    for _, i in ipairs(Politics.Ideologies) do if i.id == v.ideology then t.info = i.blurb end end
+    slotTarget[v.slot] = t
+    TARGETS[#TARGETS + 1] = t
+  end
+  local normal = {}
+  for _, i in ipairs(Politics.Ideologies) do if not i.rareOnly then normal[#normal + 1] = i end end
+  for _, i in ipairs(normal) do
+    TARGETS[#TARGETS + 1] = { id = i.id, name = i.name, info = i.blurb, chance = (tonumber(Politics.StarOdds[5]) or 0) / #normal }
+  end
+end
+K.WANT_FILE = "bc_shuffle_target_" .. lp.UserId .. ".txt"
+shuf.want = { Augustus = true, slot53 = true }
+pcall(function()
+  local want = {}
+  for id in readfile(K.WANT_FILE):gmatch("%w+") do want[id] = true end
+  shuf.want = want
+end)
+function shuf.toggle(id)
+  shuf.want[id] = not shuf.want[id] or nil
+  local ids = {}
+  for k in pairs(shuf.want) do ids[#ids + 1] = k end
+  table.sort(ids)
+  pcall(writefile, K.WANT_FILE, table.concat(ids, "\n"))
+end
+function shuf.chance()   -- chance that one shuffle shows at least one ticked target
+  local p = 0
+  for _, t in ipairs(TARGETS) do if shuf.want[t.id] then p = p + t.chance end end
+  return 1 - (1 - p) ^ (tonumber(Politics.PoolSize) or 5)
+end
+local function targetOf(c)   -- which target this candidate is; normal ones only with 5 stars
+  if type(c) ~= "table" then return nil end
+  if c.r == true then return "Augustus" end
+  local fixed = slotTarget[tonumber(c.p)]
+  if fixed then return fixed.id end
+  return tonumber(c.s) == 5 and c.i or nil
+end
+local function wantedIndex(pool)
+  for i, c in ipairs(pool) do
+    local id = targetOf(c)
+    if id and shuf.want[id] then return i end
+  end
   return nil
 end
 local function addHistory(text)
@@ -4504,16 +4545,16 @@ end
 
 local function onFound(pool, i)
   shuf.found, shuf.on = true, false
-  shuf.status = ("AUGUSTUS FOUND (candidate %d)! Open City Hall and appoint."):format(i)
-  addHistory(("#%d DITEMUKAN AUGUSTUS VALE"):format(shuf.count))
+  local who = poolText({ pool[i] })
+  shuf.status = ("FOUND %s (candidate %d)! Open City Hall and appoint."):format(who, i)
+  addHistory(("#%d FOUND %s"):format(shuf.count, who))
   saveShuffle()
-  log("SHUF", ("DITEMUKAN Augustus slot %d setelah %d shuffle (%d PP). Pool: %s"):format(i, shuf.count, shuf.spent, poolText(pool)))
+  log("SHUF", ("DITEMUKAN %s slot %d setelah %d shuffle (%d PP). Pool: %s"):format(who, i, shuf.count, shuf.spent, poolText(pool)))
   pcall(StarterGui.SetCore, StarterGui, "SendNotification",
-    { Title = "Auto Shuffle", Text = "Augustus Vale muncul! Buka City Hall dan appoint.", Duration = 30 })
-  if sendLog then sendLog("AUGUSTUS VALE DITEMUKAN! Buka City Hall dan appoint.") end
+    { Title = "Auto Shuffle", Text = who .. " is here! Open City Hall and appoint.", Duration = 30 })
   if ownerNotify then
-    ownerNotify(("@here **AUGUSTUS VALE DITEMUKAN!** Pemain: %s | kandidat ke-%d | shuffle ke-%d | PP terpakai %d")
-      :format(lp.Name, i, shuf.count, shuf.spent))
+    ownerNotify(("@here **%s DITEMUKAN!** Pemain: %s | kandidat ke-%d | shuffle ke-%d | PP terpakai %d")
+      :format(who, lp.Name, i, shuf.count, shuf.spent))
   end
 end
 
@@ -4536,7 +4577,7 @@ local function shuffleOnce()
   addHistory(("#%d %s"):format(shuf.count, shuf.pool))
   saveShuffle()
   log("SHUF", ("#%d PP %d | %s"):format(shuf.count, s.pp, shuf.pool))
-  local i = rareIndex(s.pool)
+  local i = wantedIndex(s.pool)
   if i then onFound(s.pool, i) end
 end
 
@@ -4544,11 +4585,12 @@ local function shuffleStep()
   shuf.ready = lp:GetAttribute(READY_ATTR) == true
   local s = readPolitics()
   shuf.pp = s.pp
-  if shuf.pool == "-" then shuf.pool = poolText(s.pool) end
+  shuf.pool = poolText(s.pool)
   if not shuf.on then return 1 end
   if not shuf.ready then shuf.status = "You need a finished City Hall" return 2 end
-  local i = rareIndex(s.pool)
-  if i then onFound(s.pool, i) return 1 end
+  if not next(shuf.want) then shuf.on, shuf.status = false, "Tick at least one target" return 1 end
+  local i = wantedIndex(s.pool)
+  if i and shuf.skip ~= shuf.pool then onFound(s.pool, i) return 1 end   -- skip: the player saw this pool and wants another
   if s.pp < SHUFFLE_COST then
     shuf.status = ("Waiting for political power %d/%d"):format(s.pp, SHUFFLE_COST)
     return 2
@@ -4559,97 +4601,6 @@ local function shuffleStep()
 end
 
 -- =====================================================================================================
--- KAMERA REKAM SAAT AFK: server hanya mengirim event rudal di sekitar posisi KAMERA pemain (PlotInterest /
--- RemoteViewFocus). Setelah 5 menit tanpa input, kamera (sungguhan) dipindah ke pertempuran terbesar supaya
--- event di sana ikut terekam. Input apa pun = kamera langsung dikembalikan. Default mati; pengaturan disimpan.
--- Titik pertempuran dihitung dari posisi intercept / ledakan / tujuan rudal yang terdengar oleh log perang.
--- =====================================================================================================
-K.CAMREC_FILE = "bc_hub_camrec.txt"
-K.CAMREC_IDLE = 300          -- detik tanpa input sebelum kamera rekam aktif
-K.CAMREC_WINDOW = 90         -- detik; kejadian selama ini dipakai untuk mencari pertempuran terbesar
-K.CAMREC_CELL = 1000         -- stud; kotak pengelompokan kejadian
-K.CAMREC_HEIGHT, K.CAMREC_BACK = 900, 700
-K.CAMREC_MOVE_MIN = 300      -- stud; kamera hanya dipindah kalau pertempuran bergeser sejauh ini
-local camrec = { on = false, active = false, lastInput = os.clock(), ignoreUntil = 0, points = {},
-                 center = nil, saved = nil, status = "Mati" }
-pcall(function()
-  if isfile and isfile(K.CAMREC_FILE) then camrec.on = readfile(K.CAMREC_FILE):find("1") ~= nil end
-end)
-
-function camrec.note(p)
-  if typeof(p) == "Vector3" then camrec.points[#camrec.points + 1] = { t = os.clock(), p = p } end
-end
-function camrec.observe(name, args)   -- dipanggil dari pendengar log perang (tidak menyentuh GUI)
-  if name == "MissileIntercepted" then camrec.note(args[2]) return end
-  if args[1] ~= "VisualBatch" or type(args[2]) ~= "table" then return end
-  for _, item in ipairs(args[2]) do
-    if type(item) == "table" then
-      if name == "MissileFlight" and type(item[1]) == "table" then camrec.note(item[1].to)
-      elseif name == "WorldEffect" then camrec.note(item[2]) end
-    end
-  end
-end
-function camrec.hotspot()            -- pusat kumpulan kejadian terbanyak dalam K.CAMREC_WINDOW detik terakhir
-  local now, cells, keep = os.clock(), {}, {}
-  for _, e in ipairs(camrec.points) do
-    if now - e.t <= K.CAMREC_WINDOW then
-      keep[#keep + 1] = e
-      local key = math.floor(e.p.X / K.CAMREC_CELL) .. "," .. math.floor(e.p.Z / K.CAMREC_CELL)
-      local c = cells[key] or { n = 0, sum = Vector3.zero }
-      c.n, c.sum = c.n + 1, c.sum + e.p
-      cells[key] = c
-    end
-  end
-  camrec.points = keep
-  local best
-  for _, c in pairs(cells) do if not best or c.n > best.n then best = c end end
-  if not best then return nil, 0 end
-  return best.sum / best.n, best.n
-end
-function camrec.restore()
-  if not camrec.active then return end
-  camrec.active, camrec.center = false, nil
-  local cam, s = workspace.CurrentCamera, camrec.saved
-  pcall(function()
-    cam.CameraType = s and s.type or Enum.CameraType.Custom
-    cam.CameraSubject = (s and s.subject) or (lp.Character and lp.Character:FindFirstChildOfClass("Humanoid"))
-    if s and s.cframe then cam.CFrame = s.cframe end
-  end)
-  log("HUB", "kamera rekam: kamera dikembalikan ke pemain")
-end
-function camrec.point(center)
-  local cam = workspace.CurrentCamera
-  if not camrec.active then
-    camrec.saved = { type = cam.CameraType, subject = cam.CameraSubject, cframe = cam.CFrame }
-    camrec.active = true
-    log("HUB", "kamera rekam: aktif setelah AFK")
-  end
-  cam.CameraType = Enum.CameraType.Scriptable
-  cam.CFrame = CFrame.lookAt(center + Vector3.new(0, K.CAMREC_HEIGHT, K.CAMREC_BACK), center)
-  camrec.center = center
-end
-function camrec.set(on)
-  camrec.on = on
-  pcall(writefile, K.CAMREC_FILE, on and "1" or "0")
-  camrec.lastInput = os.clock()
-  if not on then camrec.restore() end
-  log("HUB", "kamera rekam AFK: " .. (on and "ON" or "OFF"))
-end
-do   -- input pemain: catat waktunya, dan kembalikan kamera kalau sedang dipakai merekam
-  local function onUserInput()
-    if os.clock() < camrec.ignoreUntil or not current() then return end   -- klik anti-AFK bukan input pemain
-    camrec.lastInput = os.clock()
-    if camrec.active then camrec.restore() end
-  end
-  connect(UIS.InputBegan, onUserInput)
-  connect(UIS.InputChanged, function(i)
-    local t = i.UserInputType
-    if t == Enum.UserInputType.MouseWheel or t == Enum.UserInputType.Touch
-      or (t == Enum.UserInputType.MouseMovement and i.Delta.Magnitude >= 1) then onUserInput() end
-  end)
-end
-
--- =====================================================================================================
 -- ANTI-AFK (bersama)
 -- =====================================================================================================
 local afk = { on = false, count = 0 }
@@ -4657,7 +4608,6 @@ pcall(function()
   local VirtualUser = game:GetService("VirtualUser")
   connect(lp.Idled, function()
     if not current() or not afk.on then return end
-    camrec.ignoreUntil = os.clock() + 2   -- klik virtual ini jangan dianggap pemain kembali
     pcall(function()
       VirtualUser:CaptureController()
       VirtualUser:ClickButton2(Vector2.new())
@@ -4667,116 +4617,13 @@ pcall(function()
 end)
 
 -- =====================================================================================================
--- LOG PERANG (dulu combatlog.lua): hanya MENDENGAR event server soal rudal/interceptor + atribut air defense.
--- Satu file per sesi: bccombat/<waktu>_<server>.txt, ditambah tiap 5 dtk. Event handler tidak menyentuh GUI.
--- =====================================================================================================
-local COMBAT_DIR = "bccombat"
-K.COMBAT_FLUSH, K.COMBAT_DEPTH = 5, 4
-K.COMBAT_WORDS = { "patriot", "missile", "radar", "intercept", "combat", "ciws", "defen", "launch", "naval", "ship", "torpedo" }
-K.COMBAT_ATTRS = { "PatriotAmmo", "PatriotMagazine", "PatriotReadyAt", "PatriotResupplying", "PatriotEnabled", "Operational" }
-local combat = { on = true, file = nil, events = 0, watched = 0, remotes = 0, lines = {}, written = false }
-local combatWatched = {}
-
-local function cfmt(v, depth)
-  depth = depth or 0
-  local t = typeof(v)
-  if t == "table" then
-    if depth >= K.COMBAT_DEPTH then return "{...}" end
-    local parts = {}
-    for k, x in pairs(v) do parts[#parts + 1] = tostring(k) .. "=" .. cfmt(x, depth + 1) end
-    table.sort(parts)
-    return "{" .. table.concat(parts, ", ") .. "}"
-  elseif t == "Instance" then
-    local tmpl, owner = attr(v, "RoadTemplateName"), attr(v, "PlacementOwnerUserId")
-    return "<" .. v:GetFullName() .. (tmpl and (" tmpl=" .. tostring(tmpl)) or "") .. (owner and (" owner=" .. tostring(owner)) or "") .. ">"
-  elseif t == "Vector3" then
-    return ("v3(%.1f,%.1f,%.1f)"):format(v.X, v.Y, v.Z)
-  elseif t == "CFrame" then
-    return ("cf(%.0f,%.0f,%.0f)"):format(v.X, v.Y, v.Z)
-  elseif t == "number" then
-    if v == math.floor(v) and math.abs(v) < 1e15 then return ("%d"):format(v) end
-    if math.abs(v) >= 1e6 then return ("%.3f"):format(v) end
-    return ("%.5g"):format(v)
-  end
-  return tostring(v)
-end
-local function cline(text)
-  if combat.on then combat.lines[#combat.lines + 1] = ("%.3f %s"):format(workspace:GetServerTimeNow(), redact(text)) end
-end
-
-local function combatWatchBuilding(m)
-  if combatWatched[m] or not m:IsA("Model") or attr(m, "PatriotMagazine") == nil then return end
-  combatWatched[m] = true
-  combat.watched = combat.watched + 1
-  local p = m:GetPivot().Position
-  local tag = ("%s owner=%s at=(%.0f,%.0f)"):format(tostring(attr(m, "RoadTemplateName")),
-    tostring(attr(m, "PlacementOwnerUserId")), p.X, p.Z)
-  local snap = {}
-  for _, a in ipairs(K.COMBAT_ATTRS) do snap[#snap + 1] = a .. "=" .. cfmt(attr(m, a)) end
-  cline("ADSNAP " .. tag .. " | " .. table.concat(snap, ", "))
-  for _, a in ipairs(K.COMBAT_ATTRS) do
-    connect(m:GetAttributeChangedSignal(a), function() cline(("ADATTR %s | %s=%s"):format(tag, a, cfmt(attr(m, a)))) end)
-  end
-end
-
-local function combatFlush()
-  if not combat.file or #combat.lines == 0 then return end
-  local chunk = table.concat(combat.lines, "\n") .. "\n"
-  combat.lines = {}
-  if combat.written and appendfile then pcall(appendfile, combat.file, chunk)
-  else pcall(writefile, combat.file, chunk) combat.written = true end
-end
-
-local function combatStart()
-  if getgenv and getgenv().BC_COMBATLOG_STOP then pcall(getgenv().BC_COMBATLOG_STOP) end   -- combatlog.lua lama
-  pcall(makefolder, COMBAT_DIR)
-  combat.file = ("%s/%s.txt"):format(COMBAT_DIR, SESSION)
-  combat.lines[#combat.lines + 1] = "-- mulai serverTime=" .. tostring(workspace:GetServerTimeNow())
-  local found = {}
-  for _, f in ipairs(RS:GetChildren()) do
-    local low = f.Name:lower()
-    for _, w in ipairs(K.COMBAT_WORDS) do
-      if low:find(w, 1, true) then
-        for _, r in ipairs(f:GetDescendants()) do
-          if r:IsA("RemoteEvent") then
-            found[#found + 1] = r:GetFullName()
-            connect(r.OnClientEvent, function(...)
-              local args, parts = table.pack(...), {}
-              pcall(camrec.observe, r.Name, args)   -- titik pertempuran untuk kamera rekam
-              if not combat.on then return end
-              combat.events = combat.events + 1
-              for i = 1, args.n do parts[#parts + 1] = cfmt(args[i]) end
-              cline(r.Name .. " " .. table.concat(parts, " | "))
-            end)
-          end
-        end
-        break
-      end
-    end
-  end
-  combat.remotes = #found
-  combat.lines[#combat.lines + 1] = "-- mendengar: " .. table.concat(found, ", ")
-  local placed = workspace:FindFirstChild("PlacedRoads")
-  if placed then
-    for _, m in ipairs(placed:GetChildren()) do pcall(combatWatchBuilding, m) end
-    connect(placed.ChildAdded, function(m) task.wait(1) pcall(combatWatchBuilding, m) end)
-  end
-  log("HUB", ("log perang: %d remote, %d air defense -> %s"):format(#found, combat.watched, combat.file))
-end
-
--- =====================================================================================================
--- WEBHOOK: kirim bc_hub_log.txt (+ ringkasan) ke webhook Discord milikmu. URL disimpan lokal di workspace.
+-- WEBHOOK: kunci hub + kabar shuffle. URL disimpan lokal di workspace, tidak ada log yang dikirim.
 -- =====================================================================================================
 K.WEBHOOK_FILE = "bc_hub_webhook.txt"
 local httpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-local hook = { url = "", every = 0, lastSent = os.clock(), status = "Not set", busy = false }
-K.AUTOSEND_FILE = "bc_hub_autosend.txt"   -- menit kirim otomatis, disimpan supaya autoexec tidak reset
+local hook = { url = "" }
 pcall(function()
   if isfile and isfile(K.WEBHOOK_FILE) then hook.url = readfile(K.WEBHOOK_FILE):gsub("%s", "") end
-  if isfile and isfile(K.AUTOSEND_FILE) then
-    local n = tonumber((readfile(K.AUTOSEND_FILE):gsub("%s", "")))
-    hook.every = (n and n > 0) and math.floor(n) * 60 or 0
-  end
 end)
 local function validWebhook(url)
   return url:match("^https://discord%.com/api/webhooks/%d+/[%w_%-]+$") ~= nil
@@ -4805,126 +4652,14 @@ local function isKey(url)
 end
 hook.url = extractWebhook(hook.url) or hook.url   -- file lama bisa berisi karakter tak terlihat
 local unlocked = isKey(hook.url)
-if hook.url ~= "" then hook.status = unlocked and "Ready" or "The saved link is not the right key" end
 
-local function summary(note)
-  return ("**BC Hub** (%s) %s\nShuffle: %d | PP terpakai: %d | PP: %d | Gagal: %d\nAnti-AFK dicegah %dx"
-    .. "\nLog perang: %d event, %d air defense dilacak")
-    :format(lp.Name, note or "", shuf.count, shuf.spent, shuf.pp, shuf.fails, afk.count,
-      combat.events, combat.watched)
-end
-
--- Yang sudah terkirim dicatat per file (berapa byte) di K.SENT_FILE, jadi yang dikirim hanya file baru atau bagian
--- baru dari file yang masih bertambah. Catatan baru disimpan SETELAH Discord menerima pesannya.
-K.SENT_FILE = "bc_hub_sent.json"
-local SEND_DIRS = { HUB_DIR, COMBAT_DIR }
-K.MSG_MAX_BYTES = 8000000   -- batas lampiran webhook Discord ~10 MB per pesan
-K.MSG_MAX_FILES = 9         -- batas Discord 10 lampiran per pesan
-local sentBytes = {}            -- [file] = byte terkirim; sentBytes._done[file] = true -> file sesi lama, selesai
-pcall(function()
-  if isfile(K.SENT_FILE) then
-    local t = HttpService:JSONDecode(readfile(K.SENT_FILE))
-    if type(t) == "table" then sentBytes = t end
-  end
-end)
-if type(sentBytes._done) ~= "table" then sentBytes._done = {} end
-local function saveSent() pcall(writefile, K.SENT_FILE, HttpService:JSONEncode(sentBytes)) end
--- file dari sesi lain tidak akan bertambah lagi: setelah terkirim penuh, tidak perlu dibaca ulang
-local function isOldSession(key) return not key:find(SESSION, 1, true) end
-
--- potongan yang belum terkirim: { key, from, to, size, data }, file terlama dulu
-local function pendingChunks()
-  combatFlush()
-  local out, changed = {}, false
-  for _, dir in ipairs(SEND_DIRS) do
-    local ok, files = pcall(listfiles, dir)
-    if ok and type(files) == "table" then
-      table.sort(files)
-      for _, path in ipairs(files) do
-        local key = tostring(path):gsub("\\", "/")
-        if key:sub(-4) == ".txt" and not sentBytes._done[key] then
-          local okR, data = pcall(readfile, path)
-          if okR and type(data) == "string" then
-            local from = math.min(tonumber(sentBytes[key]) or 0, #data)
-            if from >= #data and isOldSession(key) then
-              sentBytes._done[key], changed = true, true
-            end
-            while from < #data do
-              local to = math.min(#data, from + K.MSG_MAX_BYTES)
-              out[#out + 1] = { key = key, from = from, to = to, size = #data, data = data:sub(from + 1, to) }
-              from = to
-            end
-          end
-        end
-      end
-    end
-  end
-  if changed then saveSent() end
-  return out
-end
-
-local function attachName(c)
-  local base = c.key:match("[^/]+$") or "log.txt"
-  if c.key:find(COMBAT_DIR .. "/", 1, true) then base = "perang_" .. base end
-  if c.from > 0 then base = base:gsub("%.txt$", "_lanjutan.txt") end
-  return (base:gsub("[^%w_%.%-]", "_"))
-end
-
-local function post(content, files, url)
-  local boundary = "----BCHub" .. RUN_ID .. math.random(100000, 999999)
-  -- jaring pengaman: semua teks yang keluar disensor lagi (juga file lama yang ditulis sebelum ada sensor)
-  local parts = { "--" .. boundary, 'Content-Disposition: form-data; name="payload_json"',
-    "Content-Type: application/json", "", HttpService:JSONEncode({ content = redact(content):sub(1, 1900) }) }
-  for i, f in ipairs(files) do
-    for _, p in ipairs({ "--" .. boundary,
-      ('Content-Disposition: form-data; name="files[%d]"; filename="%s"'):format(i - 1, f.name),
-      "Content-Type: text/plain", "", redact(f.data) }) do parts[#parts + 1] = p end
-  end
-  parts[#parts + 1] = "--" .. boundary .. "--"
-  parts[#parts + 1] = ""
-  local res = httpRequest({ Url = url or hook.url, Method = "POST", Body = table.concat(parts, "\r\n"),
-    Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. boundary } })
+local function post(content, url)
+  local res = httpRequest({ Url = url, Method = "POST", Body = HttpService:JSONEncode({ content = redact(content):sub(1, 1900) }),
+    Headers = { ["Content-Type"] = "application/json" } })
   local code = tonumber(res and (res.StatusCode or res.Status))
   if not code or code >= 300 then
     error(("Discord menolak (%s): %s"):format(tostring(code), tostring(res and res.Body or "")):sub(1, 200))
   end
-end
-
--- return: jumlah potongan file yang terkirim
-local function postLog(note)
-  if not httpRequest then error("executor tidak punya fungsi request") end
-  if not validWebhook(hook.url) then error("URL webhook belum diisi / tidak valid") end
-  local chunks = pendingChunks()
-  if #chunks == 0 then
-    post(summary(note) .. "\n(tidak ada log baru)", {})
-    return 0
-  end
-  local batch, bytes, sentN, msgN = {}, 0, 0, 0
-  local function flushBatch()
-    if #batch == 0 then return end
-    msgN = msgN + 1
-    local files, names = {}, {}
-    for _, c in ipairs(batch) do
-      files[#files + 1] = { name = attachName(c), data = c.data }
-      names[#names + 1] = files[#files].name
-    end
-    post((msgN == 1 and summary(note) or ("**BC Hub** (%s) (lanjutan)"):format(lp.Name)) .. "\nFile: " .. table.concat(names, ", "), files)
-    for _, c in ipairs(batch) do
-      sentBytes[c.key] = c.to
-      if c.to >= c.size and isOldSession(c.key) then sentBytes._done[c.key] = true end
-    end
-    saveSent()
-    sentN = sentN + #batch
-    batch, bytes = {}, 0
-    task.wait(1.5)   -- jeda antar pesan (rate limit webhook)
-  end
-  for _, c in ipairs(chunks) do
-    if #batch >= K.MSG_MAX_FILES or (#batch > 0 and bytes + #c.data > K.MSG_MAX_BYTES) then flushBatch() end
-    batch[#batch + 1] = c
-    bytes = bytes + #c.data
-  end
-  flushBatch()
-  return sentN
 end
 
 -- Webhook kabar auto shuffle (Augustus ketemu / total PP terpakai). Diisi pemain di tab SHUFFLE, disimpan lokal
@@ -4938,27 +4673,14 @@ end)
 ownerNotify = function(text)
   if not httpRequest or not validWebhook(shuf.hook) then return end
   task.spawn(function()
-    local ok, err = pcall(post, text, {}, shuf.hook)
+    local ok, err = pcall(post, text, shuf.hook)
     if not ok then log("SHUF", "kabar ke webhook shuffle gagal: " .. redact(err)) end
   end)
 end
 function shuf.report(reason)
   if shuf.count == 0 then return end
-  ownerNotify(("**Auto shuffle (%s)** %s: Augustus belum ketemu. Total %d shuffle, PP terpakai %d, PP sekarang %d")
+  ownerNotify(("**Auto shuffle (%s)** %s: target belum ketemu. Total %d shuffle, PP terpakai %d, PP sekarang %d")
     :format(lp.Name, reason, shuf.count, shuf.spent, shuf.pp))
-end
-
-sendLog = function(note)
-  if hook.busy then return end
-  hook.busy, hook.status = true, "Sending..."
-  task.spawn(function()
-    local ok, res = pcall(postLog, note)
-    local err = res
-    hook.status = ok and (res > 0 and ("Sent %d new files at %s"):format(res, os.date("%H:%M:%S"))
-      or ("Tidak ada log baru, " .. os.date("%H:%M:%S"))) or ("Gagal: " .. redact(err))
-    if not ok then log("HUB", "webhook " .. hook.status) end
-    hook.lastSent, hook.busy = os.clock(), false
-  end)
 end
 
 -- =====================================================================================================
@@ -5170,12 +4892,12 @@ do
   local function digits(t) return tonumber((t:gsub("%D", ""))) end
   local lockMsg = ""
   local p = win.page("lock")
-  local s = p:section("Unlock", { help = "Paste the webhook link (the key) you got from the owner. Your logs are sent to the owner's Discord channel. You only do this once." })
+  local s = p:section("Unlock", { help = "Paste the webhook link (the key) you got from the owner. You only do this once." })
   s:field({ label = "Key", width = 230, placeholder = "https://discord.com/api/...", get = function() return "" end, set = function(t)
     if not t:find("%S") then return end
     local url = extractWebhook(t) or ""
     if not isKey(url) then lockMsg = "That key is not right. Ask the owner for the webhook link." return "" end
-    hook.url, hook.status = url, "Saved"
+    hook.url = url
     pcall(writefile, K.WEBHOOK_FILE, url)
     log("HUB", "kunci benar, hub dibuka")
     unlocked, G.BC_HUB_OPEN = true, true   -- War > Map and Settings share the key
@@ -5242,7 +4964,6 @@ local function stop()
   esp.units, G.BCUnitRun = false, nil
   hideOpt.on = false
   pcall(showAllBuildings)      -- gedung yang disembunyikan dikembalikan
-  pcall(camrec.restore)                          -- kamera kembali ke pemain
   pcall(function() holder:Destroy() end)
   pcall(function() gui:Destroy() end)
 end

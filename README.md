@@ -6,8 +6,8 @@ Read-only data dump for Build and Conquer (internal executor). Writes one file, 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/datamine.lua"))()
 ```
 
-Combat logger (listens to combat RemoteEvents during a war to measure intercept rates; writes bc_combatlog.txt):
+Menu with all tools (War, Production, City, Settings):
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/combatlog.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/main.lua"))()
 ```
