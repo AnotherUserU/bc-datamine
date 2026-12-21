@@ -2110,11 +2110,11 @@ K.UNIT_DRIFT, K.UNIT_STILL = 3, 3   -- studs, seconds
 K.UNIT_WATCH, K.UNIT_MISS = 100, 15  -- seconds until every missile has landed; studs from the aim point = it walked away
 K.UNIT_FILE = "bc_attack_unit.txt"
 st.unitPick, st.unitPer, st.unitWait, st.unitSkipMoving, st.unitLoop, st.unitReady = {}, 2, 20, true, false, {}
--- weapons that can be ticked: every missile and drone launcher type except the silo; missiles first, they arrive sooner
+-- weapons that can be ticked: every missile and drone launcher type; missiles first, they arrive sooner
 st.unitTypes = {}
 for _, name in ipairs({ "Rudal", "Drone" }) do
   for _, g in ipairs(WEAPON_GROUPS) do
-    if g[1] == name then for _, o in ipairs(g[2]) do if o[1] ~= "g:silo" then st.unitTypes[#st.unitTypes + 1] = { key = o[1], name = o[2], templates = o[3], drone = name == "Drone" } end end end
+    if g[1] == name then for _, o in ipairs(g[2]) do st.unitTypes[#st.unitTypes + 1] = { key = o[1], name = o[2], templates = o[3], drone = name == "Drone" } end end
   end
 end
 pcall(function()
