@@ -35,464 +35,854 @@ local function ticked(key) return C.zones[key] == true end
 
 -- ===== panel: 1 pick troops, 2 pick zones, 3 start / stop. Built before any game module is required; only the panel
 -- thread touches it (Potassium: a thread that called game modules may not touch GUI). Worker writes S, buttons write C, V. =====
-local S = { pads = {}, zones = {}, squads = {}, helis = {}, line = "Loading", yours = 0, flying = 0 }
-local V = { run = false, tab = "pads", kind = "All", owner = "all", visible = true, dirty = false, pick = nil, hover = nil }
+local conns = {}
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCOsprey" then old:Destroy() end end
--- neutral dark; the only hues say who owns a zone (green yours, red enemy), white means chosen
-local rgb = Color3.fromRGB
-local GROUND, PANEL, RAISED, LINE, EDGE = rgb(12, 24, 34), rgb(22, 39, 52), rgb(38, 59, 76), rgb(32, 51, 66), rgb(96, 124, 145)
-local INK, SOFT, META = rgb(236, 244, 248), rgb(190, 208, 219), rgb(150, 172, 187)
-local MINE, ENEMY, FREE, GO, STOPBG = rgb(70, 184, 232), rgb(229, 96, 88), rgb(140, 140, 140), rgb(14, 107, 148), rgb(164, 54, 48)
-local REGULAR, BOLD = Enum.Font.GothamMedium, Enum.Font.GothamBold
-local W, H, M = 372, 640, 14   -- panel width, height, outer margin
-local IN = W - 2 * M
-local conns = {}
-local gui = Instance.new("ScreenGui")
-gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCOsprey", false, 58
-local function box(parent, x, y, w, h, color, radius)
-  local f = Instance.new("Frame")
-  f.Position, f.Size, f.BackgroundColor3, f.BorderSizePixel = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), color, 0
-  f.Parent = parent
-  if radius then Instance.new("UICorner", f).CornerRadius = UDim.new(0, radius) end
-  return f
-end
-local function label(parent, x, y, w, h, size, color, bold)
-  local l = Instance.new("TextLabel")
-  l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
-  l.Font, l.TextSize, l.TextColor3 = bold and BOLD or REGULAR, size, color
-  l.TextXAlignment, l.TextTruncate, l.Text = Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd, ""
-  l.Parent = parent
-  return l
-end
-local function button(parent, x, y, w, h, color, radius, onClick)
-  local b = Instance.new("TextButton")
-  b.Position, b.Size, b.Text, b.AutoButtonColor = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), "", true
-  b.BackgroundColor3, b.TextColor3, b.BorderSizePixel = color, INK, 0
-  b.Font, b.TextSize = REGULAR, 14
-  b.Parent = parent
-  if radius then Instance.new("UICorner", b).CornerRadius = UDim.new(0, radius) end
-  table.insert(conns, b.MouseButton1Click:Connect(onClick))
-  return b
-end
-local frame = box(gui, 0, 0, W, H, GROUND, 8)
-frame.Position, frame.Active, frame.Draggable = UDim2.new(0, 12, 0.5, -H / 2), true, true
-label(frame, M, 10, 240, 24, 20, INK, true).Text = "Osprey capture"
-local state = label(frame, M, 34, IN, 16, 13, SOFT)
-local hideBtn = button(frame, W - M - 48, 10, 48, 24, PANEL, 6, function() V.visible = false end)
-hideBtn.Text, hideBtn.TextSize, hideBtn.TextColor3 = "Hide", 13, SOFT
-
--- two views, underlined tab
-local tabs, underline = {}, {}
-for i, t in ipairs({ "pads", "zones" }) do
-  local x, w = M + (i - 1) * IN / 2, IN / 2
-  tabs[t] = button(frame, x, 56, w, 28, GROUND, nil, function() V.tab, V.pick = t, nil end)
-  box(frame, x, 84, w, 1, LINE)
-  underline[t] = box(frame, x, 83, w, 2, INK)
-end
-local function scroller(y, bottom)
-  local s = Instance.new("ScrollingFrame")
-  s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness, s.ScrollBarImageColor3 = 1, 0, 4, EDGE
-  s.Position, s.Size, s.CanvasSize = UDim2.fromOffset(M, y), UDim2.fromOffset(IN + 8, bottom - y), UDim2.new()
-  s.Parent = frame
-  return s
-end
-local LIST_END = 566
-local lists = { pads = scroller(92, LIST_END), zones = scroller(326, LIST_END), pick = scroller(120, LIST_END) }
-local pickTitle = label(frame, M, 94, IN - 60, 22, 14, INK, true)
-local pickBack = button(frame, W - M - 48, 94, 48, 22, PANEL, 6, function() V.pick = nil end)
-pickBack.Text, pickBack.TextSize, pickBack.TextColor3 = "Back", 13, SOFT
-
--- ===== zones view: map, owner filter with counts, kind filter =====
-local function owned(z) return z.mine and "mine" or (z.enemy and "enemy" or "free") end
-local OWNERS = { { "all", "All zones" }, { "mine", "Captured by you" }, { "enemy", "Held by others" }, { "free", "Not captured" }, { "chosen", "Chosen" } }
-local OWNER_COLOR = { mine = MINE, enemy = ENEMY, free = FREE, chosen = INK }
-local function pitFull()   -- two rare metal pits chosen or already yours
-  local n = 0
-  for _, z in ipairs(S.zones) do if z.kind == "Rare metal" and (ticked(z.key) or z.mine) then n += 1 end end
-  return n >= MAX_PITS
-end
-local function locked(z) return z.kind == "Rare metal" and not ticked(z.key) and not z.mine and pitFull() end
-local function ofOwner(z, o) return o == "all" or (o == "chosen" and ticked(z.key)) or owned(z) == o end
-local function shown(z) return (V.kind == "All" or z.kind == V.kind) and ofOwner(z, V.owner) end
-local function toggle(z)
-  if ticked(z.key) then C.zones[z.key] = nil elseif not locked(z) then C.zones[z.key] = true end
-  V.dirty = true
-end
-local zoneOnly = {}
-local MAP = 168
-local map = box(frame, M, 94, MAP, MAP, PANEL, 8)
-map.ClipsDescendants = true
-zoneOnly[1] = map
-local caption = label(map, 8, MAP - 20, MAP - 16, 16, 13, SOFT)
-local ownerRows = {}
-for i, o in ipairs(OWNERS) do
-  local b = button(frame, M + MAP + 8, 94 + (i - 1) * 34, IN - MAP - 8, 32, GROUND, 6, function() V.owner = o[1] end)
-  local dot = OWNER_COLOR[o[1]] and box(b, 10, 13, 7, 7, OWNER_COLOR[o[1]], 4)
-  label(b, dot and 24 or 10, 0, 118, 32, 13, INK).Text = o[2]
-  local n = label(b, IN - MAP - 8 - 36, 0, 28, 32, 14, INK, true)
-  n.TextXAlignment = Enum.TextXAlignment.Right
-  ownerRows[o[1]] = { b = b, n = n }
-  zoneOnly[#zoneOnly + 1] = b
-end
-local chips = {}
-do
-  local x = M
-  for _, k in ipairs({ { "All", 38 }, { "Rare metal", 80 }, { "Mine", 50 }, { "Oil", 40 }, { "City", 46 }, { "Other", 54 } }) do
-    local b = button(frame, x, 270, k[2], 24, PANEL, 6, function() V.kind = k[1] end)
-    b.Text, b.TextSize = k[1], 13
-    chips[k[1]] = b
-    zoneOnly[#zoneOnly + 1] = b
-    x += k[2] + 6
-  end
-end
-local listNote = label(frame, M, 302, 150, 18, 13, META)
-local chooseShown = button(frame, W - M - 178, 300, 94, 22, GROUND, 6, function()
-  local order = {}   -- your own pits first, then the nearest ones: only two pits fit
-  for _, z in ipairs(S.zones) do if shown(z) then order[#order + 1] = z end end
-  table.sort(order, function(a, b)
-    if a.mine ~= b.mine then return a.mine end
-    return a.dist < b.dist
-  end)
-  for _, z in ipairs(order) do if not locked(z) then C.zones[z.key] = true end end
-  V.dirty = true
-end)
-local clearShown = button(frame, W - M - 80, 300, 80, 22, GROUND, 6, function()
-  local list = {}
-  for _, z in ipairs(S.zones) do if shown(z) then list[#list + 1] = z.key end end
-  for _, key in ipairs(list) do C.zones[key] = nil end
-  V.dirty = true
-end)
-chooseShown.Text, clearShown.Text = "Choose these", "Clear these"
-for _, b in ipairs({ chooseShown, clearShown }) do b.TextSize = 13 zoneOnly[#zoneOnly + 1] = b end
-zoneOnly[#zoneOnly + 1] = listNote
-
--- ===== one action =====
-local function counts()
-  local pads, zones = 0, 0
-  for _, p in ipairs(S.pads) do local id = C.pads[p.key] if id and id ~= "off" then pads += 1 end end
-  for _, z in ipairs(S.zones) do if ticked(z.key) then zones += 1 end end
-  return pads, zones
-end
-box(frame, M, 572, IN, 1, LINE)
-local start = button(frame, M, 584, IN, 42, INK, 6, function()   -- says what is missing and takes you there
-  local pads, zones = counts()
-  if V.run then V.run = false
-  elseif pads == 0 then V.tab, V.pick = "pads", nil
-  elseif zones == 0 then V.tab, V.pick = "zones", nil
-  else V.run = true end
-end)
-start.Font, start.TextSize = BOLD, 16
-local open = button(gui, 0, 0, 158, 32, GROUND, 6, function() V.visible = true end)
-open.Position, open.Visible = UDim2.new(0, 12, 0.5, -16), false
-gui.Parent = GUI_PARENT
-local function retheme(map)
-  GROUND, PANEL, RAISED, LINE, EDGE = map(GROUND), map(PANEL), map(RAISED), map(LINE), map(EDGE)
-  INK, SOFT, META, MINE, ENEMY = map(INK), map(SOFT), map(META), map(MINE), map(ENEMY)
-  OWNER_COLOR.mine, OWNER_COLOR.enemy, OWNER_COLOR.chosen = MINE, ENEMY, INK
-end
--- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
--- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
-if type(G.BC_UI_SCALE) ~= "number" then
-  local ok, t = pcall(readfile, "bc_ui_scale.txt")
-  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
-end
-if G.BC_UI_THEME == nil then
-  local ok, t = pcall(readfile, "bc_ui_theme.txt")
-  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
-end
-task.spawn(function()
-  local PAIRS = {   -- dark -> light
-    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
-    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
-    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
-    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
-    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+-- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
+-- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
+-- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
+-- Theme and text size are shared by all panels: G.BC_UI_THEME ("dark" / "light"), G.BC_UI_ZOOM (set in BC Main).
+local UI = (function()
+  local U = {}
+  local rgb, V2 = Color3.fromRGB, Vector2.new
+  local UISvc = game:GetService("UserInputService")
+  local PAL = {
+    dark = { bg = rgb(11, 23, 33), card = rgb(20, 37, 50), field = rgb(33, 55, 72), line = rgb(38, 60, 77), text = rgb(238, 245, 249),
+      soft = rgb(182, 201, 214), meta = rgb(146, 169, 184), accent = rgb(22, 118, 164), onAccent = rgb(255, 255, 255), sel = rgb(24, 74, 101),
+      link = rgb(124, 208, 247), danger = rgb(176, 58, 50), track = rgb(70, 97, 117), knob = rgb(255, 255, 255), bad = rgb(255, 146, 136) },
+    light = { bg = rgb(240, 246, 250), card = rgb(255, 255, 255), field = rgb(222, 234, 242), line = rgb(214, 227, 236), text = rgb(10, 32, 46),
+      soft = rgb(50, 74, 90), meta = rgb(82, 104, 119), accent = rgb(14, 107, 148), onAccent = rgb(255, 255, 255), sel = rgb(196, 225, 241),
+      link = rgb(8, 90, 130), danger = rgb(176, 52, 44), track = rgb(150, 173, 188), knob = rgb(255, 255, 255), bad = rgb(180, 38, 32) },
   }
-  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
-  local toLight, toDark = {}, {}
-  for _, p in ipairs(PAIRS) do
-    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
-    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  U.colors = PAL.dark
+  local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
+  if G.BC_UI_THEME == nil then
+    local ok, t = pcall(readfile, "bc_ui_theme.txt")
+    G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
   end
-  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
-  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
-  local scaler = Instance.new("UIScale")
-  scaler.Parent = frame
-  local lastScale, theme, paintAt = nil, "dark", -1
-  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
-  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
-  local own = 1
-  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
-  local drag, input = nil, game:GetService("UserInputService")
-  local grip = Instance.new("TextButton")
-  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
-  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
-  grip.Parent = frame
-  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
-    local b = Instance.new("Frame")
-    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
-    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
-    b.Parent = grip
+  if type(G.BC_UI_ZOOM) ~= "number" then
+    local ok, t = pcall(readfile, "bc_ui_zoom.txt")
+    G.BC_UI_ZOOM = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
   end
-  local function pointer(i, held)
-    local t = i.UserInputType
-    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  -- ----- properties: written only when they change; colours are names from the palette -----
+  local painted, cache = {}, {}
+  local function put(o, prop, v)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c[prop] ~= v then c[prop] = v o[prop] = v end
   end
-  table.insert(conns, grip.InputBegan:Connect(function(i)
-    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
-  end))
-  table.insert(conns, input.InputChanged:Connect(function(i)
-    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
-  end))
-  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
-  while current() do
-    if drag then
-      pcall(function()
-        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
-        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
-        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
-      end)
-    end
-    if os.clock() - paintAt > 0.25 then pcall(function()
-      paintAt = os.clock()
-      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
-      if swap then
-        theme = G.BC_UI_THEME
-        retheme(function(c) return swap[key(c)] or c end)
+  local function paint(o, prop, name)
+    local p = painted[o]
+    if not p then p = {} painted[o] = p end
+    if p[prop] ~= name then p[prop] = name o[prop] = U.colors[name] end
+  end
+  U.put, U.paint = put, paint
+  local function place(o, x, y, w, h)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c.x ~= x or c.y ~= y then c.x, c.y = x, y o.Position = UDim2.fromOffset(x, y) end
+    if c.w ~= w or c.h ~= h then c.w, c.h = w, h o.Size = UDim2.fromOffset(w, h) end
+  end
+  U.place = place
+  local function box(parent, color, radius)
+    local f = Instance.new("Frame")
+    f.BorderSizePixel = 0
+    if color then paint(f, "BackgroundColor3", color) else f.BackgroundTransparency = 1 end
+    f.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = f end
+    return f
+  end
+  local function label(parent, size, color, bold, align)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency, l.Text = 1, ""
+    l.Font, l.TextSize = bold and BOLD or REG, size
+    l.TextXAlignment = Enum.TextXAlignment[align or "Left"]
+    paint(l, "TextColor3", color)
+    l.Parent = parent
+    return l
+  end
+  local function press(parent, color, radius, onClick, conns)
+    local b = Instance.new("TextButton")
+    b.BorderSizePixel, b.Text, b.AutoButtonColor = 0, "", false
+    if color then paint(b, "BackgroundColor3", color) else b.BackgroundTransparency = 1 end
+    b.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = b end
+    local last = -1
+    table.insert(conns, b.MouseButton1Click:Connect(function()
+      if os.clock() - last < 0.2 then return end
+      last = os.clock()
+      onClick()
+    end))
+    return b
+  end
+  U.box, U.label, U.press = box, label, press
+  -- ----- text height -----
+  local TextSvc = game:GetService("TextService")
+  local heights, heightsN = {}, 0
+  local function textHeight(text, size, width, font)
+    if text == "" then return 0 end
+    local key = size .. "|" .. math.floor(width) .. "|" .. text
+    local h = heights[key]
+    if not h then
+      local ok, v = pcall(function() return TextSvc:GetTextSize(text, size, font or REG, V2(math.max(width, 20), 5000)).Y end)
+      if not ok or type(v) ~= "number" then
+        local n = 0
+        for line in (text .. "\n"):gmatch("(.-)\n") do n += math.max(math.ceil(#line * size * 0.56 / width), 1) end
+        v = n * size * 1.2
       end
-      for _, o in ipairs(gui:GetDescendants()) do
-        if o:IsA("GuiObject") then
-          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
-          local button = o:IsA("TextButton")
-          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
-            local k = key(o.TextColor3)
-            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
-              local b = o.BackgroundColor3
-              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
-              if key(want) ~= k then o.TextColor3 = want end
-            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+      h = math.ceil(v) + 2
+      heightsN += 1
+      if heightsN > 600 then heights, heightsN = {}, 0 end   -- live texts change all the time: do not keep them forever
+      heights[key] = h
+    end
+    return h
+  end
+  local function read(v) if type(v) == "function" then return v() end return v end
+
+  -- ----- a Box is a column of controls. Every control: { root, height(width) -> h, draw(width) } -----
+  local Box = {}
+  Box.__index = Box
+  local function newBox(root, win, pad, gap, lines) return setmetatable({ root = root, win = win, items = {}, pad = pad, gap = gap, lines = lines }, Box) end
+  function Box:add(item)
+    self.items[#self.items + 1] = item
+    if self.lines then
+      item.rule = box(item.root, "line")
+      item.rule.ZIndex = 2
+    end
+    return item
+  end
+  function Box:layout(width)
+    local y, shown = self.pad, 0
+    for _, it in ipairs(self.items) do
+      local on = it.when == nil or it.when() == true
+      put(it.root, "Visible", on)
+      if on then
+        shown += 1
+        if shown > 1 then y += (it.above or self.gap) end
+        local h = it.height(width)
+        place(it.root, 0, y, width, h)
+        if it.rule then
+          put(it.rule, "Visible", shown > 1)
+          place(it.rule, 16, 0, width - 32, 1)
+        end
+        if it.draw then it.draw(width, h) end
+        y += h
+      end
+    end
+    return shown > 0 and y + self.pad or 0
+  end
+  -- a titled card
+  function Box:section(title, o)
+    o = o or {}
+    local root = box(self.root)
+    local head = label(root, 15, "text", true)
+    local note = label(root, 13, "meta")
+    note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
+    local card = box(root, "card", 10)
+    local inner = newBox(card, self.win, 0, 0, true)
+    local cardH = 0
+    self:add({ root = root, when = o.when, above = 18, height = function(w)
+      local top = title and 24 or 0
+      local text = read(o.help) or ""
+      local nh = textHeight(text, 13, w - 8)
+      put(head, "Text", read(title) or "")
+      place(head, 4, 0, w - 8, 20)
+      put(note, "Text", text)
+      place(note, 4, top, w - 8, nh)
+      if nh > 0 then top += nh + 6 end
+      cardH = inner:layout(w)
+      place(card, 0, top, w, cardH)
+      return top + cardH
+    end })
+    return inner
+  end
+  -- label + help on the left; returns what the right side needs
+  local function rowText(root, o, rightW)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    name.TextTruncate = Enum.TextTruncate.AtEnd
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local function height(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - 32 - rightW)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      local h = math.max(hh > 0 and 36 + hh + 8 or 46, 46)
+      local x = o.dot and 38 or 16
+      place(name, x, hh > 0 and 9 or 0, w - 16 - x - rightW, hh > 0 and 22 or h)
+      place(help, x, 32, w - 16 - x - rightW, hh)
+      return h
+    end
+    return height, name
+  end
+  function Box:toggle(o)
+    local root = press(self.root, nil, nil, o.click, self.win.conns)
+    local track = box(root, "track", 13)
+    local knob = box(track, "knob", 10)
+    local dot = o.dot and box(root, nil, 6) or nil
+    if dot then dot.BackgroundTransparency = 0 dot.BackgroundColor3 = o.dot end
+    local height, name = rowText(root, o, 62)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      local on = o.get() == true
+      place(track, w - 62, (h - 26) / 2, 46, 26)
+      paint(track, "BackgroundColor3", on and "accent" or "track")
+      place(knob, on and 23 or 3, 3, 20, 20)
+      paint(name, "TextColor3", on and "text" or "soft")
+      if dot then place(dot, 16, h / 2 - 6, 12, 12) end
+    end })
+  end
+  function Box:value(o)   -- read-only line
+    local root = box(self.root)
+    local height = rowText(root, o, 170)
+    local v = label(root, 16, "text", true, "Right")
+    v.TextTruncate = Enum.TextTruncate.AtEnd
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(v, "Text", tostring(o.get()))
+      place(v, w - 180, 0, 164, h)
+    end })
+  end
+  local KINDS = { primary = { "accent", "onAccent" }, plain = { "field", "text" }, danger = { "danger", "onAccent" }, off = { "field", "meta" } }
+  local function dressButton(b, kind)
+    local k = KINDS[kind] or KINDS.plain
+    paint(b, "BackgroundColor3", k[1])
+    paint(b, "TextColor3", k[2])
+  end
+  function Box:action(o)   -- label + help, small button on the right
+    local bw = o.width or 104
+    local root = box(self.root)
+    local height = rowText(root, o, bw + 12)
+    local b = press(root, "field", 8, o.click, self.win.conns)
+    b.Font, b.TextSize = BOLD, 14
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(b, "Text", read(o.text))
+      dressButton(b, read(o.kind) or "plain")
+      place(b, w - bw - 12, (h - 34) / 2, bw, 34)
+    end })
+  end
+  function Box:buttons(list, o)   -- a row of equal buttons
+    o = o or {}
+    local root, bs = box(self.root), {}
+    for i, d in ipairs(list) do
+      bs[i] = press(root, "field", 8, d.click, self.win.conns)
+      bs[i].Font, bs[i].TextSize = BOLD, o.big and 17 or 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local side, bh = self.lines and 12 or 0, o.big and 46 or 36
+    return self:add({ root = root, when = o.when, height = function() return bh + side * 2 end, draw = function(w)
+      local shown = {}
+      for i, d in ipairs(list) do
+        local on = d.when == nil or d.when() == true
+        put(bs[i], "Visible", on)
+        if on then shown[#shown + 1] = i end
+      end
+      local each = (w - side * 2 - (#shown - 1) * 8) / math.max(#shown, 1)
+      for n, i in ipairs(shown) do
+        put(bs[i], "Text", read(list[i].text))
+        dressButton(bs[i], read(list[i].kind) or "plain")
+        place(bs[i], side + (n - 1) * (each + 8), side, each, bh)
+      end
+    end })
+  end
+  function Box:choice(o)   -- one of several: options = { { key, text }, ... }
+    local root = box(self.root)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local tray, bs = box(root, "field", 8), {}
+    for i, op in ipairs(o.options) do
+      bs[i] = press(tray, "field", 6, function() o.pick(op[1]) end, self.win.conns)
+      bs[i].Font, bs[i].TextSize = REG, 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local cols = o.cols or #o.options
+    local rowsN = math.ceil(#o.options / cols)
+    local side = self.lines and 16 or 0
+    local top = 0
+    return self:add({ root = root, when = o.when, height = function(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - side * 2)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      top = side > 0 and 10 or 0
+      if o.label then place(name, side, top, w - side * 2, 22) top += 26 end
+      if hh > 0 then place(help, side, top, w - side * 2, hh) top += hh + 6 end
+      return top + rowsN * 34 + 6 + (side > 0 and 12 or 0)
+    end, draw = function(w)
+      local tw = w - side * 2
+      place(tray, side, top, tw, rowsN * 34 + 6)
+      local each, now = (tw - 6) / cols, o.get()
+      for i, op in ipairs(o.options) do
+        local on = op[1] == now
+        put(bs[i], "Text", read(op[2]))
+        put(bs[i], "Font", on and BOLD or REG)
+        paint(bs[i], "BackgroundColor3", on and "accent" or "field")
+        paint(bs[i], "TextColor3", on and "onAccent" or "soft")
+        place(bs[i], 3 + ((i - 1) % cols) * each, 3 + math.floor((i - 1) / cols) * 34, each, 34)
+      end
+    end })
+  end
+  -- text the player types. set(text) may return the text to show instead. Read here (panel thread) once typing stops
+  local function editor(parent, o)
+    local t = Instance.new("TextBox")
+    t.BorderSizePixel, t.ClearTextOnFocus, t.Text = 0, false, tostring(o.get and o.get() or "")
+    t.Font, t.TextSize = o.lines and CODE or REG, 15
+    t.PlaceholderText = o.placeholder or ""
+    t.TextTruncate = o.lines and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+    paint(t, "BackgroundColor3", "field")
+    paint(t, "TextColor3", "text")
+    paint(t, "PlaceholderColor3", "meta")
+    t.Parent = parent
+    local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 8) c.Parent = t
+    local p = Instance.new("UIPadding")
+    p.PaddingLeft, p.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+    if o.lines then p.PaddingTop, p.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8) end
+    p.Parent = t
+    local last = t.Text
+    return t, function()
+      if t:IsFocused() then return end
+      if t.Text ~= last then
+        local shown = o.set(t.Text)
+        if shown ~= nil then t.Text = tostring(shown) end
+        last = t.Text
+      elseif o.get then
+        local v = tostring(o.get())
+        if v ~= last and o.follow then t.Text, last = v, v end
+      end
+    end
+  end
+  function Box:field(o)
+    local root, fw = box(self.root), o.width or 110
+    if o.lines then
+      local name, help = label(root, 16, "text"), label(root, 13, "meta")
+      help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+      local t, sync = editor(root, o)
+      t.MultiLine, t.TextXAlignment, t.TextYAlignment = true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+      local top, fh = 0, o.lines * 18 + 16
+      return self:add({ root = root, when = o.when, height = function(w)
+        local text = read(o.help) or ""
+        local hh = textHeight(text, 13, w - 32)
+        put(name, "Text", o.label)
+        put(help, "Text", text)
+        place(name, 16, 10, w - 32, 22)
+        place(help, 16, 34, w - 32, hh)
+        top = 34 + (hh > 0 and hh + 8 or 4)
+        return top + fh + 14
+      end, draw = function(w) place(t, 16, top, w - 32, fh) sync() end })
+    end
+    local height = rowText(root, o, fw + 12)
+    local t, sync = editor(root, o)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      place(t, w - fw - 12, (h - 34) / 2, fw, 34)
+      sync()
+    end })
+  end
+  function Box:note(o)   -- running text
+    local root = box(self.root)
+    local t = label(root, o.size or 14, o.color or "soft")
+    t.TextWrapped, t.TextYAlignment = true, Enum.TextYAlignment.Top
+    if o.code then t.Font, t.TextSize = CODE, 13 end
+    local side = self.lines and 16 or 4
+    return self:add({ root = root, when = function() return (o.when == nil or o.when() == true) and (read(o.text) or "") ~= "" end, height = function(w)
+      local text = read(o.text) or ""
+      local h = textHeight(text, o.code and 13 or o.size or 14, w - side * 2, o.code and CODE or REG)
+      if o.max then h = math.min(h, o.max) end
+      put(t, "Text", text)
+      if type(o.color) == "function" then paint(t, "TextColor3", o.color()) end
+      local v = self.lines and 11 or 0
+      place(t, side, v, w - side * 2, h)
+      return h + v * 2
+    end })
+  end
+  -- list rows from items(): { title, sub, side, dot = palette name / Color3, check = true / false / nil, dim, click, button, buttonKind, onButton, button2, onButton2 }
+  function Box:list(o)
+    local root, pool = box(self.root), {}
+    local shownItems = {}
+    local function make(i)
+      local r = {}
+      r.b = press(root, nil, nil, function() if r.it and r.it.click then r.it.click() end end, self.win.conns)
+      r.rule = box(r.b, "line")
+      r.edge = box(r.b, "track", 6)
+      r.hole = box(r.edge, "card", 5)
+      r.mark = box(r.edge, "onAccent", 2)
+      r.dot = box(r.b, "meta", 5)
+      r.t, r.s = label(r.b, 16, "text"), label(r.b, 13, "meta")
+      r.t.TextTruncate, r.s.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
+      r.g = label(r.b, 14, "soft", false, "Right")
+      r.g.TextTruncate = Enum.TextTruncate.AtEnd
+      r.b1 = press(r.b, "field", 8, function() if r.it and r.it.onButton then r.it.onButton() end end, self.win.conns)
+      r.b2 = press(r.b, "field", 8, function() if r.it and r.it.onButton2 then r.it.onButton2() end end, self.win.conns)
+      for _, x in ipairs({ r.b1, r.b2 }) do x.Font, x.TextSize = BOLD, 14 end
+      pool[i] = r
+      return r
+    end
+    local function rowH(it) return it.sub and it.sub ~= "" and 56 or 46 end
+    return self:add({ root = root, when = o.when, height = function()
+      shownItems = o.items()
+      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
+      local h = 0
+      for _, it in ipairs(shownItems) do h += rowH(it) end
+      return h
+    end, draw = function(w)
+      local y = 0
+      for i = 1, math.max(#shownItems, #pool) do
+        local it, r = shownItems[i], pool[i] or make(i)
+        put(r.b, "Visible", it ~= nil)
+        r.it = it
+        if it then
+          local h, x, right = rowH(it), 16, w - 16
+          place(r.b, 0, y, w, h)
+          put(r.rule, "Visible", i > 1)
+          place(r.rule, 16, 0, w - 32, 1)
+          put(r.edge, "Visible", it.check ~= nil)
+          if it.check ~= nil then
+            place(r.edge, x, h / 2 - 11, 22, 22)
+            paint(r.edge, "BackgroundColor3", it.check and "accent" or "track")
+            put(r.hole, "Visible", not it.check)
+            place(r.hole, 2, 2, 18, 18)
+            put(r.mark, "Visible", it.check)
+            place(r.mark, 7, 7, 8, 8)
+            x += 34
           end
+          put(r.dot, "Visible", it.dot ~= nil)
+          if it.dot then
+            place(r.dot, x, h / 2 - 5, 10, 10)
+            if type(it.dot) == "string" then paint(r.dot, "BackgroundColor3", it.dot)
+            else painted[r.dot] = nil put(r.dot, "BackgroundColor3", it.dot) end
+            x += 20
+          end
+          for n, x1 in ipairs({ r.b1, r.b2 }) do
+            local text = n == 1 and it.button or n == 2 and it.button2 or nil
+            put(x1, "Visible", text ~= nil)
+            if text then
+              put(x1, "Text", text)
+              dressButton(x1, (n == 1 and it.buttonKind or it.button2Kind) or "plain")
+              place(x1, right - 80, h / 2 - 17, 80, 34)
+              right -= 88
+            end
+          end
+          local sideText = it.side or ""
+          local sideW = sideText ~= "" and math.min(#sideText * 8 + 8, w * 0.45) or 0
+          put(r.g, "Text", sideText)
+          paint(r.g, "TextColor3", it.sideColor or "soft")
+          place(r.g, right - sideW, 0, sideW, h)
+          right -= sideW > 0 and sideW + 8 or 0
+          local two = it.sub ~= nil and it.sub ~= ""
+          put(r.t, "Text", it.title)
+          put(r.s, "Text", it.sub or "")
+          paint(r.t, "TextColor3", it.dim and "meta" or "text")
+          place(r.t, x, two and 8 or 0, right - x, two and 22 or h)
+          place(r.s, x, 30, right - x, two and 18 or 0)
+          y += h
         end
       end
-    end) end
-    pcall(function()
-      local room = gui.AbsoluteSize
-      if room.X < 100 or room.Y < 100 then return end
-      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
-      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
-      if s == lastScale then return end
-      lastScale, scaler.Scale = s, s
-      local p = frame.Position
-      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
-      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
-    end)
-    task.wait(drag and 0.03 or 0.25)
+    end })
   end
-end)
-local marks = {}   -- helipad key -> number floating above the helipad
-G.BC_OSPREY = { stop = function()
+  function Box:custom(o)   -- o.build(root, conns) once, o.height(w), o.draw(root, w, h)
+    local root = box(self.root)
+    if o.build then o.build(root, self.win.conns) end
+    return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
+  end
+
+  -- ----- window: header, tabs, scrolling page, footer with the one main action -----
+  -- o: name, title, sub(), order, x, y (0-1 of the screen), w, h, tabs = { { key, text } }, conns, current(), keyFile, blocked, tick(), lock()
+  function U.window(o)
+    local win = { conns = o.conns, visible = true, tab = o.tabs and o.tabs[1][1] or "main", pages = {} }
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = o.name, false, o.order or 60
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local frame = box(gui, "bg", 12)
+    frame.Active, frame.Draggable = true, true
+    win.gui, win.frame = gui, frame
+    local W, H = o.w or 440, o.h or 600
+    local sizeFile = "bc_ui_box_" .. o.name .. ".txt"
+    pcall(function()
+      local a, b = readfile(sizeFile):match("(%d+),(%d+)")
+      if a then W, H = tonumber(a), tonumber(b) end
+    end)
+    local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
+    title.Text = o.title
+    local hide = press(frame, "field", 8, function() win.visible = false end, o.conns)
+    hide.Font, hide.TextSize, hide.Text = BOLD, 14, "Hide"
+    paint(hide, "TextColor3", "text")
+    -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
+    local key = { name = "LeftAlt", listening = false, blockedUntil = 0 }
+    pcall(function()
+      local saved = readfile(o.keyFile):match("%a%w*")
+      if saved and Enum.KeyCode[saved] then key.name = saved end
+    end)
+    local function isKey(code)
+      if key.name == "LeftAlt" or key.name == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+      return code.Name == key.name
+    end
+    local keyBtn = press(frame, "bg", 8, function() key.listening = not key.listening end, o.conns)
+    keyBtn.Font, keyBtn.TextSize = REG, 13
+    paint(keyBtn, "TextColor3", "meta")
+    table.insert(o.conns, UISvc.InputBegan:Connect(function(input)
+      if not o.current() then return end
+      if input.UserInputType ~= Enum.UserInputType.Keyboard then key.downAt = nil return end
+      local code = input.KeyCode
+      if key.listening then
+        if code == Enum.KeyCode.Unknown then return end
+        key.listening, key.downAt = false, nil
+        if code == Enum.KeyCode.Escape then return end
+        if o.blocked and o.blocked[code.Name] then key.blockedUntil = os.clock() + 2 return end
+        key.name = code.Name == "RightAlt" and "LeftAlt" or code.Name
+        pcall(writefile, o.keyFile, key.name)
+      elseif isKey(code) and not UISvc:GetFocusedTextBox() then key.downAt = os.clock()
+      else key.downAt = nil end
+    end))
+    table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- tabs
+    local tabs = {}
+    for i, t in ipairs(o.tabs or {}) do
+      local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
+      b.TextSize = 15
+      tabs[i] = { b = b, bar = box(b, "accent", 2), key = t[1], text = t[2] }
+    end
+    local tabLine = box(frame, "line")
+    function win.page(name)
+      name = name or "main"
+      if win.pages[name] then return win.pages[name].body end
+      local s = Instance.new("ScrollingFrame")
+      s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
+      paint(s, "ScrollBarImageColor3", "track")
+      s.Parent = frame
+      local body = newBox(box(s), win, 0, 12, false)
+      win.pages[name] = { scroll = s, body = body }
+      return body
+    end
+    local footLine, foot = box(frame, "line"), box(frame)
+    win.footer = newBox(foot, win, 0, 10, false)
+    local tab = press(gui, "accent", 8, function() win.visible = true end, o.conns)
+    tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
+    paint(tab, "TextColor3", "onAccent")
+    tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
+    -- resize grip
+    local grip, drag = press(frame, nil, nil, function() end, o.conns), nil
+    grip.Name, grip.ZIndex = "Grip", 50
+    local g1, g2 = box(grip, "track"), box(grip, "track")
+    local function pointer(i, moving)
+      local t = i.UserInputType
+      return t == Enum.UserInputType.Touch or t == (moving and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+    end
+    table.insert(o.conns, grip.InputBegan:Connect(function(i)
+      if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, w = W, h = H } end
+    end))
+    table.insert(o.conns, UISvc.InputChanged:Connect(function(i)
+      if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+    end))
+    table.insert(o.conns, UISvc.InputEnded:Connect(function(i)
+      if drag and pointer(i) then drag.done = true end
+      if i.UserInputType == Enum.UserInputType.Keyboard and key.downAt and isKey(i.KeyCode) and o.current() then
+        if os.clock() - key.downAt <= 0.6 then win.visible = not win.visible end
+        key.downAt = nil
+      end
+    end))
+    local scaler = Instance.new("UIScale")
+    scaler.Parent = frame
+    local placed, zoom, shownTab
+
+    function win.refresh()
+      local want = PAL[G.BC_UI_THEME == "light" and "light" or "dark"]
+      if want ~= U.colors then
+        U.colors = want
+        for obj, props in pairs(painted) do for prop, name in pairs(props) do obj[prop] = want[name] end end
+      end
+      local room = gui.AbsoluteSize
+      local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
+      zoom = math.min(G.BC_UI_ZOOM, (rw - 12) / 340)
+      if drag then
+        W, H = math.floor(drag.w + drag.dx / zoom), math.floor(drag.h + drag.dy / zoom)
+        if drag.done then drag = nil pcall(writefile, sizeFile, W .. "," .. H) end
+      end
+      W, H = math.clamp(W, 340, 900), math.clamp(H, 260, 1200)
+      local w, h = math.min(W, math.floor((rw - 12) / zoom)), math.min(H, math.floor((rh - 12) / zoom))
+      put(scaler, "Scale", zoom)
+      if not placed and room.X > 100 then
+        placed = true
+        frame.Position = UDim2.fromOffset(math.clamp(rw * (o.x or 0.5), 6, math.max(rw - w * zoom - 6, 6)), math.clamp(rh * (o.y or 0.1), 6, math.max(rh - h * zoom - 6, 6)))
+      end
+      put(frame, "Visible", win.visible)
+      if cache[frame].fw ~= w or cache[frame].fh ~= h then cache[frame].fw, cache[frame].fh = w, h frame.Size = UDim2.fromOffset(w, h) end
+      put(tab, "Visible", not win.visible and not UISvc.KeyboardEnabled)
+      if not win.visible then return end
+      local locked = o.lock ~= nil and o.lock() == true
+      place(title, 18, 12, w - 180, 26)
+      place(sub, 18, 38, w - 36, 18)
+      put(sub, "Text", o.sub and o.sub() or "")
+      place(hide, w - 76, 12, 62, 28)
+      place(keyBtn, w - 166, 12, 86, 28)
+      put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
+      local y = 66
+      local n = #tabs
+      for i, t in ipairs(tabs) do
+        put(t.b, "Visible", not locked)
+        local on = t.key == win.tab
+        local tw = (w - 24) / n
+        place(t.b, 12 + (i - 1) * tw, y, tw, 34)
+        put(t.b, "Text", read(t.text))
+        put(t.b, "Font", on and BOLD or REG)
+        paint(t.b, "TextColor3", on and "text" or "meta")
+        put(t.bar, "Visible", on)
+        place(t.bar, 8, 31, tw - 16, 3)
+      end
+      put(tabLine, "Visible", n > 0 and not locked)
+      if n > 0 and not locked then place(tabLine, 0, y + 34, w, 1) y += 35 end
+      local fh = locked and 0 or win.footer:layout(w - 32)
+      put(foot, "Visible", fh > 0)
+      put(footLine, "Visible", fh > 0)
+      local bottom = h
+      if fh > 0 then
+        place(foot, 16, h - fh - 16, w - 32, fh)
+        bottom = h - fh - 28
+        place(footLine, 0, bottom, w, 1)
+      end
+      local active = locked and "lock" or win.tab
+      for name, p in pairs(win.pages) do
+        put(p.scroll, "Visible", name == active)
+        if name == active then
+          place(p.scroll, 0, y, w, math.max(bottom - y, 10))
+          local ch = p.body:layout(w - 32)
+          place(p.body.root, 16, 14, w - 32, ch)
+          if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 30) end
+        end
+      end
+      shownTab = active
+      place(grip, w - 22, h - 22, 22, 22)
+      place(g1, 4, 14, 12, 2)
+      place(g2, 14, 4, 2, 12)
+    end
+    function win.run()   -- the panel loop
+      gui.Parent = GUI_PARENT
+      task.spawn(function()
+        while o.current() and gui.Parent do
+          local ok, err = pcall(function()
+            if o.tick then o.tick() end
+            win.refresh()
+          end)
+          if not ok then
+            pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
+            if win.lastError ~= err then win.lastError = err warn("[BC panel] " .. tostring(err)) end
+          end
+          task.wait(drag and 0.03 or 0.12)
+        end
+        if o.closed then o.closed() end
+      end)
+    end
+    return win
+  end
+  return U
+end)()
+-- ===== end of BC UI KIT =====
+-- ===== panel. The worker writes S, clicks write C and V =====
+local S = { pads = {}, zones = {}, squads = {}, helis = {}, line = "Loading" }
+local V = { run = false, kind = "All", owner = "all", dirty = false, pick = nil, hover = nil }
+local marks = {}   -- helipad key -> name floating above the helipad
+local win
+do
+  local function pitFull()   -- two rare metal pits chosen or already yours
+    local n = 0
+    for _, z in ipairs(S.zones) do if z.kind == "Rare metal" and (ticked(z.key) or z.mine) then n += 1 end end
+    return n >= MAX_PITS
+  end
+  local function locked(z) return z.kind == "Rare metal" and not ticked(z.key) and not z.mine and pitFull() end
+  local function owned(z) return z.mine and "mine" or (z.enemy and "enemy" or "free") end
+  local OWNER_COLOR = { mine = "link", enemy = "bad", free = "meta" }
+  local function ofOwner(z, o) return o == "all" or (o == "chosen" and ticked(z.key)) or owned(z) == o end
+  local function shown(z) return (V.kind == "All" or z.kind == V.kind) and ofOwner(z, V.owner) end
+  local function toggle(z)
+    if ticked(z.key) then C.zones[z.key] = nil elseif not locked(z) then C.zones[z.key] = true end
+    V.dirty = true
+  end
+  local function counts()
+    local pads, zones = 0, 0
+    for _, p in ipairs(S.pads) do local id = C.pads[p.key] if id and id ~= "off" then pads += 1 end end
+    for _, z in ipairs(S.zones) do if ticked(z.key) then zones += 1 end end
+    return pads, zones
+  end
+  local function squadName(id)
+    for _, s in ipairs(S.squads) do if s.id == id then return s.name, s.count end end
+    return id, 0
+  end
+  local function drawMarks()
+    local seen = {}
+    for _, p in ipairs(S.pads) do
+      seen[p.key] = true
+      local m = marks[p.key]
+      if not m or m.Adornee ~= p.model then
+        if m then m:Destroy() end
+        m = Instance.new("BillboardGui")
+        m.Name, m.Adornee, m.AlwaysOnTop, m.Size = "BCOsprey", p.model, true, UDim2.fromOffset(110, 26)
+        m.StudsOffsetWorldSpace = Vector3.new(0, 12, 0)
+        local t = Instance.new("TextLabel")
+        t.Size, t.BackgroundTransparency, t.Font, t.TextSize = UDim2.fromScale(1, 1), 1, Enum.Font.GothamBold, 16
+        t.TextColor3, t.TextStrokeTransparency, t.Text = Color3.new(1, 1, 1), 0.2, "Helipad " .. p.n
+        t.Parent = m
+        m.Parent = GUI_PARENT
+        marks[p.key] = m
+      end
+      m.Enabled = win.visible
+    end
+    for k, m in pairs(marks) do if not seen[k] then m:Destroy() marks[k] = nil end end
+  end
+  win = UI.window({ name = "BCOsprey", title = "Osprey Capture", order = 58, x = 0.01, y = 0.06, w = 460, h = 700, conns = conns, current = current, keyFile = "bc_key_osprey.txt",
+    sub = function() return S.line end,
+    tabs = { { "troops", function() return ("Troops (%d of %d)"):format((counts()), #S.pads) end }, { "zones", function() local _, z = counts() return ("Zones (%d chosen)"):format(z) end } },
+    tick = function()
+      drawMarks()
+      if V.dirty then
+        V.dirty = false
+        pcall(function() writefile(CHOICE_FILE, Http:JSONEncode(C)) end)
+      end
+    end })
+  local p = win.page("troops")
+  local s = p:section("Helipads", { help = "Choose who flies from each helipad. The numbers float above them in the world.", when = function() return V.pick == nil end })
+  s:list({ empty = "No helipad loaded", emptyHelp = "Move the camera close to your city", items = function()
+    local rows = {}
+    if #S.pads > 1 then
+      local all = function() V.pick = "*" end
+      rows[1] = { title = "All helipads", sub = "Give every helipad the same troops", button = "Choose", onButton = all, click = all }
+    end
+    for _, pad in ipairs(S.pads) do
+      local id = C.pads[pad.key]
+      local name, count = squadName(id)
+      local used = id ~= nil and id ~= "off"
+      local pick = function() V.pick = pad.key end
+      rows[#rows + 1] = { title = pad.n .. ".  " .. (used and "2 x " .. name or (id and "Not used" or "No troops chosen")), dim = not used,
+        sub = not used and "Helipad " .. pad.n or ((V.run or pad.busy) and pad.note or ("Ready, %d in Barracks"):format(count)),
+        button = id and "Change" or "Choose", buttonKind = not id and "primary" or "plain", onButton = pick, click = pick }
+    end
+    return rows
+  end })
+  s = p:section(function()
+    for _, pad in ipairs(S.pads) do if pad.key == V.pick then return "Troops for helipad " .. pad.n end end
+    return "Troops for all helipads"
+  end, { help = "Each Osprey takes 2. Empty Barracks are refilled by recruiting.", when = function() return V.pick ~= nil end })
+  s:buttons({ { text = "Back", click = function() V.pick = nil end } })
+  s:list({ items = function()
+    local rows = {}
+    local function choose(id) return function()
+      if V.pick == "*" then for _, pad in ipairs(S.pads) do C.pads[pad.key] = id end elseif V.pick then C.pads[V.pick] = id end
+      V.pick, V.dirty = nil, true
+    end end
+    local now = V.pick and V.pick ~= "*" and C.pads[V.pick] or nil
+    for _, q in ipairs(S.squads) do
+      rows[#rows + 1] = q.locked and { title = q.name, sub = "Research needed: " .. q.locked, dim = true }
+        or { title = q.name, sub = q.count > 0 and q.count .. " in Barracks" or "None ready, recruited when needed", check = now == q.id, click = choose(q.id) }
+    end
+    rows[#rows + 1] = { title = "Do not use", sub = "No Osprey flies from here", check = now == "off", click = choose("off") }
+    return rows
+  end })
+
+  p = win.page("zones")
+  -- the map: zones where they really are, north up. Click a dot to choose the zone; diamonds are your Ospreys
+  local dots, planes, map, caption = {}, {}, nil, nil
+  p:custom({ height = function(w) return math.min(math.floor(w * 0.5), 260) end, build = function(root)
+    map = UI.box(root, "card", 10)
+    map.ClipsDescendants = true
+    caption = UI.label(map, 13, "soft")
+  end, draw = function(_, w, h)
+    UI.place(map, 0, 0, w, h)
+    UI.place(caption, 12, h - 24, w - 24, 18)
+    UI.put(caption, "Text", V.hover and V.hover.label .. ":  " .. tostring(V.hover.status) or S.scan or "Click a dot to choose a zone. A ring means chosen")
+    if #S.zones == 0 then return end
+    local x0, x1, z0, z1 = math.huge, -math.huge, math.huge, -math.huge
+    for _, z in ipairs(S.zones) do x0, x1, z0, z1 = math.min(x0, z.pos.X), math.max(x1, z.pos.X), math.min(z0, z.pos.Z), math.max(z1, z.pos.Z) end
+    local k = math.min((w - 48) / math.max(x1 - x0, 1), (h - 60) / math.max(z1 - z0, 1))
+    local kx = math.min((w - 48) / math.max(x1 - x0, 1), k * 1.8)   -- the panel is wide: stretch a little so dots do not touch
+    local ox = (w - (x1 - x0) * kx) / 2
+    local function at(pos) return ox + (pos.X - x0) * kx, 18 + (pos.Z - z0) * k end
+    for i = 1, math.max(#S.zones, #dots) do
+      local z, d = S.zones[i], dots[i]
+      if not d then
+        d = {}
+        d.b = UI.press(map, "card", 10, function() if d.z then toggle(d.z) end end, conns)
+        d.core = UI.box(d.b, "meta", 6)
+        table.insert(conns, d.b.MouseEnter:Connect(function() V.hover = d.z end))
+        table.insert(conns, d.b.MouseLeave:Connect(function() if V.hover == d.z then V.hover = nil end end))
+        dots[i] = d
+      end
+      UI.put(d.b, "Visible", z ~= nil)
+      d.z = z
+      if z then
+        local x, y = at(z.pos)
+        UI.place(d.b, math.floor(x - 9), math.floor(y - 9), 18, 18)
+        UI.paint(d.b, "BackgroundColor3", ticked(z.key) and "text" or "card")
+        UI.place(d.core, 4, 4, 10, 10)
+        UI.paint(d.core, "BackgroundColor3", OWNER_COLOR[owned(z)])
+        UI.put(d.core, "BackgroundTransparency", shown(z) and 0 or 0.75)
+      end
+    end
+    for i = 1, math.max(#S.helis, #planes) do
+      local pos, d = S.helis[i], planes[i]
+      if not d then
+        d = UI.box(map, "text")
+        d.Rotation, d.ZIndex = 45, 3
+        planes[i] = d
+      end
+      UI.put(d, "Visible", pos ~= nil)
+      if pos then
+        local x, y = at(pos)
+        UI.place(d, math.floor(math.clamp(x, 8, w - 8) - 4), math.floor(math.clamp(y, 8, h - 34) - 4), 8, 8)
+      end
+    end
+  end })
+  local function many(word, o) return function()
+    local c = 0
+    for _, z in ipairs(S.zones) do if (V.kind == "All" or z.kind == V.kind) and ofOwner(z, o) then c += 1 end end
+    return word .. " " .. c
+  end end
+  p:choice({ options = { { "all", many("All", "all") }, { "mine", many("Mine", "mine") }, { "enemy", many("Enemy", "enemy") }, { "free", many("Free", "free") }, { "chosen", many("Chosen", "chosen") } },
+    get = function() return V.owner end, pick = function(k) V.owner = k end })
+  p:choice({ options = { { "All", "All" }, { "Rare metal", "Metal" }, { "Mine", "Ore" }, { "Oil", "Oil" }, { "City", "City" }, { "Other", "Other" } }, get = function() return V.kind end, pick = function(k) V.kind = k end })
+  s = p:section(nil, { help = function() return V.kind == "Rare metal" and "Two pits at most: the second pays half, a third pays nothing." or nil end })
+  s:list({ empty = "No zone matches", emptyHelp = "Change the filters above", items = function()
+    local rows = {}
+    for _, z in ipairs(S.zones) do if shown(z) then
+      local lock = locked(z)
+      local row = { title = z.label, dot = OWNER_COLOR[owned(z)], dim = lock, sub = tostring(z.status) .. (z.gives and ".  " .. z.gives .. " a minute" or ""),
+        side = lock and "Locked" or "", click = function() toggle(z) end }
+      if not lock then row.check = ticked(z.key) end
+      rows[#rows + 1] = row
+    end end
+    return rows
+  end })
+  s:buttons({ { text = "Choose all listed", click = function()
+    local order = {}   -- your own pits first, then the nearest: only two pits fit
+    for _, z in ipairs(S.zones) do if shown(z) then order[#order + 1] = z end end
+    table.sort(order, function(a, b)
+      if a.mine ~= b.mine then return a.mine end
+      return a.dist < b.dist
+    end)
+    for _, z in ipairs(order) do if not locked(z) then C.zones[z.key] = true end end
+    V.dirty = true
+  end }, { text = "Clear all listed", click = function()
+    local keys = {}
+    for _, z in ipairs(S.zones) do if shown(z) then keys[#keys + 1] = z.key end end
+    for _, k in ipairs(keys) do C.zones[k] = nil end
+    V.dirty = true
+  end } })
+  win.footer:buttons({ { text = function()
+    local pads, zones = counts()
+    return V.run and "Stop capture" or (pads == 0 and "Choose troops first" or (zones == 0 and "Choose a zone first" or "Start capture"))
+  end, kind = function()
+    local pads, zones = counts()
+    return V.run and "danger" or (pads > 0 and zones > 0) and "primary" or "off"
+  end, click = function()   -- says what is missing and takes you there
+    local pads, zones = counts()
+    if V.run then V.run = false
+    elseif pads == 0 then win.tab, V.pick = "troops", nil
+    elseif zones == 0 then win.tab, V.pick = "zones", nil
+    else V.run = true end
+  end } }, { big = true })
+end
+local gui = win.gui
+win.run()
+G.BC_OSPREY = { show = function() win.visible = not win.visible end, shown = function() return win.visible end, stop = function()
   alive = false
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   for _, m in pairs(marks) do pcall(function() m:Destroy() end) end
   pcall(function() gui:Destroy() end)
 end }
-
-local function squadName(id)
-  for _, s in ipairs(S.squads) do if s.id == id then return s.name, s.count end end
-  return id, 0
-end
--- list row: owner dot, title, small line, word on the right, and a check for zones
-local ROW_H = 44
-local rows = { pads = {}, zones = {}, pick = {} }
-local function fill(kind, items)   -- items: { title, sub, side, dot, check = nil / true / false, dim, click }
-  local pool = rows[kind]
-  for i = 1, math.max(#items, #pool) do
-    local r, it = pool[i], items[i]
-    if not r then
-      r = { b = button(lists[kind], 0, (i - 1) * ROW_H, IN, ROW_H, GROUND, nil, function() if r and r.click then r.click() end end) }
-      box(r.b, 0, ROW_H - 1, IN, 1, LINE)
-      r.dot = box(r.b, 2, 11, 7, 7, FREE, 4)
-      r.t, r.s = label(r.b, 0, 5, 220, 18, 14, INK, true), label(r.b, 0, 23, IN - 46, 16, 13, SOFT)
-      r.side = label(r.b, 110, 5, IN - 114, 18, 13, SOFT)
-      r.side.TextXAlignment = Enum.TextXAlignment.Right
-      r.edge = box(r.b, IN - 22, 13, 18, 18, EDGE, 4)
-      r.hole = box(r.edge, 1, 1, 16, 16, GROUND, 3)
-      r.tick = box(r.edge, 5, 5, 8, 8, GROUND, 2)
-      pool[i] = r
-    end
-    r.b.Visible, r.click = it ~= nil, it and it.click
-    if it then
-      local x = it.dot and 16 or 2
-      r.t.Position, r.s.Position = UDim2.fromOffset(x, 5), UDim2.fromOffset(x, 23)
-      r.t.Text, r.s.Text, r.side.Text = it.title, it.sub or "", it.side or ""
-      r.t.TextColor3, r.s.TextColor3 = it.dim and META or INK, it.dim and META or SOFT
-      r.dot.Visible, r.dot.BackgroundColor3 = it.dot ~= nil, it.dot or FREE
-      r.edge.Visible, r.edge.BackgroundColor3 = it.check ~= nil, it.check and INK or EDGE
-      r.hole.Visible, r.tick.Visible = not it.check, it.check == true
-    end
-  end
-  lists[kind].CanvasSize = UDim2.fromOffset(0, #items * ROW_H)
-end
-local function padItems()
-  local items = {}
-  if #S.pads > 1 then
-    items[1] = { title = "All helipads", sub = "Give every helipad the same troops", side = "Choose", click = function() V.pick = "*" end }
-  end
-  for _, p in ipairs(S.pads) do
-    local id = C.pads[p.key]
-    local name, count = squadName(id)
-    local used = id ~= nil and id ~= "off"
-    items[#items + 1] = { title = "Helipad " .. p.n, dim = not used, side = used and "2 x " .. name or (id and "Not used" or "Choose troops"),
-      sub = not used and (id and "Skipped" or "No troops chosen") or ((V.run or p.busy) and p.note or ("Ready, %d in Barracks"):format(count)),
-      click = function() V.pick = p.key end }
-  end
-  if #S.pads == 0 then items[1] = { title = "No helipad loaded", sub = "Move the camera close to your city", dim = true } end
-  return items
-end
-local function zoneItems()
-  local items = {}
-  for _, z in ipairs(S.zones) do if shown(z) then
-    local lock = locked(z)
-    items[#items + 1] = { title = z.label, dim = lock, dot = OWNER_COLOR[owned(z)],
-      sub = lock and "A third rare metal pit pays nothing" or z.status .. (z.gives and ".  " .. z.gives .. " a minute" or ""),
-      click = function() toggle(z) end }
-    if lock then items[#items].side = "Locked" else items[#items].check = ticked(z.key) end
-  end end
-  if #items == 0 then items[1] = { title = "No zones here", sub = #S.zones == 0 and "Still looking for zones" or "No zone matches both filters", dim = true } end
-  return items
-end
-local function pickItems()
-  local items = {}
-  local function choose(id) return function()
-    if V.pick == "*" then for _, p in ipairs(S.pads) do C.pads[p.key] = id end elseif V.pick then C.pads[V.pick] = id end
-    V.pick, V.dirty = nil, true
-  end end
-  for _, s in ipairs(S.squads) do
-    if s.locked then items[#items + 1] = { title = s.name, sub = "Research needed: " .. s.locked, side = "Locked", dim = true }
-    else items[#items + 1] = { title = s.name, sub = s.count > 0 and s.count .. " in Barracks" or "None in Barracks, recruited when needed", side = "Choose", click = choose(s.id) } end
-  end
-  items[#items + 1] = { title = "Do not use", sub = "No Osprey will fly from here", side = "Choose", click = choose("off") }
-  return items
-end
--- map: north up, zones where they really are. Click a dot = choose the zone; diamonds = your Ospreys
-local dots, planes = {}, {}
-local function drawMap()
-  local x0, x1, z0, z1 = math.huge, -math.huge, math.huge, -math.huge
-  for _, z in ipairs(S.zones) do
-    x0, x1, z0, z1 = math.min(x0, z.pos.X), math.max(x1, z.pos.X), math.min(z0, z.pos.Z), math.max(z1, z.pos.Z)
-  end
-  local room, pad = MAP - 40, 14
-  local k = room / math.max(x1 - x0, z1 - z0, 1)
-  local ox, oz = (MAP - (x1 - x0) * k) / 2, pad + (room - (z1 - z0) * k) / 2
-  local function at(pos) return ox + (pos.X - x0) * k, oz + (pos.Z - z0) * k end
-  for i = 1, math.max(#S.zones, #dots) do
-    local z, d = S.zones[i], dots[i]
-    if not d then
-      d = { b = button(map, 0, 0, 14, 14, PANEL, 7, function() if d and d.z then toggle(d.z) end end) }
-      d.core = box(d.b, 3, 3, 8, 8, FREE, 4)
-      table.insert(conns, d.b.MouseEnter:Connect(function() V.hover = d.z end))
-      table.insert(conns, d.b.MouseLeave:Connect(function() if V.hover == d.z then V.hover = nil end end))
-      dots[i] = d
-    end
-    d.b.Visible, d.z = z ~= nil, z
-    if z then
-      local x, y = at(z.pos)
-      d.b.Position, d.b.BackgroundColor3 = UDim2.fromOffset(x - 7, y - 7), ticked(z.key) and INK or PANEL   -- white ring = chosen
-      d.core.BackgroundColor3 = OWNER_COLOR[owned(z)]
-      d.b.BackgroundTransparency = ticked(z.key) and 0 or 1
-      d.core.BackgroundTransparency = shown(z) and 0 or 0.75
-    end
-  end
-  for i = 1, math.max(#S.helis, #planes) do
-    local p, d = S.helis[i], planes[i]
-    if not d then
-      d = box(map, 0, 0, 7, 7, INK)
-      d.Rotation, d.ZIndex = 45, 3
-      planes[i] = d
-    end
-    d.Visible = p ~= nil and #S.zones > 0
-    if d.Visible then
-      local x, y = at(p)
-      d.Position = UDim2.fromOffset(math.clamp(x, 6, MAP - 6) - 3, math.clamp(y, 6, MAP - 26) - 3)
-    end
-  end
-  caption.Text = V.hover and V.hover.label or (S.scan or "Ring: chosen")
-end
-local function drawMarks()
-  local seen = {}
-  for _, p in ipairs(S.pads) do
-    seen[p.key] = true
-    local m = marks[p.key]
-    if not m or m.Adornee ~= p.model then
-      if m then m:Destroy() end
-      m = Instance.new("BillboardGui")
-      m.Name, m.Adornee, m.AlwaysOnTop, m.Size = "BCOsprey", p.model, true, UDim2.fromOffset(90, 22)
-      m.StudsOffsetWorldSpace = Vector3.new(0, 12, 0)
-      local t = label(m, 0, 0, 90, 22, 14, rgb(236, 244, 248), true)
-      t.TextStrokeTransparency, t.TextXAlignment, t.Text = 0.3, Enum.TextXAlignment.Center, "Helipad " .. p.n
-      m.Parent = GUI_PARENT
-      marks[p.key] = m
-    end
-    m.Enabled = V.visible
-  end
-  for k, m in pairs(marks) do if not seen[k] then m:Destroy() marks[k] = nil end end
-end
-local function drawZones()
-  local n, total = {}, 0
-  for _, z in ipairs(S.zones) do if V.kind == "All" or z.kind == V.kind then
-    for _, o in ipairs(OWNERS) do if ofOwner(z, o[1]) then n[o[1]] = (n[o[1]] or 0) + 1 end end
-    if shown(z) then total += 1 end
-  end end
-  for o, r in pairs(ownerRows) do
-    r.n.Text, r.n.TextColor3 = tostring(n[o] or 0), n[o] and INK or META
-    r.b.BackgroundColor3 = V.owner == o and RAISED or GROUND
-  end
-  for k, b in pairs(chips) do b.BackgroundColor3, b.TextColor3 = V.kind == k and RAISED or GROUND, V.kind == k and INK or SOFT end
-  listNote.Text = ("%d zone%s listed"):format(total, total == 1 and "" or "s")
-  chooseShown.TextColor3, clearShown.TextColor3 = SOFT, SOFT
-  drawMap()
-  fill("zones", zoneItems())
-end
-local function draw()
-  frame.Visible, open.Visible = V.visible, not V.visible
-  open.Text = V.run and "Osprey: capturing" or "Osprey: stopped"
-  drawMarks()
-  if V.dirty then
-    V.dirty = false
-    pcall(function() writefile(CHOICE_FILE, Http:JSONEncode(C)) end)
-  end
-  if not V.visible then return end
-  local show = V.pick and "pick" or V.tab
-  local pads, zones = counts()
-  for k, l in pairs(lists) do l.Visible = k == show end
-  for _, o in ipairs(zoneOnly) do o.Visible = show == "zones" end
-  pickTitle.Visible, pickBack.Visible = show == "pick", show == "pick"
-  tabs.pads.Text, tabs.zones.Text = ("Troops  %d of %d"):format(pads, #S.pads), ("Zones  %d chosen"):format(zones)
-  for t, b in pairs(tabs) do
-    b.TextColor3, b.Font, underline[t].Visible = V.tab == t and INK or META, V.tab == t and BOLD or REGULAR, V.tab == t
-  end
-  state.Text = S.line
-  if show == "pads" then fill("pads", padItems())
-  elseif show == "zones" then drawZones()
-  else
-    local n
-    for _, p in ipairs(S.pads) do if p.key == V.pick then n = p.n end end
-    pickTitle.Text = n and "Troops for helipad " .. n or "Troops for all helipads"
-    fill("pick", pickItems())
-  end
-  local ready = pads > 0 and zones > 0
-  start.Text = V.run and "Stop capture" or (pads == 0 and "Choose troops first" or (zones == 0 and "Choose a zone first" or "Start capture"))
-  start.BackgroundColor3 = V.run and STOPBG or (ready and GO or RAISED)
-  start.TextColor3 = (V.run or ready) and INK or SOFT
-end
-task.spawn(function()
-  while current() and gui.Parent do
-    local ok, err = pcall(draw)
-    if not ok then warn("[BC osprey panel] " .. tostring(err)) end
-    task.wait(0.15)
-  end
-end)
 
 -- ===== game side =====
 local RS = game:GetService("ReplicatedStorage")

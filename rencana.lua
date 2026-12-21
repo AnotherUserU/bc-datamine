@@ -59,7 +59,7 @@ K.PLAN_FILE = pickFile()
 
 local alive = true
 local conns = {}
-local st = { status = "Memuat...", sel = 1, cmd = nil, busy = false, treeAll = G.BCPlanTreeAll == true, log = {},
+local st = { status = "Loading...", sel = 1, cmd = nil, busy = false, treeAll = G.BCPlanTreeAll == true, log = {},
   reuse = G.BCPlanReuse ~= false }
 local function current() return alive and G.BCRencanaRun == RUN_ID end
 local function flog(msg) pcall(appendfile, K.LOG_FILE, os.date("%Y-%m-%d %H:%M:%S ") .. msg .. "\n") end
@@ -102,252 +102,647 @@ local function countOf(s)
   return n
 end
 
--- ===== panel (dibuat sebelum modul game di-require) =====
-local W = 440
-local C = { bg = Color3.fromRGB(12, 24, 34), btn = Color3.fromRGB(38, 59, 76), sel = Color3.fromRGB(72, 108, 134), text = Color3.fromRGB(236, 244, 248),
-  dim = Color3.fromRGB(164, 185, 199), go = Color3.fromRGB(14, 107, 148), stop = Color3.fromRGB(164, 54, 48) }
-local gui = Instance.new("ScreenGui")
-gui.Name, gui.ResetOnSpawn, gui.ZIndexBehavior = "BCRencana", false, Enum.ZIndexBehavior.Sibling
-local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(W, 120), UDim2.new(0, 40, 0, 120)
-frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-local function label(y, h, size, color)
-  local l = Instance.new("TextLabel")
-  l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(12, y), UDim2.fromOffset(W - 24, h)
-  l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamMedium, size, color or C.text
-  l.TextXAlignment, l.TextYAlignment, l.TextWrapped, l.Text = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true, ""
-  l.Parent = frame
-  return l
-end
-local function button(x, y, w, text, color)
-  local b = Instance.new("TextButton")
-  b.Position, b.Size, b.Text = UDim2.fromOffset(x, y), UDim2.fromOffset(w, 26), text
-  b.BackgroundColor3, b.TextColor3, b.Font, b.TextSize = color or C.btn, C.text, Enum.Font.GothamBold, 12
-  b.BorderSizePixel, b.AutoButtonColor, b.TextWrapped = 0, true, true
-  Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-  b.Parent = frame
-  return b
-end
-local titleLbl = label(9, 18, 14)
-titleLbl.Text, titleLbl.Font = "Rencana kota", Enum.Font.GothamBold
-local closeBtn = button(W - 40, 6, 28, "X")
-local y = 36
-local stageBtns = {}
-for i in ipairs(stages) do
-  stageBtns[i] = button(12, y, W - 24, "")
-  stageBtns[i].TextXAlignment = Enum.TextXAlignment.Left
-  y += 29
-end
-stageBtns[0] = button(12, y, W - 24, "  Semua tahap (lihat saja)")
-stageBtns[0].TextXAlignment = Enum.TextXAlignment.Left
-y += 36
-local bw = (W - 24 - 3 * 6) / 4
-local lihatBtn = button(12, y, bw, "Lihat")
-local hideBtn = button(12 + (bw + 6), y, bw, "Sembunyi")
-local ulangBtn = button(12 + 2 * (bw + 6), y, bw, "Ulang")
-local stopBtn = button(12 + 3 * (bw + 6), y, bw, "Stop", C.stop)
-y += 32
-local half2 = (W - 24 - 6) / 2
-local pasangBtn = button(12, y, half2, "Pasang tahap ini", C.go)
-local allBtn = button(18 + half2, y, half2, "Pasang semua tahap", C.go)
-y += 34
-label(y, 14, 12, C.dim).Text = "Kalau ada yang gagal"
-y += 17
-local failBtn = button(12, y, half2, "Tandai gagal")
-local ignoreBtn = button(18 + half2, y, half2, "Abaikan yang gagal")
-y += 34
-label(y, 14, 12, C.dim).Text = "Membongkar: klik pertama menghitung, klik kedua menghapus"
-y += 17
-local delRoadBtn = button(12, y, half2, "Hapus jalan lama")
-local delOldBtn = button(18 + half2, y, half2, "Hapus bangunan lama")
-y += 30
-local solarBtn = button(12, y, half2, "Hapus solar lama")
-local treesBtn = button(18 + half2, y, half2, "Hapus semua pohon")
-y += 30
-local cleanBtn = button(12, y, half2, "Bersihkan di luar rencana")
-local parkBtn = button(18 + half2, y, half2, "Parkir industri lama")
-y += 34
-label(y, 14, 12, C.dim).Text = "Lainnya"
-y += 17
-local fundBtn = button(12, y, half2, "Upgrade polisi, pemadam")
-local pickBtn = button(18 + half2, y, half2, "Ambil koordinat")
-y += 30
-local treeBtn = button(12, y, half2, "")
-local reuseBtn = button(18 + half2, y, half2, "")
-y += 34
-local statusLbl = label(y, 60, 12)
-y += 62
-local logLbl = label(y, 92, 12, C.dim)
-logLbl.Font = Enum.Font.Code
-frame.Size = UDim2.fromOffset(W, y + 98)
-
-local function clicked(cmd) return function() if current() then st.cmd = cmd end end end
-for i, b in pairs(stageBtns) do
-  table.insert(conns, b.MouseButton1Click:Connect(function() if current() and not st.busy then st.sel = i end end))
-end
-table.insert(conns, lihatBtn.MouseButton1Click:Connect(clicked("lihat")))
-table.insert(conns, hideBtn.MouseButton1Click:Connect(clicked("sembunyi")))
-table.insert(conns, pasangBtn.MouseButton1Click:Connect(clicked("pasang")))
-table.insert(conns, stopBtn.MouseButton1Click:Connect(clicked("stop")))
-table.insert(conns, ulangBtn.MouseButton1Click:Connect(clicked("ulang")))
-table.insert(conns, delRoadBtn.MouseButton1Click:Connect(clicked("hapusjalan")))
-table.insert(conns, delOldBtn.MouseButton1Click:Connect(clicked("hapusbangunan")))
-table.insert(conns, parkBtn.MouseButton1Click:Connect(clicked("parkir")))
-table.insert(conns, failBtn.MouseButton1Click:Connect(clicked("gagal")))
-table.insert(conns, solarBtn.MouseButton1Click:Connect(clicked("hapussolar")))
-table.insert(conns, cleanBtn.MouseButton1Click:Connect(clicked("bersihkan")))
-table.insert(conns, allBtn.MouseButton1Click:Connect(clicked("pasangsemua")))
-table.insert(conns, treesBtn.MouseButton1Click:Connect(clicked("hapuspohon")))
-table.insert(conns, ignoreBtn.MouseButton1Click:Connect(clicked("abaikan")))
-table.insert(conns, fundBtn.MouseButton1Click:Connect(clicked("upgrade")))
--- AMBIL KOORDINAT: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
-table.insert(conns, pickBtn.MouseButton1Click:Connect(function() if current() then st.picking = not st.picking st.pickDirty = true end end))
-table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
-  if current() and st.picking and not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
-    st.pickAt = Vector2.new(input.Position.X, input.Position.Y)
-  end
-end))
-table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() then st.treeAll = not st.treeAll end end))
-table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
-table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
-gui.Parent = GUI_PARENT
-local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
--- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
--- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
-if type(G.BC_UI_SCALE) ~= "number" then
-  local ok, t = pcall(readfile, "bc_ui_scale.txt")
-  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
-end
-if G.BC_UI_THEME == nil then
-  local ok, t = pcall(readfile, "bc_ui_theme.txt")
-  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
-end
-task.spawn(function()
-  local PAIRS = {   -- dark -> light
-    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
-    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
-    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
-    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
-    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+-- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
+-- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
+-- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
+-- Theme and text size are shared by all panels: G.BC_UI_THEME ("dark" / "light"), G.BC_UI_ZOOM (set in BC Main).
+local UI = (function()
+  local U = {}
+  local rgb, V2 = Color3.fromRGB, Vector2.new
+  local UISvc = game:GetService("UserInputService")
+  local PAL = {
+    dark = { bg = rgb(11, 23, 33), card = rgb(20, 37, 50), field = rgb(33, 55, 72), line = rgb(38, 60, 77), text = rgb(238, 245, 249),
+      soft = rgb(182, 201, 214), meta = rgb(146, 169, 184), accent = rgb(22, 118, 164), onAccent = rgb(255, 255, 255), sel = rgb(24, 74, 101),
+      link = rgb(124, 208, 247), danger = rgb(176, 58, 50), track = rgb(70, 97, 117), knob = rgb(255, 255, 255), bad = rgb(255, 146, 136) },
+    light = { bg = rgb(240, 246, 250), card = rgb(255, 255, 255), field = rgb(222, 234, 242), line = rgb(214, 227, 236), text = rgb(10, 32, 46),
+      soft = rgb(50, 74, 90), meta = rgb(82, 104, 119), accent = rgb(14, 107, 148), onAccent = rgb(255, 255, 255), sel = rgb(196, 225, 241),
+      link = rgb(8, 90, 130), danger = rgb(176, 52, 44), track = rgb(150, 173, 188), knob = rgb(255, 255, 255), bad = rgb(180, 38, 32) },
   }
-  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
-  local toLight, toDark = {}, {}
-  for _, p in ipairs(PAIRS) do
-    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
-    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  U.colors = PAL.dark
+  local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
+  if G.BC_UI_THEME == nil then
+    local ok, t = pcall(readfile, "bc_ui_theme.txt")
+    G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
   end
-  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
-  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
-  local scaler = Instance.new("UIScale")
-  scaler.Parent = frame
-  local lastScale, theme, paintAt = nil, "dark", -1
-  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
-  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
-  local own = 1
-  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
-  local drag, input = nil, game:GetService("UserInputService")
-  local grip = Instance.new("TextButton")
-  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
-  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
-  grip.Parent = frame
-  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
-    local b = Instance.new("Frame")
-    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
-    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
-    b.Parent = grip
+  if type(G.BC_UI_ZOOM) ~= "number" then
+    local ok, t = pcall(readfile, "bc_ui_zoom.txt")
+    G.BC_UI_ZOOM = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
   end
-  local function pointer(i, held)
-    local t = i.UserInputType
-    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  -- ----- properties: written only when they change; colours are names from the palette -----
+  local painted, cache = {}, {}
+  local function put(o, prop, v)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c[prop] ~= v then c[prop] = v o[prop] = v end
   end
-  table.insert(conns, grip.InputBegan:Connect(function(i)
-    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
-  end))
-  table.insert(conns, input.InputChanged:Connect(function(i)
-    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
-  end))
-  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
-  while current() do
-    if drag then
-      pcall(function()
-        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
-        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
-        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
-      end)
-    end
-    if os.clock() - paintAt > 0.25 then pcall(function()
-      paintAt = os.clock()
-      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
-      if swap then
-        theme = G.BC_UI_THEME
-        retheme(function(c) return swap[key(c)] or c end)
+  local function paint(o, prop, name)
+    local p = painted[o]
+    if not p then p = {} painted[o] = p end
+    if p[prop] ~= name then p[prop] = name o[prop] = U.colors[name] end
+  end
+  U.put, U.paint = put, paint
+  local function place(o, x, y, w, h)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c.x ~= x or c.y ~= y then c.x, c.y = x, y o.Position = UDim2.fromOffset(x, y) end
+    if c.w ~= w or c.h ~= h then c.w, c.h = w, h o.Size = UDim2.fromOffset(w, h) end
+  end
+  U.place = place
+  local function box(parent, color, radius)
+    local f = Instance.new("Frame")
+    f.BorderSizePixel = 0
+    if color then paint(f, "BackgroundColor3", color) else f.BackgroundTransparency = 1 end
+    f.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = f end
+    return f
+  end
+  local function label(parent, size, color, bold, align)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency, l.Text = 1, ""
+    l.Font, l.TextSize = bold and BOLD or REG, size
+    l.TextXAlignment = Enum.TextXAlignment[align or "Left"]
+    paint(l, "TextColor3", color)
+    l.Parent = parent
+    return l
+  end
+  local function press(parent, color, radius, onClick, conns)
+    local b = Instance.new("TextButton")
+    b.BorderSizePixel, b.Text, b.AutoButtonColor = 0, "", false
+    if color then paint(b, "BackgroundColor3", color) else b.BackgroundTransparency = 1 end
+    b.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = b end
+    local last = -1
+    table.insert(conns, b.MouseButton1Click:Connect(function()
+      if os.clock() - last < 0.2 then return end
+      last = os.clock()
+      onClick()
+    end))
+    return b
+  end
+  U.box, U.label, U.press = box, label, press
+  -- ----- text height -----
+  local TextSvc = game:GetService("TextService")
+  local heights, heightsN = {}, 0
+  local function textHeight(text, size, width, font)
+    if text == "" then return 0 end
+    local key = size .. "|" .. math.floor(width) .. "|" .. text
+    local h = heights[key]
+    if not h then
+      local ok, v = pcall(function() return TextSvc:GetTextSize(text, size, font or REG, V2(math.max(width, 20), 5000)).Y end)
+      if not ok or type(v) ~= "number" then
+        local n = 0
+        for line in (text .. "\n"):gmatch("(.-)\n") do n += math.max(math.ceil(#line * size * 0.56 / width), 1) end
+        v = n * size * 1.2
       end
-      for _, o in ipairs(gui:GetDescendants()) do
-        if o:IsA("GuiObject") then
-          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
-          local button = o:IsA("TextButton")
-          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
-            local k = key(o.TextColor3)
-            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
-              local b = o.BackgroundColor3
-              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
-              if key(want) ~= k then o.TextColor3 = want end
-            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+      h = math.ceil(v) + 2
+      heightsN += 1
+      if heightsN > 600 then heights, heightsN = {}, 0 end   -- live texts change all the time: do not keep them forever
+      heights[key] = h
+    end
+    return h
+  end
+  local function read(v) if type(v) == "function" then return v() end return v end
+
+  -- ----- a Box is a column of controls. Every control: { root, height(width) -> h, draw(width) } -----
+  local Box = {}
+  Box.__index = Box
+  local function newBox(root, win, pad, gap, lines) return setmetatable({ root = root, win = win, items = {}, pad = pad, gap = gap, lines = lines }, Box) end
+  function Box:add(item)
+    self.items[#self.items + 1] = item
+    if self.lines then
+      item.rule = box(item.root, "line")
+      item.rule.ZIndex = 2
+    end
+    return item
+  end
+  function Box:layout(width)
+    local y, shown = self.pad, 0
+    for _, it in ipairs(self.items) do
+      local on = it.when == nil or it.when() == true
+      put(it.root, "Visible", on)
+      if on then
+        shown += 1
+        if shown > 1 then y += (it.above or self.gap) end
+        local h = it.height(width)
+        place(it.root, 0, y, width, h)
+        if it.rule then
+          put(it.rule, "Visible", shown > 1)
+          place(it.rule, 16, 0, width - 32, 1)
+        end
+        if it.draw then it.draw(width, h) end
+        y += h
+      end
+    end
+    return shown > 0 and y + self.pad or 0
+  end
+  -- a titled card
+  function Box:section(title, o)
+    o = o or {}
+    local root = box(self.root)
+    local head = label(root, 15, "text", true)
+    local note = label(root, 13, "meta")
+    note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
+    local card = box(root, "card", 10)
+    local inner = newBox(card, self.win, 0, 0, true)
+    local cardH = 0
+    self:add({ root = root, when = o.when, above = 18, height = function(w)
+      local top = title and 24 or 0
+      local text = read(o.help) or ""
+      local nh = textHeight(text, 13, w - 8)
+      put(head, "Text", read(title) or "")
+      place(head, 4, 0, w - 8, 20)
+      put(note, "Text", text)
+      place(note, 4, top, w - 8, nh)
+      if nh > 0 then top += nh + 6 end
+      cardH = inner:layout(w)
+      place(card, 0, top, w, cardH)
+      return top + cardH
+    end })
+    return inner
+  end
+  -- label + help on the left; returns what the right side needs
+  local function rowText(root, o, rightW)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    name.TextTruncate = Enum.TextTruncate.AtEnd
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local function height(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - 32 - rightW)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      local h = math.max(hh > 0 and 36 + hh + 8 or 46, 46)
+      local x = o.dot and 38 or 16
+      place(name, x, hh > 0 and 9 or 0, w - 16 - x - rightW, hh > 0 and 22 or h)
+      place(help, x, 32, w - 16 - x - rightW, hh)
+      return h
+    end
+    return height, name
+  end
+  function Box:toggle(o)
+    local root = press(self.root, nil, nil, o.click, self.win.conns)
+    local track = box(root, "track", 13)
+    local knob = box(track, "knob", 10)
+    local dot = o.dot and box(root, nil, 6) or nil
+    if dot then dot.BackgroundTransparency = 0 dot.BackgroundColor3 = o.dot end
+    local height, name = rowText(root, o, 62)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      local on = o.get() == true
+      place(track, w - 62, (h - 26) / 2, 46, 26)
+      paint(track, "BackgroundColor3", on and "accent" or "track")
+      place(knob, on and 23 or 3, 3, 20, 20)
+      paint(name, "TextColor3", on and "text" or "soft")
+      if dot then place(dot, 16, h / 2 - 6, 12, 12) end
+    end })
+  end
+  function Box:value(o)   -- read-only line
+    local root = box(self.root)
+    local height = rowText(root, o, 170)
+    local v = label(root, 16, "text", true, "Right")
+    v.TextTruncate = Enum.TextTruncate.AtEnd
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(v, "Text", tostring(o.get()))
+      place(v, w - 180, 0, 164, h)
+    end })
+  end
+  local KINDS = { primary = { "accent", "onAccent" }, plain = { "field", "text" }, danger = { "danger", "onAccent" }, off = { "field", "meta" } }
+  local function dressButton(b, kind)
+    local k = KINDS[kind] or KINDS.plain
+    paint(b, "BackgroundColor3", k[1])
+    paint(b, "TextColor3", k[2])
+  end
+  function Box:action(o)   -- label + help, small button on the right
+    local bw = o.width or 104
+    local root = box(self.root)
+    local height = rowText(root, o, bw + 12)
+    local b = press(root, "field", 8, o.click, self.win.conns)
+    b.Font, b.TextSize = BOLD, 14
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(b, "Text", read(o.text))
+      dressButton(b, read(o.kind) or "plain")
+      place(b, w - bw - 12, (h - 34) / 2, bw, 34)
+    end })
+  end
+  function Box:buttons(list, o)   -- a row of equal buttons
+    o = o or {}
+    local root, bs = box(self.root), {}
+    for i, d in ipairs(list) do
+      bs[i] = press(root, "field", 8, d.click, self.win.conns)
+      bs[i].Font, bs[i].TextSize = BOLD, o.big and 17 or 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local side, bh = self.lines and 12 or 0, o.big and 46 or 36
+    return self:add({ root = root, when = o.when, height = function() return bh + side * 2 end, draw = function(w)
+      local shown = {}
+      for i, d in ipairs(list) do
+        local on = d.when == nil or d.when() == true
+        put(bs[i], "Visible", on)
+        if on then shown[#shown + 1] = i end
+      end
+      local each = (w - side * 2 - (#shown - 1) * 8) / math.max(#shown, 1)
+      for n, i in ipairs(shown) do
+        put(bs[i], "Text", read(list[i].text))
+        dressButton(bs[i], read(list[i].kind) or "plain")
+        place(bs[i], side + (n - 1) * (each + 8), side, each, bh)
+      end
+    end })
+  end
+  function Box:choice(o)   -- one of several: options = { { key, text }, ... }
+    local root = box(self.root)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local tray, bs = box(root, "field", 8), {}
+    for i, op in ipairs(o.options) do
+      bs[i] = press(tray, "field", 6, function() o.pick(op[1]) end, self.win.conns)
+      bs[i].Font, bs[i].TextSize = REG, 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local cols = o.cols or #o.options
+    local rowsN = math.ceil(#o.options / cols)
+    local side = self.lines and 16 or 0
+    local top = 0
+    return self:add({ root = root, when = o.when, height = function(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - side * 2)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      top = side > 0 and 10 or 0
+      if o.label then place(name, side, top, w - side * 2, 22) top += 26 end
+      if hh > 0 then place(help, side, top, w - side * 2, hh) top += hh + 6 end
+      return top + rowsN * 34 + 6 + (side > 0 and 12 or 0)
+    end, draw = function(w)
+      local tw = w - side * 2
+      place(tray, side, top, tw, rowsN * 34 + 6)
+      local each, now = (tw - 6) / cols, o.get()
+      for i, op in ipairs(o.options) do
+        local on = op[1] == now
+        put(bs[i], "Text", read(op[2]))
+        put(bs[i], "Font", on and BOLD or REG)
+        paint(bs[i], "BackgroundColor3", on and "accent" or "field")
+        paint(bs[i], "TextColor3", on and "onAccent" or "soft")
+        place(bs[i], 3 + ((i - 1) % cols) * each, 3 + math.floor((i - 1) / cols) * 34, each, 34)
+      end
+    end })
+  end
+  -- text the player types. set(text) may return the text to show instead. Read here (panel thread) once typing stops
+  local function editor(parent, o)
+    local t = Instance.new("TextBox")
+    t.BorderSizePixel, t.ClearTextOnFocus, t.Text = 0, false, tostring(o.get and o.get() or "")
+    t.Font, t.TextSize = o.lines and CODE or REG, 15
+    t.PlaceholderText = o.placeholder or ""
+    t.TextTruncate = o.lines and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+    paint(t, "BackgroundColor3", "field")
+    paint(t, "TextColor3", "text")
+    paint(t, "PlaceholderColor3", "meta")
+    t.Parent = parent
+    local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 8) c.Parent = t
+    local p = Instance.new("UIPadding")
+    p.PaddingLeft, p.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+    if o.lines then p.PaddingTop, p.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8) end
+    p.Parent = t
+    local last = t.Text
+    return t, function()
+      if t:IsFocused() then return end
+      if t.Text ~= last then
+        local shown = o.set(t.Text)
+        if shown ~= nil then t.Text = tostring(shown) end
+        last = t.Text
+      elseif o.get then
+        local v = tostring(o.get())
+        if v ~= last and o.follow then t.Text, last = v, v end
+      end
+    end
+  end
+  function Box:field(o)
+    local root, fw = box(self.root), o.width or 110
+    if o.lines then
+      local name, help = label(root, 16, "text"), label(root, 13, "meta")
+      help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+      local t, sync = editor(root, o)
+      t.MultiLine, t.TextXAlignment, t.TextYAlignment = true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+      local top, fh = 0, o.lines * 18 + 16
+      return self:add({ root = root, when = o.when, height = function(w)
+        local text = read(o.help) or ""
+        local hh = textHeight(text, 13, w - 32)
+        put(name, "Text", o.label)
+        put(help, "Text", text)
+        place(name, 16, 10, w - 32, 22)
+        place(help, 16, 34, w - 32, hh)
+        top = 34 + (hh > 0 and hh + 8 or 4)
+        return top + fh + 14
+      end, draw = function(w) place(t, 16, top, w - 32, fh) sync() end })
+    end
+    local height = rowText(root, o, fw + 12)
+    local t, sync = editor(root, o)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      place(t, w - fw - 12, (h - 34) / 2, fw, 34)
+      sync()
+    end })
+  end
+  function Box:note(o)   -- running text
+    local root = box(self.root)
+    local t = label(root, o.size or 14, o.color or "soft")
+    t.TextWrapped, t.TextYAlignment = true, Enum.TextYAlignment.Top
+    if o.code then t.Font, t.TextSize = CODE, 13 end
+    local side = self.lines and 16 or 4
+    return self:add({ root = root, when = function() return (o.when == nil or o.when() == true) and (read(o.text) or "") ~= "" end, height = function(w)
+      local text = read(o.text) or ""
+      local h = textHeight(text, o.code and 13 or o.size or 14, w - side * 2, o.code and CODE or REG)
+      if o.max then h = math.min(h, o.max) end
+      put(t, "Text", text)
+      if type(o.color) == "function" then paint(t, "TextColor3", o.color()) end
+      local v = self.lines and 11 or 0
+      place(t, side, v, w - side * 2, h)
+      return h + v * 2
+    end })
+  end
+  -- list rows from items(): { title, sub, side, dot = palette name / Color3, check = true / false / nil, dim, click, button, buttonKind, onButton, button2, onButton2 }
+  function Box:list(o)
+    local root, pool = box(self.root), {}
+    local shownItems = {}
+    local function make(i)
+      local r = {}
+      r.b = press(root, nil, nil, function() if r.it and r.it.click then r.it.click() end end, self.win.conns)
+      r.rule = box(r.b, "line")
+      r.edge = box(r.b, "track", 6)
+      r.hole = box(r.edge, "card", 5)
+      r.mark = box(r.edge, "onAccent", 2)
+      r.dot = box(r.b, "meta", 5)
+      r.t, r.s = label(r.b, 16, "text"), label(r.b, 13, "meta")
+      r.t.TextTruncate, r.s.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
+      r.g = label(r.b, 14, "soft", false, "Right")
+      r.g.TextTruncate = Enum.TextTruncate.AtEnd
+      r.b1 = press(r.b, "field", 8, function() if r.it and r.it.onButton then r.it.onButton() end end, self.win.conns)
+      r.b2 = press(r.b, "field", 8, function() if r.it and r.it.onButton2 then r.it.onButton2() end end, self.win.conns)
+      for _, x in ipairs({ r.b1, r.b2 }) do x.Font, x.TextSize = BOLD, 14 end
+      pool[i] = r
+      return r
+    end
+    local function rowH(it) return it.sub and it.sub ~= "" and 56 or 46 end
+    return self:add({ root = root, when = o.when, height = function()
+      shownItems = o.items()
+      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
+      local h = 0
+      for _, it in ipairs(shownItems) do h += rowH(it) end
+      return h
+    end, draw = function(w)
+      local y = 0
+      for i = 1, math.max(#shownItems, #pool) do
+        local it, r = shownItems[i], pool[i] or make(i)
+        put(r.b, "Visible", it ~= nil)
+        r.it = it
+        if it then
+          local h, x, right = rowH(it), 16, w - 16
+          place(r.b, 0, y, w, h)
+          put(r.rule, "Visible", i > 1)
+          place(r.rule, 16, 0, w - 32, 1)
+          put(r.edge, "Visible", it.check ~= nil)
+          if it.check ~= nil then
+            place(r.edge, x, h / 2 - 11, 22, 22)
+            paint(r.edge, "BackgroundColor3", it.check and "accent" or "track")
+            put(r.hole, "Visible", not it.check)
+            place(r.hole, 2, 2, 18, 18)
+            put(r.mark, "Visible", it.check)
+            place(r.mark, 7, 7, 8, 8)
+            x += 34
           end
+          put(r.dot, "Visible", it.dot ~= nil)
+          if it.dot then
+            place(r.dot, x, h / 2 - 5, 10, 10)
+            if type(it.dot) == "string" then paint(r.dot, "BackgroundColor3", it.dot)
+            else painted[r.dot] = nil put(r.dot, "BackgroundColor3", it.dot) end
+            x += 20
+          end
+          for n, x1 in ipairs({ r.b1, r.b2 }) do
+            local text = n == 1 and it.button or n == 2 and it.button2 or nil
+            put(x1, "Visible", text ~= nil)
+            if text then
+              put(x1, "Text", text)
+              dressButton(x1, (n == 1 and it.buttonKind or it.button2Kind) or "plain")
+              place(x1, right - 80, h / 2 - 17, 80, 34)
+              right -= 88
+            end
+          end
+          local sideText = it.side or ""
+          local sideW = sideText ~= "" and math.min(#sideText * 8 + 8, w * 0.45) or 0
+          put(r.g, "Text", sideText)
+          paint(r.g, "TextColor3", it.sideColor or "soft")
+          place(r.g, right - sideW, 0, sideW, h)
+          right -= sideW > 0 and sideW + 8 or 0
+          local two = it.sub ~= nil and it.sub ~= ""
+          put(r.t, "Text", it.title)
+          put(r.s, "Text", it.sub or "")
+          paint(r.t, "TextColor3", it.dim and "meta" or "text")
+          place(r.t, x, two and 8 or 0, right - x, two and 22 or h)
+          place(r.s, x, 30, right - x, two and 18 or 0)
+          y += h
         end
       end
-    end) end
-    pcall(function()
-      local room = gui.AbsoluteSize
-      if room.X < 100 or room.Y < 100 then return end
-      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
-      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
-      if s == lastScale then return end
-      lastScale, scaler.Scale = s, s
-      local p = frame.Position
-      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
-      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
-    end)
-    task.wait(drag and 0.03 or 0.25)
+    end })
   end
-end)
+  function Box:custom(o)   -- o.build(root, conns) once, o.height(w), o.draw(root, w, h)
+    local root = box(self.root)
+    if o.build then o.build(root, self.win.conns) end
+    return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
+  end
 
-local function stopAll()
-  alive = false
-  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-  pcall(function() gui:Destroy() end)
-end
-G.BC_RENCANA = { stop = stopAll }
--- diagnosa pemadam & polisi ikut jalan (read only, log bc_dispatch_log.txt; auto-reload sesudah rejoin)
-if not G.BC_DISPATCHPROBE then
-  task.spawn(function()
-    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/dispatchprobe.lua"))() end)
-  end)
-end
-
--- panel loop: only reads st
-task.spawn(function()
-  while current() and gui.Parent do
-    for i, b in pairs(stageBtns) do
-      if i == 0 then
-        b.BackgroundColor3 = st.sel == 0 and C.sel or C.btn
-      else
-        local s = stages[i]
-        local total, done = countOf(s), doneOf(i)
-        b.Text = ("  %d. %s   %d bangunan, %s jalan, $%s, terkirim %d"):format(i, tostring(s.name), total,
-          tostring(s.roads or "?"), tostring(s.cost or "?"), math.min(done, total))
-        b.BackgroundColor3 = st.sel == i and C.sel or C.btn
-      end
+  -- ----- window: header, tabs, scrolling page, footer with the one main action -----
+  -- o: name, title, sub(), order, x, y (0-1 of the screen), w, h, tabs = { { key, text } }, conns, current(), keyFile, blocked, tick(), lock()
+  function U.window(o)
+    local win = { conns = o.conns, visible = true, tab = o.tabs and o.tabs[1][1] or "main", pages = {} }
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = o.name, false, o.order or 60
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local frame = box(gui, "bg", 12)
+    frame.Active, frame.Draggable = true, true
+    win.gui, win.frame = gui, frame
+    local W, H = o.w or 440, o.h or 600
+    local sizeFile = "bc_ui_box_" .. o.name .. ".txt"
+    pcall(function()
+      local a, b = readfile(sizeFile):match("(%d+),(%d+)")
+      if a then W, H = tonumber(a), tonumber(b) end
+    end)
+    local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
+    title.Text = o.title
+    local hide = press(frame, "field", 8, function() win.visible = false end, o.conns)
+    hide.Font, hide.TextSize, hide.Text = BOLD, 14, "Hide"
+    paint(hide, "TextColor3", "text")
+    -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
+    local key = { name = "LeftAlt", listening = false, blockedUntil = 0 }
+    pcall(function()
+      local saved = readfile(o.keyFile):match("%a%w*")
+      if saved and Enum.KeyCode[saved] then key.name = saved end
+    end)
+    local function isKey(code)
+      if key.name == "LeftAlt" or key.name == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+      return code.Name == key.name
     end
-    treeBtn.Text = st.treeAll and "Lihat pohon: semua" or "Lihat pohon: sebagian"
-    reuseBtn.Text = st.reuse and "Bangunan lama: dipindah" or "Bangunan lama: tak dipakai"
-    statusLbl.Text = st.status
-    pickBtn.Text = st.picking and "Klik tanah di peta" or "Ambil koordinat"
-    pickBtn.BackgroundColor3 = st.picking and C.sel or C.btn
-    logLbl.Text = table.concat(st.log, "\n")
-    -- name tags over the red boxes: queued by the worker (it may not make GUI), made here
+    local keyBtn = press(frame, "bg", 8, function() key.listening = not key.listening end, o.conns)
+    keyBtn.Font, keyBtn.TextSize = REG, 13
+    paint(keyBtn, "TextColor3", "meta")
+    table.insert(o.conns, UISvc.InputBegan:Connect(function(input)
+      if not o.current() then return end
+      if input.UserInputType ~= Enum.UserInputType.Keyboard then key.downAt = nil return end
+      local code = input.KeyCode
+      if key.listening then
+        if code == Enum.KeyCode.Unknown then return end
+        key.listening, key.downAt = false, nil
+        if code == Enum.KeyCode.Escape then return end
+        if o.blocked and o.blocked[code.Name] then key.blockedUntil = os.clock() + 2 return end
+        key.name = code.Name == "RightAlt" and "LeftAlt" or code.Name
+        pcall(writefile, o.keyFile, key.name)
+      elseif isKey(code) and not UISvc:GetFocusedTextBox() then key.downAt = os.clock()
+      else key.downAt = nil end
+    end))
+    table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- tabs
+    local tabs = {}
+    for i, t in ipairs(o.tabs or {}) do
+      local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
+      b.TextSize = 15
+      tabs[i] = { b = b, bar = box(b, "accent", 2), key = t[1], text = t[2] }
+    end
+    local tabLine = box(frame, "line")
+    function win.page(name)
+      name = name or "main"
+      if win.pages[name] then return win.pages[name].body end
+      local s = Instance.new("ScrollingFrame")
+      s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
+      paint(s, "ScrollBarImageColor3", "track")
+      s.Parent = frame
+      local body = newBox(box(s), win, 0, 12, false)
+      win.pages[name] = { scroll = s, body = body }
+      return body
+    end
+    local footLine, foot = box(frame, "line"), box(frame)
+    win.footer = newBox(foot, win, 0, 10, false)
+    local tab = press(gui, "accent", 8, function() win.visible = true end, o.conns)
+    tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
+    paint(tab, "TextColor3", "onAccent")
+    tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
+    -- resize grip
+    local grip, drag = press(frame, nil, nil, function() end, o.conns), nil
+    grip.Name, grip.ZIndex = "Grip", 50
+    local g1, g2 = box(grip, "track"), box(grip, "track")
+    local function pointer(i, moving)
+      local t = i.UserInputType
+      return t == Enum.UserInputType.Touch or t == (moving and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+    end
+    table.insert(o.conns, grip.InputBegan:Connect(function(i)
+      if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, w = W, h = H } end
+    end))
+    table.insert(o.conns, UISvc.InputChanged:Connect(function(i)
+      if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+    end))
+    table.insert(o.conns, UISvc.InputEnded:Connect(function(i)
+      if drag and pointer(i) then drag.done = true end
+      if i.UserInputType == Enum.UserInputType.Keyboard and key.downAt and isKey(i.KeyCode) and o.current() then
+        if os.clock() - key.downAt <= 0.6 then win.visible = not win.visible end
+        key.downAt = nil
+      end
+    end))
+    local scaler = Instance.new("UIScale")
+    scaler.Parent = frame
+    local placed, zoom, shownTab
+
+    function win.refresh()
+      local want = PAL[G.BC_UI_THEME == "light" and "light" or "dark"]
+      if want ~= U.colors then
+        U.colors = want
+        for obj, props in pairs(painted) do for prop, name in pairs(props) do obj[prop] = want[name] end end
+      end
+      local room = gui.AbsoluteSize
+      local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
+      zoom = math.min(G.BC_UI_ZOOM, (rw - 12) / 340)
+      if drag then
+        W, H = math.floor(drag.w + drag.dx / zoom), math.floor(drag.h + drag.dy / zoom)
+        if drag.done then drag = nil pcall(writefile, sizeFile, W .. "," .. H) end
+      end
+      W, H = math.clamp(W, 340, 900), math.clamp(H, 260, 1200)
+      local w, h = math.min(W, math.floor((rw - 12) / zoom)), math.min(H, math.floor((rh - 12) / zoom))
+      put(scaler, "Scale", zoom)
+      if not placed and room.X > 100 then
+        placed = true
+        frame.Position = UDim2.fromOffset(math.clamp(rw * (o.x or 0.5), 6, math.max(rw - w * zoom - 6, 6)), math.clamp(rh * (o.y or 0.1), 6, math.max(rh - h * zoom - 6, 6)))
+      end
+      put(frame, "Visible", win.visible)
+      if cache[frame].fw ~= w or cache[frame].fh ~= h then cache[frame].fw, cache[frame].fh = w, h frame.Size = UDim2.fromOffset(w, h) end
+      put(tab, "Visible", not win.visible and not UISvc.KeyboardEnabled)
+      if not win.visible then return end
+      local locked = o.lock ~= nil and o.lock() == true
+      place(title, 18, 12, w - 180, 26)
+      place(sub, 18, 38, w - 36, 18)
+      put(sub, "Text", o.sub and o.sub() or "")
+      place(hide, w - 76, 12, 62, 28)
+      place(keyBtn, w - 166, 12, 86, 28)
+      put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
+      local y = 66
+      local n = #tabs
+      for i, t in ipairs(tabs) do
+        put(t.b, "Visible", not locked)
+        local on = t.key == win.tab
+        local tw = (w - 24) / n
+        place(t.b, 12 + (i - 1) * tw, y, tw, 34)
+        put(t.b, "Text", read(t.text))
+        put(t.b, "Font", on and BOLD or REG)
+        paint(t.b, "TextColor3", on and "text" or "meta")
+        put(t.bar, "Visible", on)
+        place(t.bar, 8, 31, tw - 16, 3)
+      end
+      put(tabLine, "Visible", n > 0 and not locked)
+      if n > 0 and not locked then place(tabLine, 0, y + 34, w, 1) y += 35 end
+      local fh = locked and 0 or win.footer:layout(w - 32)
+      put(foot, "Visible", fh > 0)
+      put(footLine, "Visible", fh > 0)
+      local bottom = h
+      if fh > 0 then
+        place(foot, 16, h - fh - 16, w - 32, fh)
+        bottom = h - fh - 28
+        place(footLine, 0, bottom, w, 1)
+      end
+      local active = locked and "lock" or win.tab
+      for name, p in pairs(win.pages) do
+        put(p.scroll, "Visible", name == active)
+        if name == active then
+          place(p.scroll, 0, y, w, math.max(bottom - y, 10))
+          local ch = p.body:layout(w - 32)
+          place(p.body.root, 16, 14, w - 32, ch)
+          if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 30) end
+        end
+      end
+      shownTab = active
+      place(grip, w - 22, h - 22, 22, 22)
+      place(g1, 4, 14, 12, 2)
+      place(g2, 14, 4, 2, 12)
+    end
+    function win.run()   -- the panel loop
+      gui.Parent = GUI_PARENT
+      task.spawn(function()
+        while o.current() and gui.Parent do
+          local ok, err = pcall(function()
+            if o.tick then o.tick() end
+            win.refresh()
+          end)
+          if not ok then
+            pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
+            if win.lastError ~= err then win.lastError = err warn("[BC panel] " .. tostring(err)) end
+          end
+          task.wait(drag and 0.03 or 0.12)
+        end
+        if o.closed then o.closed() end
+      end)
+    end
+    return win
+  end
+  return U
+end)()
+-- ===== end of BC UI KIT =====
+-- ===== panel (made before any game module is required) =====
+local win
+win = UI.window({ name = "BCRencana", title = "City Plan", order = 58, x = 0.03, y = 0.08, w = 460, h = 660, conns = conns, current = current, keyFile = "bc_key_rencana.txt",
+  tabs = { { "build", "Build" }, { "fix", "Fix" }, { "clean", "Clean up" }, { "tools", "Tools" } },
+  sub = function() return st.busy and "Working..." or stages[st.sel] and "Chosen: " .. tostring(stages[st.sel].name) or "All stages" end,
+  tick = function()   -- name tags over the red boxes: queued by the worker (it may not make GUI), made here
     local q = st.labelQueue
     if q and #q > 0 then
       for _ = 1, math.min(#q, 150) do
@@ -364,9 +759,78 @@ task.spawn(function()
         end
       end
     end
-    task.wait(0.25)
+  end })
+do
+  local function cmd(name) return function() if current() then st.cmd = name end end end
+  local idle = function(kind) return function() return st.busy and "off" or kind end end
+  local p = win.page("build")
+  local s = p:section("Stage", { help = "Build them in this order. Finished parts are skipped." })
+  s:list({ empty = "The plan file was not found", items = function()
+    local rows = {}
+    for i, t in ipairs(stages) do
+      local total, done = countOf(t), doneOf(i)
+      rows[#rows + 1] = { title = i .. ". " .. tostring(t.name), sub = ("%d buildings, %s roads, $%s"):format(total, tostring(t.roads or "?"), tostring(t.cost or "?")),
+        side = done >= total and total > 0 and "Sent" or done > 0 and ("%d%%"):format(done / total * 100) or "", check = st.sel == i, click = function() if not st.busy then st.sel = i end end }
+    end
+    if #stages > 1 then rows[#rows + 1] = { title = "All stages", sub = "Preview only", check = st.sel == 0, click = function() if not st.busy then st.sel = 0 end end } end
+    return rows
+  end })
+  s = p:section("Preview")
+  s:buttons({ { text = "Show in the world", kind = idle("plain"), click = cmd("lihat") }, { text = "Hide", click = cmd("sembunyi") } })
+  s:toggle({ label = "Show every tree", help = "Off shows only some trees, which is lighter", get = function() return st.treeAll end, click = function() st.treeAll = not st.treeAll end })
+  s:toggle({ label = "Move my old buildings first", help = "Saves money: old ones move to their new spot, the rest is bought", get = function() return st.reuse end, click = function() if not st.busy then st.reuse = not st.reuse end end })
+
+  p = win.page("fix")
+  s = p:section("When something did not get built")
+  s:action({ label = "Mark what is missing", help = "Red boxes with names on every empty spot of this stage", text = "Mark", kind = idle("plain"), click = cmd("gagal") })
+  s:action({ label = "Skip the missing ones", help = "For spots that can never be built. They are not tried again", text = "Skip", kind = idle("plain"), click = cmd("abaikan") })
+  s:action({ label = "Start this stage over", help = "The next build tries every spot again", text = "Reset", kind = idle("plain"), click = cmd("ulang") })
+
+  p = win.page("clean")
+  s = p:section("Make room", { help = "The first click only counts. Click again within 20 seconds to do it. It cannot be undone." })
+  s:action({ label = "Old roads in the way", help = "Only roads that block the chosen stage", text = "Remove", kind = idle("danger"), click = cmd("hapusjalan") })
+  s:action({ label = "Old buildings", help = "Keeps industry, mines, power and military", text = "Remove", kind = idle("danger"), click = cmd("hapusbangunan") })
+  s:action({ label = "Old solar panels", help = "Only those outside the plan", text = "Remove", kind = idle("danger"), click = cmd("hapussolar") })
+  s:action({ label = "All trees", help = "Stage 4 plants them again", text = "Remove", kind = idle("danger"), click = cmd("hapuspohon") })
+  s:action({ label = "Everything outside the plan", help = "Also military and ports", text = "Remove", kind = idle("danger"), click = cmd("bersihkan") })
+  s = p:section("Keep instead")
+  s:action({ label = "Park old industry", help = "Moves old industry and mines to a free spot for now. Click twice", text = "Park", kind = idle("plain"), click = cmd("parkir") })
+
+  p = win.page("tools")
+  s = p:section("City")
+  s:action({ label = "Upgrade police and fire", help = "All stations to the highest level. Upkeep goes up. Click twice", text = "Upgrade", kind = idle("plain"), click = cmd("upgrade") })
+  s = p:section("Coordinates")
+  s:toggle({ label = "Copy spots I click", help = "Click the ground. Spots are saved in bc_rencana_titik.txt", get = function() return st.picking end, click = function() st.picking = not st.picking st.pickDirty = true end })
+  s = p:section("Activity", { when = function() return #st.log > 0 end })
+  s:note({ code = true, max = 300, text = function() return table.concat(st.log, "\n") end })
+
+  win.footer:note({ max = 90, text = function() return st.status end })
+  win.footer:buttons({
+    { text = function() return st.sel == 0 and "Choose one stage" or "Build this stage" end, when = function() return not st.busy end, kind = function() return st.sel == 0 and "off" or "primary" end, click = cmd("pasang") },
+    { text = "Build all", when = function() return not st.busy end, click = cmd("pasangsemua") },
+    { text = "Stop", when = function() return st.busy == true end, kind = "danger", click = cmd("stop") } }, { big = true })
+end
+-- copying spots: the click thread only stores the mouse spot; the main loop raycasts, writes and copies
+table.insert(conns, game:GetService("UserInputService").InputBegan:Connect(function(input, processed)
+  if current() and st.picking and not processed and input.UserInputType == Enum.UserInputType.MouseButton1 then
+    st.pickAt = Vector2.new(input.Position.X, input.Position.Y)
   end
-end)
+end))
+local gui = win.gui
+win.run()
+
+local function stopAll()
+  alive = false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+  pcall(function() gui:Destroy() end)
+end
+G.BC_RENCANA = { stop = stopAll, show = function() win.visible = not win.visible end, shown = function() return win.visible end }
+-- diagnosa pemadam & polisi ikut jalan (read only, log bc_dispatch_log.txt; auto-reload sesudah rejoin)
+if not G.BC_DISPATCHPROBE then
+  task.spawn(function()
+    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/dispatchprobe.lua"))() end)
+  end)
+end
 
 -- ===== pekerja: semua modul game dan pekerjaan di sini (tombol hanya menyetel st.cmd) =====
 local lp = game:GetService("Players").LocalPlayer
@@ -469,7 +933,7 @@ local function preview()
   local drawn, seenTrees = 0, 0
   for _, i in ipairs(list) do
     local colour = STAGE_COLOURS[(i - 1) % #STAGE_COLOURS + 1]
-    st.status = ("Menggambar tahap %d..."):format(i)
+    st.status = ("Drawing stage %d..."):format(i)
     eachEntry(i, 1, function(e)
       if not current() then return false end
       local isTree = e.t == "Cypress Tree"
@@ -520,7 +984,7 @@ local function preview()
     end
   end
   folder.Parent = workspace
-  st.status = ("Preview %s: %d kotak%s, %d garis jalan (putih = jalan Avenue, dipasang otomatis saat PASANG).")
+  st.status = ("Preview of %s: %d boxes%s, %d roads (white lines, built automatically).")
     :format(st.sel == 0 and "semua tahap" or ("tahap " .. st.sel), drawn,
       stride > 1 and (" (pohon 1 dari %d, penuh dalam %d stud dari kamu)"):format(stride, K.NEAR) or "", roads)
   note(st.status)
@@ -808,7 +1272,7 @@ local function deleteRoads(list, what)
       elseif miss * 2 >= #group then
         burst, gap = math.max(2, math.floor(burst / 2)), math.min(0.5, gap * 1.5 + 0.05)
       end
-      st.status = ("Menghapus %s: %d/%d, terhapus %d (kelompok %d, jeda %.2f dtk)"):format(what, n, #todo, gone, burst, gap)
+      st.status = ("Removing %s: %d/%d, gone %d (%d at a time, every %.2f s)"):format(what, n, #todo, gone, burst, gap)
     end
     todo = retry
     if #todo == 0 or not current() or st.cmd == "stop" or st.cmd == "tutup" then break end
@@ -825,19 +1289,19 @@ local function roadsCommand(i)
     pendingDelete = nil
     note(("HAPUS JALAN tahap %d: %d jalan lama"):format(i, #list))
     local gone, left = deleteRoads(list)
-    st.status = ("Jalan lama dihapus: %d%s. Tahap %d siap: tekan PASANG (jalan Avenue dipasang otomatis dulu)."):format(gone,
-      left > 0 and (", %d tidak terhapus (coba lagi)"):format(left) or "", i)
+    st.status = ("Old roads removed: %d%s. Stage %d is ready to build."):format(gone,
+      left > 0 and (", %d left (try again)"):format(left) or "", i)
     note(st.status)
     return
   end
-  st.status = ("Mencari jalan lama yang menghalangi tahap %d..."):format(i)
+  st.status = ("Looking for old roads in the way of stage %d..."):format(i)
   local list, total = blockingRoads(i)
   if #list == 0 then
     pendingDelete = nil
-    st.status = ("Tidak ada jalan lama yang menghalangi tahap %d (dari %d jalanmu)."):format(i, total)
+    st.status = ("No old road is in the way of stage %d (you have %d roads)."):format(i, total)
   else
     pendingDelete = { stage = i, roads = list, at = os.clock() }
-    st.status = ("%d dari %d jalan lamamu menghalangi tahap %d. Tekan HAPUS JALAN sekali lagi dalam %d detik untuk menghapusnya (tidak bisa dibatalkan)."):format(
+    st.status = ("%d of your %d roads are in the way of stage %d. Click again within %d seconds to do it (cannot be undone)."):format(
       #list, total, i, K.CONFIRM_SECONDS)
   end
   note(st.status)
@@ -861,7 +1325,7 @@ local function pickPoint(screen)
   params.FilterDescendantsInstances = skip
   params.FilterType = Enum.RaycastFilterType.Exclude
   local hit = workspace:Raycast(ray.Origin, ray.Direction * 5000, params)
-  if not hit then st.status = "Klik tidak kena tanah/bangunan." return end
+  if not hit then st.status = "That click missed the ground." return end
   local u, v = plotUV(hit.Position)
   local near, nearD, nearN = nil, math.huge, 0
   local stage = st.sel ~= 0 and stages[st.sel]
@@ -882,7 +1346,7 @@ local function pickPoint(screen)
   pcall(appendfile, K.PICK_FILE, os.date("%H:%M:%S ") .. line .. "\n")
   if not pcall(readfile, K.PICK_FILE) then pcall(writefile, K.PICK_FILE, os.date("%H:%M:%S ") .. line .. "\n") end
   pcall(function() setclipboard(line) end)
-  st.status = "Titik " .. line .. "\n(tersalin; klik lagi untuk titik berikutnya)"
+  st.status = "Spot " .. line .. "\nCopied. Click the next one."
   flog("titik " .. line)
 end
 
@@ -957,7 +1421,7 @@ local function markFailed(i)
   local parts = {}
   for k = 1, math.min(#top, 6) do parts[#parts + 1] = ("%s %d"):format(top[k][1], top[k][2]) end
   pcall(writefile, K.FAIL_FILE, ("tahap %d: %d bangunan, %d jalan gagal\n"):format(i, missing, #failedRoads) .. table.concat(lines, "\n"))
-  st.status = ("Tahap %d GAGAL (merah): %d bangunan, %d jalan%s\n%s"):format(i, missing, #failedRoads,
+  st.status = ("Stage %d, missing (red): %d buildings, %d roads%s\n%s"):format(i, missing, #failedRoads,
     drawn < missing and (" (digambar %d)"):format(drawn) or "", table.concat(parts, ", "))
   note(st.status)
 end
@@ -1091,7 +1555,7 @@ local function layRoads(i)
   for _, n in ipairs(failed) do todo[#todo + 1] = n end -- pieces that failed before are tried again
   for n = done + 1, #list do todo[#todo + 1] = n end
   if #todo == 0 then return true end
-  if not RoadPlace then st.status = "Remote jalan (RoadRemotes.Place) tidak ketemu." return false end
+  if not RoadPlace then st.status = "The game's road tool was not found." return false end
   local okN, failN, reasons, stillFailed = 0, 0, {}, {}
   note(("JALAN tahap %d: %d potongan dicoba (%d ulang)"):format(i, #todo, #failed))
   for k, n in ipairs(todo) do
@@ -1115,7 +1579,7 @@ local function layRoads(i)
     p[key] = done
     p[key .. "f"] = stillFailed
     pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
-    st.status = ("Tahap %d jalan Avenue: %d/%d dicoba, berhasil %d, gagal %d"):format(i, k, #todo, okN, failN)
+    st.status = ("Stage %d roads: %d/%d tried, %d built, %d failed"):format(i, k, #todo, okN, failN)
   end
   local top, topN = nil, 0
   for r, n in pairs(reasons) do if n > topN then top, topN = r, n end end
@@ -1171,21 +1635,21 @@ local function oldCommand()
     pendingOld = nil
     note(("HAPUS BANGUNAN LAMA: %d bangunan"):format(#list))
     local gone, left = deleteRoads(list)
-    st.status = ("Bangunan lama dihapus: %d%s."):format(gone, left > 0 and (", %d tidak terhapus (coba lagi)"):format(left) or "")
+    st.status = ("Old buildings removed: %d%s."):format(gone, left > 0 and (", %d left (try again)"):format(left) or "")
     note(st.status)
     return
   end
   local list, byCat = oldBuildings()
   if #list == 0 then
     pendingOld = nil
-    st.status = "Tidak ada bangunan lama yang perlu dihapus."
+    st.status = "No old building needs to go."
     return
   end
   local parts = {}
   for c, n in pairs(byCat) do parts[#parts + 1] = ("%s %d"):format(c, n) end
   table.sort(parts)
   pendingOld = { list = list, at = os.clock() }
-  st.status = ("%d bangunan lama akan dihapus (industri, tambang, listrik, militer, dan yang sudah di titik rencana tetap). Tekan lagi dalam %d detik untuk menghapus (tidak bisa dibatalkan)."):format(
+  st.status = ("%d old buildings will be removed (industry, mines, power and military stay). Click again within %d seconds to do it (cannot be undone)."):format(
     #list, K.CONFIRM_SECONDS)
   note(st.status)
   flog("rincian: " .. table.concat(parts, ", "))
@@ -1201,8 +1665,8 @@ local function solarCommand()
     pendingSolar = nil
     note(("HAPUS SOLAR LAMA: %d"):format(#list))
     local gone, left = deleteRoads(list)
-    st.status = ("Solar/turbin lama dihapus: %d%s. Lanjut PASANG tahap 1."):format(gone,
-      left > 0 and (", %d tidak terhapus (coba lagi)"):format(left) or "")
+    st.status = ("Old solar panels removed: %d%s. Build stage 1 next."):format(gone,
+      left > 0 and (", %d left (try again)"):format(left) or "")
     note(st.status)
     return
   end
@@ -1231,11 +1695,11 @@ local function solarCommand()
   end
   if #list == 0 then
     pendingSolar = nil
-    st.status = ("Semua solar/turbin (%d) sudah di titik rencana."):format(keep)
+    st.status = ("All %d solar panels and turbines are already in place."):format(keep)
     return
   end
   pendingSolar = { list = list, at = os.clock() }
-  st.status = ("%d solar/turbin lama di luar rencana akan dihapus (%d sudah di titik rencana tetap). Tekan lagi dalam %d detik untuk menghapus (tidak bisa dibatalkan)."):format(
+  st.status = ("%d old solar panels will be removed (%d in the plan stay). Click again within %d seconds to do it (cannot be undone)."):format(
     #list, keep, K.CONFIRM_SECONDS)
   note(st.status)
 end
@@ -1334,15 +1798,15 @@ local function cleanCommand()
       pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
       note("jalan lama terhapus: semua potongan jalan rencana dipasang ulang di PASANG berikutnya")
     end
-    st.status = ("Dibersihkan: %d%s. Lanjut PASANG SEMUA."):format(gone, left > 0 and (", %d tidak terhapus (tekan lagi)"):format(left) or "")
+    st.status = ("Cleaned: %d%s. Now press Build all."):format(gone, left > 0 and (", %d left (try again)"):format(left) or "")
     note(st.status)
     return
   end
-  st.status = "Menghitung semua yang tidak ada di rencana..."
+  st.status = "Counting what is not in the plan..."
   local list, kinds, value = notInPlan()
   if #list == 0 then
     pendingClean = nil
-    st.status = "Semua bangunan dan jalanmu sudah sesuai rencana."
+    st.status = "Everything you own is part of the plan."
     return
   end
   local top = {}
@@ -1351,7 +1815,7 @@ local function cleanCommand()
   local parts = {}
   for k = 1, #top do parts[#parts + 1] = ("%s %d"):format(top[k][1], top[k][2]) end
   pendingClean = { list = list, at = os.clock() }
-  st.status = ("%d di luar rencana akan dihapus (nilai beli ~$%s), termasuk militer & port. Tekan lagi dalam %d detik untuk menghapus (tidak bisa dibatalkan).\n%s"):format(
+  st.status = ("%d outside the plan will be removed (worth about $%s), military and ports too. Click again within %d seconds to do it (cannot be undone).\n%s"):format(
     #list, tostring(math.floor(value)), K.CONFIRM_SECONDS, table.concat(parts, ", ", 1, math.min(#parts, 8)))
   note(st.status)
   flog("bersihkan rincian: " .. table.concat(parts, ", "))
@@ -1392,7 +1856,7 @@ local function nudgePass(i)
         break
       end
     end
-    st.status = ("GESER tahap %d: %d/%d dicoba, berhasil %d"):format(i, k, #todo, okN)
+    st.status = ("Stage %d, trying a spot beside it: %d/%d, %d built"):format(i, k, #todo, okN)
   end
   pcall(writefile, K.NUDGE_FILE, Http:JSONEncode(nudged))
   note(("GESER tahap %d: %d dari %d berhasil dipasang di samping titik aslinya"):format(i, okN, #todo))
@@ -1407,7 +1871,7 @@ local function treesCommand()
     pendingTrees = nil
     note(("HAPUS SEMUA POHON: %d"):format(#list))
     local gone, left = deleteRoads(list, "pohon")
-    st.status = ("Pohon dihapus: %d%s. Tahap 3 bisa di-PASANG lagi."):format(gone, left > 0 and (", %d tidak terhapus (tekan lagi)"):format(left) or "")
+    st.status = ("Trees removed: %d%s."):format(gone, left > 0 and (", %d left (try again)"):format(left) or "")
     note(st.status)
     return
   end
@@ -1420,11 +1884,11 @@ local function treesCommand()
   end
   if #list == 0 then
     pendingTrees = nil
-    st.status = "Tidak ada pohonmu."
+    st.status = "You have no trees."
     return
   end
   pendingTrees = { list = list, at = os.clock() }
-  st.status = ("%d pohonmu akan dihapus (dipasang lagi di tahap 4). Tekan lagi dalam %d detik untuk menghapus."):format(#list, K.CONFIRM_SECONDS)
+  st.status = ("%d trees will be removed. Click again within %d seconds to do it."):format(#list, K.CONFIRM_SECONDS)
   note(st.status)
 end
 
@@ -1437,7 +1901,7 @@ local function ignoreFailed(i)
   end)
   saveIgnored()
   clearMarks()
-  st.status = ("Tahap %d: %d titik gagal diabaikan (tidak dikirim / ditandai merah lagi). Daftar: %s"):format(i, n, K.IGNORE_FILE)
+  st.status = ("Stage %d: %d missing spots are skipped from now on. List: %s"):format(i, n, K.IGNORE_FILE)
   note(st.status)
 end
 
@@ -1521,7 +1985,7 @@ local function fastPlace(i, start)
       sentN += #batch
       batch = {}
       pump()
-      st.status = ("Tahap %d CEPAT (%s): dikirim %d, muncul %d, di jalan %d (batas %d)"):format(i, label, sentN, seen - seen0,
+      st.status = ("Stage %d (%s): %d sent, %d built, %d on the way (limit %d)"):format(i, label, sentN, seen - seen0,
         math.max(outstanding(), 0), window)
       if os.clock() - (lastLog or 0) > 30 then   -- progress in the log every 30 s
         lastLog = os.clock()
@@ -1563,7 +2027,7 @@ local function fastPlace(i, start)
   if #again > 0 and keepGoing() then s2, a2 = run(again, "ulang yang gagal") end
   pcall(function() conn:Disconnect() end)
   if st.cmd == "stop" then st.cmd = nil end
-  st.status = ("Tahap %d CEPAT selesai: dikirim %d, muncul %d%s"):format(i, s1 + s2, a1 + a2,
+  st.status = ("Stage %d done: %d sent, %d built%s"):format(i, s1 + s2, a1 + a2,
     #again > 0 and (" (ulang %d)"):format(#again) or "")
   note(st.status)
 end
@@ -1574,7 +2038,7 @@ local pendingFund = nil
 local function fundingCommand()
   local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("ServiceFundingRemotes")
   local set = remotes and remotes:FindFirstChild("SetFunding")
-  if not set then st.status = "Remote ServiceFundingRemotes.SetFunding tidak ketemu." return end
+  if not set then st.status = "The game's station upgrade was not found." return end
   if pendingFund and os.clock() - pendingFund.at <= K.CONFIRM_SECONDS then
     local list = pendingFund.list
     pendingFund = nil
@@ -1586,11 +2050,11 @@ local function fundingCommand()
       local t0 = os.clock()
       while (tonumber(it.m:GetAttribute("FundingLevel")) or 0) < it.max and os.clock() - t0 < 3 do task.wait(0.1) end
       if (tonumber(it.m:GetAttribute("FundingLevel")) or 0) >= it.max then done += 1 end
-      st.status = ("Upgrade polisi & pemadam: %d/%d, sudah maks %d"):format(n, #list, done)
+      st.status = ("Upgrading stations: %d/%d, %d at the highest level"):format(n, #list, done)
       task.wait(0.25)   -- remote cooldown 0.2 s
     end
     if st.cmd == "stop" then st.cmd = nil end
-    st.status = ("Upgrade selesai: %d dari %d stasiun di level maksimal%s."):format(done, #list,
+    st.status = ("Upgrade done: %d of %d stations at the highest level%s."):format(done, #list,
       done < #list and " (sisanya ditolak: uang kurang?)" or "")
     note(st.status)
     return
@@ -1616,14 +2080,14 @@ local function fundingCommand()
   end
   if #list == 0 then
     pendingFund = nil
-    st.status = "Semua kantor polisi dan pemadammu sudah di level maksimal."
+    st.status = "All stations are at the highest level."
     return
   end
   local parts = {}
   for k, n in pairs(kinds) do parts[#parts + 1] = ("%s %d"):format(k, n) end
   table.sort(parts)
   pendingFund = { list = list, at = os.clock() }
-  st.status = ("%d stasiun akan di-upgrade ke level maksimal: biaya perawatan naik $%s per payday. Tekan lagi dalam %d detik.\n%s"):format(
+  st.status = ("%d stations will be upgraded, upkeep goes up $%s each payday. Click again within %d seconds.\n%s"):format(
     #list, tostring(math.floor(extra)), K.CONFIRM_SECONDS, table.concat(parts, ", "))
   note(st.status)
 end
@@ -1679,7 +2143,7 @@ local function dragPlace(i, start)
     k += K.BATCH
     setDone(i, list[math.min(k - 1, #list)].n)
     local rate = okN / math.max(os.clock() - t0, 1)
-    st.status = ("Tahap %d DRAG: dikirim %d/%d, diterima %d (%.1f/dtk), tanpa jawaban %d paket"):format(i, sent, #list, okN, rate, quiet)
+    st.status = ("Stage %d trees: %d/%d sent, %d accepted (%.1f a second), %d without answer"):format(i, sent, #list, okN, rate, quiet)
     if os.clock() - lastLog > 30 then lastLog = os.clock() flog(st.status) end
   end
   if keepGoing() then setDone(i, countOf(stages[i])) end
@@ -1708,7 +2172,7 @@ function waitSteel(need, i)
   while steelHeld() < need do
     if not current() or st.cmd == "stop" or st.cmd == "tutup" then return false end
     if not noted then note(("Tahap %d menunggu baja: butuh %d, punya %d"):format(i, need, steelHeld())) noted = true end
-    st.status = ("Tahap %d MENUNGGU BAJA: butuh %d, punya %d (%.0f dtk). STOP untuk berhenti."):format(i, need, steelHeld(), os.clock() - t0)
+    st.status = ("Stage %d waits for steel: needs %d, you have %d (%.0f s)."):format(i, need, steelHeld(), os.clock() - t0)
     task.wait(2)
   end
   return true
@@ -1755,7 +2219,7 @@ local function bongkarFirst(i)
   for t, n in pairs(kinds) do parts[#parts + 1] = ("%s %d"):format(t, n) end
   table.sort(parts)
   pendingBongkar = { stage = i, at = os.clock() }
-  st.status = ("Tahap %d perlu membongkar %d bangunan dulu (tidak bisa dibatalkan). Tekan PASANG lagi dalam %d detik.\n%s"):format(
+  st.status = ("Stage %d must remove %d buildings first (cannot be undone). Press Build again within %d seconds.\n%s"):format(
     i, #list, K.CONFIRM_SECONDS, table.concat(parts, ", ", 1, math.min(#parts, 10)))
   note(st.status)
   flog("bongkar rincian: " .. table.concat(parts, ", "))
@@ -1804,7 +2268,7 @@ function place(i, pass)
   local spare, already, own = {}, {}, 0
   -- services stage: moving a Water Tower adds no capacity, so never move, always build new
   if st.reuse and Relocate and not tostring(stages[i].name or ""):find("Layanan", 1, true) then
-    st.status = "Mencari bangunan lamamu yang bisa dipindah..."
+    st.status = "Looking for old buildings to move..."
     spare, already, own = collectSpare(i, start)
   end
   -- everything of yours that already stands (any template, incl. solar/trees): those spots are skipped, not re-sent
@@ -1814,7 +2278,7 @@ function place(i, pass)
   local c = { new = 0, moved = 0, there = 0, fail = 0 }
   local reasons = {}
   local function show()
-    st.status = ("Tahap %d: %d/%d | pindah %d, sudah di tempat %d, baru %d, gagal %d"):format(i, sent, total,
+    st.status = ("Stage %d: %d/%d. Moved %d, already there %d, new %d, failed %d"):format(i, sent, total,
       c.moved, c.there, c.new, c.fail)
   end
   local function keepGoing() return current() and st.cmd ~= "stop" and st.cmd ~= "tutup" end
@@ -1942,7 +2406,7 @@ function place(i, pass)
   end
   if unused > 0 then flog("bangunan lama tidak terpakai di tahap ini: " .. table.concat(kinds, ", ")) end
   show()
-  st.status = ("%s %s%s%s"):format(sent >= total and "SELESAI." or "BERHENTI.", st.status,
+  st.status = ("%s %s%s%s"):format(sent >= total and "Done." or "Stopped.", st.status,
     top and ("\ngagal terbanyak: " .. top) or "",
     unused > 0 and ("\nbangunan lama tidak terpakai: %d (daftar di log)"):format(unused) or "")
   note(("putaran %d: %s"):format(pass, st.status))
@@ -2182,7 +2646,7 @@ local function parkCommand()
   if pendingPark and os.clock() - pendingPark.at <= K.CONFIRM_SECONDS then
     local jobs = pendingPark.jobs
     pendingPark = nil
-    st.status = "Mencari titik kosong di samping jalanmu..."
+    st.status = "Looking for free spots beside your roads..."
     local protected = protectedBoxes()
     local taken = {}
     local okN, failN = 0, 0
@@ -2195,20 +2659,20 @@ local function parkCommand()
         local ok, why = parkOne(job, sides, protected, taken)
         if ok then okN += 1 else failN += 1 flog(("parkir gagal %s: %s"):format(job.t, tostring(why))) end
       end
-      st.status = ("Parkir: %d/%d, berhasil %d, gagal %d"):format(n, #jobs, okN, failN)
+      st.status = ("Parking: %d/%d, %d moved, %d failed"):format(n, #jobs, okN, failN)
     end
     if st.cmd == "stop" then st.cmd = nil end
-    st.status = ("Parkir selesai: %d dipindah sementara, %d gagal. Lanjut PASANG tahap 1, lalu tahap 2."):format(okN, failN)
+    st.status = ("Parked: %d moved for now, %d failed. Build stage 1, then stage 2."):format(okN, failN)
     note(st.status)
     return
   end
   local jobs = parkJobs()
   if #jobs == 0 then
-    st.status = "Tidak ada industri/tambang lama yang perlu diparkir."
+    st.status = "No old industry needs parking."
     return
   end
   pendingPark = { jobs = jobs, at = os.clock() }
-  st.status = ("%d industri/tambang lama belum di titik rencana. Tekan PARKIR lagi dalam %d detik: panel mencari titik kosong sementara sendiri."):format(
+  st.status = ("%d old industry buildings are not in place yet. Click Park again within %d seconds to move them."):format(
     #jobs, K.CONFIRM_SECONDS)
   note(st.status)
 end
@@ -2245,22 +2709,22 @@ end
 
 task.spawn(function()
   if not plan then
-    st.status = "Tidak bisa membaca " .. K.PLAN_FILE .. " di workspace executor."
+    st.status = "Cannot read " .. K.PLAN_FILE .. " in the executor workspace folder."
     return
   end
   local ok, err = pcall(init)
-  if not ok then st.status = "GAGAL mulai: " .. tostring(err) return end
-  st.status = ("Siap. %d tahap. Pilih tahap, LIHAT, HAPUS JALAN LAMA, lalu PASANG (jalan Avenue + bangunan)."):format(#stages)
+  if not ok then st.status = "Could not start: " .. tostring(err) return end
+  st.status = ("Ready, %d stages. Choose one, look at the preview, then build."):format(#stages)
   while current() do
     if st.pickDirty then
       st.pickDirty = false
-      if st.picking then st.status = "Klik di tanah/bangunan untuk mengambil koordinat. Tekan tombol lagi untuk berhenti." end
+      if st.picking then st.status = "Click the ground to copy a spot. Switch off to stop." end
     end
     if st.pickAt and not st.busy then
       local at = st.pickAt
       st.pickAt = nil
       local okP, errP = pcall(pickPoint, at)
-      if not okP then st.status = "ERROR titik: " .. tostring(errP) end
+      if not okP then st.status = "Error: " .. tostring(errP) end
     end
     local cmd = st.cmd
     if cmd == "tutup" then stopAll() break end
@@ -2268,86 +2732,86 @@ task.spawn(function()
       st.cmd = nil
       if cmd == "sembunyi" then
         clearMarks()
-        st.status = "Preview disembunyikan."
+        st.status = "Preview hidden."
       elseif cmd == "ulang" then
         if st.sel == 0 then
-          st.status = "Pilih satu tahap dulu."
+          st.status = "Choose one stage first."
         else
           setDone(st.sel, 0)
           progress[K.PLAN_FILE][tostring(st.sel) .. "j"] = 0
           progress[K.PLAN_FILE][tostring(st.sel) .. "jf"] = nil
           pcall(writefile, K.PROGRESS_FILE, Http:JSONEncode(progress))
-          st.status = ("Tahap %d: PASANG berikutnya mulai dari awal lagi (jalan + bangunan)."):format(st.sel)
+          st.status = ("Stage %d starts over at the next build."):format(st.sel)
         end
       elseif cmd == "parkir" then
         st.busy = true
         local okRun, errRun = pcall(parkCommand)
         st.busy = false
-        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
       elseif cmd == "hapusbangunan" then
         st.busy = true
         local okRun, errRun = pcall(oldCommand)
         st.busy = false
-        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
       elseif cmd == "hapusjalan" then
         if st.sel == 0 then
-          st.status = "HAPUS JALAN perlu satu tahap. Pilih satu tahap (1, 2, 3, atau 4)."
+          st.status = "Choose one stage first (Build tab)."
         elseif not (DeleteRoad and RoadNetwork) then
-          st.status = "Remote hapus jalan tidak ketemu."
+          st.status = "The game's delete tool was not found."
         else
           st.busy = true
           local okRun, errRun = pcall(roadsCommand, st.sel)
           st.busy = false
-          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+          if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "bersihkan" or cmd == "pasangsemua" then
         if not DeleteRoad and cmd == "bersihkan" then
-          st.status = "Remote hapus tidak ketemu."
+          st.status = "The game's delete tool was not found."
         else
           st.busy = true
           local okRun, errRun = pcall(cmd == "bersihkan" and cleanCommand or placeAll)
           st.busy = false
-          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+          if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "upgrade" then
         st.busy = true
         local okRun, errRun = pcall(fundingCommand)
         st.busy = false
-        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
       elseif cmd == "abaikan" then
         if st.sel == 0 then
-          st.status = "Pilih satu tahap dulu."
+          st.status = "Choose one stage first."
         else
           st.busy = true
           local okRun, errRun = pcall(ignoreFailed, st.sel)
           st.busy = false
-          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+          if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "hapuspohon" then
         st.busy = true
         local okRun, errRun = pcall(treesCommand)
         st.busy = false
-        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
       elseif cmd == "hapussolar" then
         if not DeleteRoad then
-          st.status = "Remote hapus tidak ketemu."
+          st.status = "The game's delete tool was not found."
         else
           st.busy = true
           local okRun, errRun = pcall(solarCommand)
           st.busy = false
-          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+          if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "gagal" then
         if st.sel == 0 then
-          st.status = "TANDAI GAGAL perlu satu tahap."
+          st.status = "Choose one stage first (Build tab)."
         else
           st.busy = true
           local okRun, errRun = pcall(markFailed, st.sel)
           st.busy = false
-          if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+          if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
         end
       elseif cmd == "pasang" and st.sel == 0 then
-        st.status = "PASANG perlu satu tahap (memakai uang). Pilih satu tahap (1, 2, 3, atau 4)."
+        st.status = "Choose one stage to build."
       elseif cmd == "lihat" or cmd == "pasang" then
         st.busy = true
         local okRun, errRun = pcall(cmd == "lihat" and preview or place, st.sel)
@@ -2361,7 +2825,7 @@ task.spawn(function()
           else st.status = summary note("TANDAI GAGAL error: " .. tostring(errM)) end
         end
         st.busy = false
-        if not okRun then st.status = "ERROR: " .. tostring(errRun) note(st.status) end
+        if not okRun then st.status = "Error: " .. tostring(errRun) note(st.status) end
       end
     elseif cmd == "stop" and not st.busy then
       st.cmd = nil

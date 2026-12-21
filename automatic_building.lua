@@ -141,7 +141,7 @@ end
 -- ===== deteksi sisi laut =====
 -- Raycast ke bawah di 5 titik, 40 stud di luar tiap sisi plot; sisi dengan air terbanyak = laut.
 -- Blueprint dibuat dengan laut di BAWAH (v besar): bawah = 0, kiri = 90, atas = 180, kanan = 270.
-local SIDES = { { name = "bawah", rot = 0 }, { name = "kiri", rot = 90 }, { name = "atas", rot = 180 }, { name = "kanan", rot = 270 } }
+local SIDES = { { name = "bottom", rot = 0 }, { name = "left", rot = 90 }, { name = "top", rot = 180 }, { name = "right", rot = 270 } }
 local function seaSide()
   local params = RaycastParams.new()
   params.FilterType = Enum.RaycastFilterType.Include
@@ -369,7 +369,7 @@ function K.template(t)
     rem = rem and rem:FindFirstChild("RequestTemplate")
     if rem then pcall(rem.FireServer, rem, t) end
     local t0, old = os.clock(), st.status
-    st.status = "Memuat model " .. t .. "..."
+    st.status = "Loading model " .. t .. "..."
     while not m and os.clock() - t0 < K.TPL_WAIT and current() do
       task.wait(0.5)
       m, r, src = K.findTemplate(t)
@@ -1663,7 +1663,7 @@ function Q.defenseTick()
     if not clear then st.status = "Pertahanan: " .. Q.summary() return false end
   end
   if Q.fixStep() then
-    st.status = ("Pertahanan: %s %s ke kantongnya..."):format(Q.fix.op and Q.fix.op.kind or "pindah", Q.fix.op and Q.fix.op.t or "")
+    st.status = ("Defence: %s %s to its pocket..."):format(Q.fix.op and Q.fix.op.kind or "pindah", Q.fix.op and Q.fix.op.t or "")
     return false
   end
   local stock, used, wait, sent, left, filled = {}, {}, {}, 0, 0, 0
@@ -1731,9 +1731,9 @@ function Q.defenseTick()
     note("pertahanan: kirim %d", sent)
     Q.step()
   end
-  st.status = ("Pertahanan: sisa %d%s"):format(left, info ~= "" and (" | menunggu " .. info) or "")
+  st.status = ("Defence: %d left%s"):format(left, info ~= "" and (" | waiting for " .. info) or "")
   if Q.fix.why or Q.fix.off then st.status = st.status .. " | " .. (Q.fix.why or Q.fix.off) end
-  if Q.room.op then st.status = "Memberi tempat S-500 / Aquila (geser 1 stud)... " .. st.status
+  if Q.room.op then st.status = "Making room for S-500 / Aquila... " .. st.status
   elseif Q.room.why or Q.room.off then st.status = st.status .. " | " .. (Q.room.why or Q.room.off) end
   -- kantong S-500 / Aquila yang masih menunggu geseran belum boleh dianggap selesai
   local pendingRoom = false
@@ -1797,10 +1797,10 @@ local function tick()
   for n = 1, 20 do
     if stageTotal[n] and (stageDone[n] or 0) < stageTotal[n] then stage = n break end
   end
-  st.stats = ("%d%% | Jalan %d/%d | Gedung %d/%d | Steel %d"):format(
+  st.stats = ("%d%% done.  Roads %d/%d,  buildings %d/%d,  steel %d"):format(
     math.floor((doneAll + #roads - roadMiss) / math.max(1, totalAll + #roads) * 100), #roads - roadMiss, #roads, doneAll,
     totalAll, steelStock)
-  st.stats = st.stats .. ("\nCity %d, penduduk %d, rumah %d/%d%s"):format(level, stat("Population"), houseResidents(),
+  st.stats = st.stats .. ("\nCity level %d,  people %d,  housing %d/%d%s"):format(level, stat("Population"), houseResidents(),
     P0.HOUSE_TARGET, stage and ("\nTahap %d %s: %d/%d"):format(stage, stageName(stage), stageDone[stage] or 0, stageTotal[stage]) or "")
   -- pengaman lanjut otomatis: jumlah model milikku yang terakhir terlihat
   local known = Q.ownedModels()
@@ -1813,7 +1813,7 @@ local function tick()
     return
   end
   if roadMiss > 0 then
-    st.status = ("Jalan dulu: %d ubin belum berdiri (%d tarikan dikirim)"):format(roadMiss, roadSent)
+    st.status = ("Roads first: %d tiles missing (%d drags sent)"):format(roadMiss, roadSent)
     return
   end
   -- 1. ANTREAN: yang sudah dikirim harus berdiri semua dulu
@@ -1897,7 +1897,7 @@ local function tick()
       end
       note("tahap %d: kirim %d (%s)%s", stage, #group, group[1].t, info)
       Q.step()
-      st.status = ("Membangun tahap %d: %s x%d%s"):format(stage, group[1].t, #group, info)
+      st.status = ("Building stage %d: %s x%d%s"):format(stage, group[1].t, #group, info)
       return
     end
     st.status = tostring(why) .. info
@@ -1911,12 +1911,12 @@ local function tick()
   -- 3. FASE 0: penduduk & city level (syarat untuk yang terkunci / butuh pekerja)
   if level < 5 then
     local text = phase0()
-    st.status = ("Fase 0: %s%s"):format(text, info)
+    st.status = ("Preparing: %s%s"):format(text, info)
     if #Q.jobs > 0 then note("fase 0: %s", text) Q.step() end
   elseif #group == 0 then
-    st.status = "Menunggu" .. info .. (stuckModel and (" (" .. stuckModel .. ")") or "")
+    st.status = "Waiting" .. info .. (stuckModel and (" (" .. stuckModel .. ")") or "")
     if stuck then
-      st.status = ("%s butuh %d pekerja, kurang %d%s"):format(stuck.t, cat(stuck.t).workersRequired, workerLack, info)
+      st.status = ("%s needs %d workers, %d short%s"):format(stuck.t, cat(stuck.t).workersRequired, workerLack, info)
       if #Q.unblock("pekerja", stage, workerLack) > 0 then Q.step()
       -- hunian berikutnya tidak terjangkau listriknya karena kapasitas habis: tambah CPP dulu
       elseif stat("EnergyAvailable") < 30 and #Q.unblock("listrik", stage, 30) > 0 then Q.step() end
@@ -1948,7 +1948,7 @@ local function buyChunks()
     for x = 1, Chunks.GridSize do
       for z = 1, Chunks.GridSize do
         if current() and running and not Chunks.IsUnlocked(mask, x, z) and Chunks.HasUnlockedNeighbor(mask, x, z) then
-          st.status = ("Membeli lahan (%d,%d)..."):format(x, z)
+          st.status = ("Buying land (%d,%d)..."):format(x, z)
           local ok, res = invokeTimeout(buy, 8, x, z)
           note("beli lahan (%d,%d): %s", x, z, ok and (type(res) == "table" and tostring(res.message or res.ok) or tostring(res))
             or tostring(res))
@@ -1966,7 +1966,7 @@ end
 -- plot, rotasi (deteksi laut kalau belum dipilih), daftar kerja, pratinjau
 local function prepare(redetect, skipPreview)
   plot = plot or PlotUtil.GetOwnedPlot(lp.UserId)
-  if not plot then st.status = "Plot tidak ditemukan." return false end
+  if not plot then st.status = "Your land was not found." return false end
   half = plot.Size * 0.5
   if redetect or not state.rot then
     local side, n = seaSide()
@@ -1995,7 +1995,7 @@ local function runLoop()
     if not ok then note("error: %s", tostring(err)) end
     task.wait(K.TICK)
   end
-  if st.status:find("Membangun") or st.status:find("Menunggu") then st.status = "Dihentikan." end
+  if st.status:find("Building") or st.status:find("Waiting") then st.status = "Stopped." end
 end
 
 -- jawaban server: RoadPlaced(template, jumlah, ..., requestId, berhasil, alasan). Alasan TETAP dibaca walau berhasil,
@@ -2019,119 +2019,665 @@ pcall(function()
   end
 end)
 
--- ===== panel =====
-local C = { bg = Color3.fromRGB(12, 24, 34), btn = Color3.fromRGB(38, 59, 76), text = Color3.fromRGB(236, 244, 248), dim = Color3.fromRGB(164, 185, 199),
-  go = Color3.fromRGB(14, 107, 148), on = Color3.fromRGB(16, 74, 104), stop = Color3.fromRGB(164, 54, 48) }
-local gui = Instance.new("ScreenGui")
-gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCBlueprintBuild", false, 60
-local frame = Instance.new("Frame")
-frame.Size, frame.Position = UDim2.fromOffset(340, 360), UDim2.new(0, 12, 0, 120)
-frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(12, 24, 34), 0, true, true
-frame.Parent = gui
-Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-local function label(y, h, size, font, color)
-  local l = Instance.new("TextLabel")
-  l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(10, y), UDim2.new(1, -20, 0, h)
-  l.Font, l.TextSize, l.TextColor3 = font or Enum.Font.GothamMedium, size or 12, color or Color3.fromRGB(236, 244, 248)
-  l.TextXAlignment, l.TextYAlignment, l.TextWrapped, l.Text = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true, ""
-  l.Parent = frame
-  return l
-end
-local function button(x, y, w, h, text)
-  local b = Instance.new("TextButton")
-  b.Position, b.Size, b.Text = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h), text
-  b.Font, b.TextSize, b.TextColor3, b.BorderSizePixel = Enum.Font.GothamBold, 12, Color3.new(1, 1, 1), 0
-  b.BackgroundColor3 = Color3.fromRGB(38, 59, 76)
-  b.Parent = frame
-  Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-  return b
-end
-label(8, 18, 14, Enum.Font.GothamBold).Text = "Automatic Building"
-local hideBtn = button(304, 6, 26, 22, "-")
-local startBtn = button(10, 32, 320, 30, "Mulai")
-local rotBtn = button(10, 68, 104, 26, "Putar")
-local mirBtn = button(118, 68, 104, 26, "Cermin")
-local seaBtn = button(226, 68, 104, 26, "Deteksi laut")
-local prevBtn = button(10, 98, 158, 26, "Pratinjau")
-local flipBtn = button(172, 98, 158, 26, "Balik arah")
-local lightBtn = button(10, 128, 320, 26, "Mode ringan")
-local statsLbl = label(160, 46, 11, Enum.Font.GothamBold, Color3.fromRGB(140, 212, 244))
-local statusLbl = label(208, 44, 12)
-local logLbl = label(254, 100, 11, Enum.Font.Code, Color3.fromRGB(164, 185, 199))
-local tab = Instance.new("TextButton")
-tab.Position, tab.Size, tab.Text, tab.Visible = UDim2.new(0, 12, 0, 120), UDim2.fromOffset(80, 26), "Build", false
-tab.BackgroundColor3, tab.TextColor3, tab.BorderSizePixel = Color3.fromRGB(12, 24, 34), Color3.new(1, 1, 1), 0
-tab.Parent = gui
+-- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
+-- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
+-- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
+-- Theme and text size are shared by all panels: G.BC_UI_THEME ("dark" / "light"), G.BC_UI_ZOOM (set in BC Main).
+local UI = (function()
+  local U = {}
+  local rgb, V2 = Color3.fromRGB, Vector2.new
+  local UISvc = game:GetService("UserInputService")
+  local PAL = {
+    dark = { bg = rgb(11, 23, 33), card = rgb(20, 37, 50), field = rgb(33, 55, 72), line = rgb(38, 60, 77), text = rgb(238, 245, 249),
+      soft = rgb(182, 201, 214), meta = rgb(146, 169, 184), accent = rgb(22, 118, 164), onAccent = rgb(255, 255, 255), sel = rgb(24, 74, 101),
+      link = rgb(124, 208, 247), danger = rgb(176, 58, 50), track = rgb(70, 97, 117), knob = rgb(255, 255, 255), bad = rgb(255, 146, 136) },
+    light = { bg = rgb(240, 246, 250), card = rgb(255, 255, 255), field = rgb(222, 234, 242), line = rgb(214, 227, 236), text = rgb(10, 32, 46),
+      soft = rgb(50, 74, 90), meta = rgb(82, 104, 119), accent = rgb(14, 107, 148), onAccent = rgb(255, 255, 255), sel = rgb(196, 225, 241),
+      link = rgb(8, 90, 130), danger = rgb(176, 52, 44), track = rgb(150, 173, 188), knob = rgb(255, 255, 255), bad = rgb(180, 38, 32) },
+  }
+  U.colors = PAL.dark
+  local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
+  if G.BC_UI_THEME == nil then
+    local ok, t = pcall(readfile, "bc_ui_theme.txt")
+    G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+  end
+  if type(G.BC_UI_ZOOM) ~= "number" then
+    local ok, t = pcall(readfile, "bc_ui_zoom.txt")
+    G.BC_UI_ZOOM = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
+  end
+  -- ----- properties: written only when they change; colours are names from the palette -----
+  local painted, cache = {}, {}
+  local function put(o, prop, v)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c[prop] ~= v then c[prop] = v o[prop] = v end
+  end
+  local function paint(o, prop, name)
+    local p = painted[o]
+    if not p then p = {} painted[o] = p end
+    if p[prop] ~= name then p[prop] = name o[prop] = U.colors[name] end
+  end
+  U.put, U.paint = put, paint
+  local function place(o, x, y, w, h)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c.x ~= x or c.y ~= y then c.x, c.y = x, y o.Position = UDim2.fromOffset(x, y) end
+    if c.w ~= w or c.h ~= h then c.w, c.h = w, h o.Size = UDim2.fromOffset(w, h) end
+  end
+  U.place = place
+  local function box(parent, color, radius)
+    local f = Instance.new("Frame")
+    f.BorderSizePixel = 0
+    if color then paint(f, "BackgroundColor3", color) else f.BackgroundTransparency = 1 end
+    f.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = f end
+    return f
+  end
+  local function label(parent, size, color, bold, align)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency, l.Text = 1, ""
+    l.Font, l.TextSize = bold and BOLD or REG, size
+    l.TextXAlignment = Enum.TextXAlignment[align or "Left"]
+    paint(l, "TextColor3", color)
+    l.Parent = parent
+    return l
+  end
+  local function press(parent, color, radius, onClick, conns)
+    local b = Instance.new("TextButton")
+    b.BorderSizePixel, b.Text, b.AutoButtonColor = 0, "", false
+    if color then paint(b, "BackgroundColor3", color) else b.BackgroundTransparency = 1 end
+    b.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = b end
+    local last = -1
+    table.insert(conns, b.MouseButton1Click:Connect(function()
+      if os.clock() - last < 0.2 then return end
+      last = os.clock()
+      onClick()
+    end))
+    return b
+  end
+  U.box, U.label, U.press = box, label, press
+  -- ----- text height -----
+  local TextSvc = game:GetService("TextService")
+  local heights, heightsN = {}, 0
+  local function textHeight(text, size, width, font)
+    if text == "" then return 0 end
+    local key = size .. "|" .. math.floor(width) .. "|" .. text
+    local h = heights[key]
+    if not h then
+      local ok, v = pcall(function() return TextSvc:GetTextSize(text, size, font or REG, V2(math.max(width, 20), 5000)).Y end)
+      if not ok or type(v) ~= "number" then
+        local n = 0
+        for line in (text .. "\n"):gmatch("(.-)\n") do n += math.max(math.ceil(#line * size * 0.56 / width), 1) end
+        v = n * size * 1.2
+      end
+      h = math.ceil(v) + 2
+      heightsN += 1
+      if heightsN > 600 then heights, heightsN = {}, 0 end   -- live texts change all the time: do not keep them forever
+      heights[key] = h
+    end
+    return h
+  end
+  local function read(v) if type(v) == "function" then return v() end return v end
 
-local lastClick = 0
-local function guard()
-  if not current() or os.clock() - lastClick < 0.4 then return false end
-  lastClick = os.clock()
-  return true
-end
-table.insert(conns, startBtn.MouseButton1Click:Connect(function()
-  if not guard() then return end
-  Q.resuming = nil
-  if running then running = false state.auto = false pcall(saveState) st.status = "Menghentikan..." return end
-  if not bp then st.status = "File " .. K.BP_FILE .. " tidak ada di folder workspace executor." return end
-  running, state.auto = true, true
-  pcall(saveState)
-  st.status = "Mulai..."
-  task.spawn(runLoop)
-end))
--- ubah orientasi lalu gambar ulang pratinjau (tidak bisa saat sedang membangun)
+  -- ----- a Box is a column of controls. Every control: { root, height(width) -> h, draw(width) } -----
+  local Box = {}
+  Box.__index = Box
+  local function newBox(root, win, pad, gap, lines) return setmetatable({ root = root, win = win, items = {}, pad = pad, gap = gap, lines = lines }, Box) end
+  function Box:add(item)
+    self.items[#self.items + 1] = item
+    if self.lines then
+      item.rule = box(item.root, "line")
+      item.rule.ZIndex = 2
+    end
+    return item
+  end
+  function Box:layout(width)
+    local y, shown = self.pad, 0
+    for _, it in ipairs(self.items) do
+      local on = it.when == nil or it.when() == true
+      put(it.root, "Visible", on)
+      if on then
+        shown += 1
+        if shown > 1 then y += (it.above or self.gap) end
+        local h = it.height(width)
+        place(it.root, 0, y, width, h)
+        if it.rule then
+          put(it.rule, "Visible", shown > 1)
+          place(it.rule, 16, 0, width - 32, 1)
+        end
+        if it.draw then it.draw(width, h) end
+        y += h
+      end
+    end
+    return shown > 0 and y + self.pad or 0
+  end
+  -- a titled card
+  function Box:section(title, o)
+    o = o or {}
+    local root = box(self.root)
+    local head = label(root, 15, "text", true)
+    local note = label(root, 13, "meta")
+    note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
+    local card = box(root, "card", 10)
+    local inner = newBox(card, self.win, 0, 0, true)
+    local cardH = 0
+    self:add({ root = root, when = o.when, above = 18, height = function(w)
+      local top = title and 24 or 0
+      local text = read(o.help) or ""
+      local nh = textHeight(text, 13, w - 8)
+      put(head, "Text", read(title) or "")
+      place(head, 4, 0, w - 8, 20)
+      put(note, "Text", text)
+      place(note, 4, top, w - 8, nh)
+      if nh > 0 then top += nh + 6 end
+      cardH = inner:layout(w)
+      place(card, 0, top, w, cardH)
+      return top + cardH
+    end })
+    return inner
+  end
+  -- label + help on the left; returns what the right side needs
+  local function rowText(root, o, rightW)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    name.TextTruncate = Enum.TextTruncate.AtEnd
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local function height(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - 32 - rightW)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      local h = math.max(hh > 0 and 36 + hh + 8 or 46, 46)
+      local x = o.dot and 38 or 16
+      place(name, x, hh > 0 and 9 or 0, w - 16 - x - rightW, hh > 0 and 22 or h)
+      place(help, x, 32, w - 16 - x - rightW, hh)
+      return h
+    end
+    return height, name
+  end
+  function Box:toggle(o)
+    local root = press(self.root, nil, nil, o.click, self.win.conns)
+    local track = box(root, "track", 13)
+    local knob = box(track, "knob", 10)
+    local dot = o.dot and box(root, nil, 6) or nil
+    if dot then dot.BackgroundTransparency = 0 dot.BackgroundColor3 = o.dot end
+    local height, name = rowText(root, o, 62)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      local on = o.get() == true
+      place(track, w - 62, (h - 26) / 2, 46, 26)
+      paint(track, "BackgroundColor3", on and "accent" or "track")
+      place(knob, on and 23 or 3, 3, 20, 20)
+      paint(name, "TextColor3", on and "text" or "soft")
+      if dot then place(dot, 16, h / 2 - 6, 12, 12) end
+    end })
+  end
+  function Box:value(o)   -- read-only line
+    local root = box(self.root)
+    local height = rowText(root, o, 170)
+    local v = label(root, 16, "text", true, "Right")
+    v.TextTruncate = Enum.TextTruncate.AtEnd
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(v, "Text", tostring(o.get()))
+      place(v, w - 180, 0, 164, h)
+    end })
+  end
+  local KINDS = { primary = { "accent", "onAccent" }, plain = { "field", "text" }, danger = { "danger", "onAccent" }, off = { "field", "meta" } }
+  local function dressButton(b, kind)
+    local k = KINDS[kind] or KINDS.plain
+    paint(b, "BackgroundColor3", k[1])
+    paint(b, "TextColor3", k[2])
+  end
+  function Box:action(o)   -- label + help, small button on the right
+    local bw = o.width or 104
+    local root = box(self.root)
+    local height = rowText(root, o, bw + 12)
+    local b = press(root, "field", 8, o.click, self.win.conns)
+    b.Font, b.TextSize = BOLD, 14
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(b, "Text", read(o.text))
+      dressButton(b, read(o.kind) or "plain")
+      place(b, w - bw - 12, (h - 34) / 2, bw, 34)
+    end })
+  end
+  function Box:buttons(list, o)   -- a row of equal buttons
+    o = o or {}
+    local root, bs = box(self.root), {}
+    for i, d in ipairs(list) do
+      bs[i] = press(root, "field", 8, d.click, self.win.conns)
+      bs[i].Font, bs[i].TextSize = BOLD, o.big and 17 or 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local side, bh = self.lines and 12 or 0, o.big and 46 or 36
+    return self:add({ root = root, when = o.when, height = function() return bh + side * 2 end, draw = function(w)
+      local shown = {}
+      for i, d in ipairs(list) do
+        local on = d.when == nil or d.when() == true
+        put(bs[i], "Visible", on)
+        if on then shown[#shown + 1] = i end
+      end
+      local each = (w - side * 2 - (#shown - 1) * 8) / math.max(#shown, 1)
+      for n, i in ipairs(shown) do
+        put(bs[i], "Text", read(list[i].text))
+        dressButton(bs[i], read(list[i].kind) or "plain")
+        place(bs[i], side + (n - 1) * (each + 8), side, each, bh)
+      end
+    end })
+  end
+  function Box:choice(o)   -- one of several: options = { { key, text }, ... }
+    local root = box(self.root)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local tray, bs = box(root, "field", 8), {}
+    for i, op in ipairs(o.options) do
+      bs[i] = press(tray, "field", 6, function() o.pick(op[1]) end, self.win.conns)
+      bs[i].Font, bs[i].TextSize = REG, 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local cols = o.cols or #o.options
+    local rowsN = math.ceil(#o.options / cols)
+    local side = self.lines and 16 or 0
+    local top = 0
+    return self:add({ root = root, when = o.when, height = function(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - side * 2)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      top = side > 0 and 10 or 0
+      if o.label then place(name, side, top, w - side * 2, 22) top += 26 end
+      if hh > 0 then place(help, side, top, w - side * 2, hh) top += hh + 6 end
+      return top + rowsN * 34 + 6 + (side > 0 and 12 or 0)
+    end, draw = function(w)
+      local tw = w - side * 2
+      place(tray, side, top, tw, rowsN * 34 + 6)
+      local each, now = (tw - 6) / cols, o.get()
+      for i, op in ipairs(o.options) do
+        local on = op[1] == now
+        put(bs[i], "Text", read(op[2]))
+        put(bs[i], "Font", on and BOLD or REG)
+        paint(bs[i], "BackgroundColor3", on and "accent" or "field")
+        paint(bs[i], "TextColor3", on and "onAccent" or "soft")
+        place(bs[i], 3 + ((i - 1) % cols) * each, 3 + math.floor((i - 1) / cols) * 34, each, 34)
+      end
+    end })
+  end
+  -- text the player types. set(text) may return the text to show instead. Read here (panel thread) once typing stops
+  local function editor(parent, o)
+    local t = Instance.new("TextBox")
+    t.BorderSizePixel, t.ClearTextOnFocus, t.Text = 0, false, tostring(o.get and o.get() or "")
+    t.Font, t.TextSize = o.lines and CODE or REG, 15
+    t.PlaceholderText = o.placeholder or ""
+    t.TextTruncate = o.lines and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+    paint(t, "BackgroundColor3", "field")
+    paint(t, "TextColor3", "text")
+    paint(t, "PlaceholderColor3", "meta")
+    t.Parent = parent
+    local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 8) c.Parent = t
+    local p = Instance.new("UIPadding")
+    p.PaddingLeft, p.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+    if o.lines then p.PaddingTop, p.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8) end
+    p.Parent = t
+    local last = t.Text
+    return t, function()
+      if t:IsFocused() then return end
+      if t.Text ~= last then
+        local shown = o.set(t.Text)
+        if shown ~= nil then t.Text = tostring(shown) end
+        last = t.Text
+      elseif o.get then
+        local v = tostring(o.get())
+        if v ~= last and o.follow then t.Text, last = v, v end
+      end
+    end
+  end
+  function Box:field(o)
+    local root, fw = box(self.root), o.width or 110
+    if o.lines then
+      local name, help = label(root, 16, "text"), label(root, 13, "meta")
+      help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+      local t, sync = editor(root, o)
+      t.MultiLine, t.TextXAlignment, t.TextYAlignment = true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+      local top, fh = 0, o.lines * 18 + 16
+      return self:add({ root = root, when = o.when, height = function(w)
+        local text = read(o.help) or ""
+        local hh = textHeight(text, 13, w - 32)
+        put(name, "Text", o.label)
+        put(help, "Text", text)
+        place(name, 16, 10, w - 32, 22)
+        place(help, 16, 34, w - 32, hh)
+        top = 34 + (hh > 0 and hh + 8 or 4)
+        return top + fh + 14
+      end, draw = function(w) place(t, 16, top, w - 32, fh) sync() end })
+    end
+    local height = rowText(root, o, fw + 12)
+    local t, sync = editor(root, o)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      place(t, w - fw - 12, (h - 34) / 2, fw, 34)
+      sync()
+    end })
+  end
+  function Box:note(o)   -- running text
+    local root = box(self.root)
+    local t = label(root, o.size or 14, o.color or "soft")
+    t.TextWrapped, t.TextYAlignment = true, Enum.TextYAlignment.Top
+    if o.code then t.Font, t.TextSize = CODE, 13 end
+    local side = self.lines and 16 or 4
+    return self:add({ root = root, when = function() return (o.when == nil or o.when() == true) and (read(o.text) or "") ~= "" end, height = function(w)
+      local text = read(o.text) or ""
+      local h = textHeight(text, o.code and 13 or o.size or 14, w - side * 2, o.code and CODE or REG)
+      if o.max then h = math.min(h, o.max) end
+      put(t, "Text", text)
+      if type(o.color) == "function" then paint(t, "TextColor3", o.color()) end
+      local v = self.lines and 11 or 0
+      place(t, side, v, w - side * 2, h)
+      return h + v * 2
+    end })
+  end
+  -- list rows from items(): { title, sub, side, dot = palette name / Color3, check = true / false / nil, dim, click, button, buttonKind, onButton, button2, onButton2 }
+  function Box:list(o)
+    local root, pool = box(self.root), {}
+    local shownItems = {}
+    local function make(i)
+      local r = {}
+      r.b = press(root, nil, nil, function() if r.it and r.it.click then r.it.click() end end, self.win.conns)
+      r.rule = box(r.b, "line")
+      r.edge = box(r.b, "track", 6)
+      r.hole = box(r.edge, "card", 5)
+      r.mark = box(r.edge, "onAccent", 2)
+      r.dot = box(r.b, "meta", 5)
+      r.t, r.s = label(r.b, 16, "text"), label(r.b, 13, "meta")
+      r.t.TextTruncate, r.s.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
+      r.g = label(r.b, 14, "soft", false, "Right")
+      r.g.TextTruncate = Enum.TextTruncate.AtEnd
+      r.b1 = press(r.b, "field", 8, function() if r.it and r.it.onButton then r.it.onButton() end end, self.win.conns)
+      r.b2 = press(r.b, "field", 8, function() if r.it and r.it.onButton2 then r.it.onButton2() end end, self.win.conns)
+      for _, x in ipairs({ r.b1, r.b2 }) do x.Font, x.TextSize = BOLD, 14 end
+      pool[i] = r
+      return r
+    end
+    local function rowH(it) return it.sub and it.sub ~= "" and 56 or 46 end
+    return self:add({ root = root, when = o.when, height = function()
+      shownItems = o.items()
+      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
+      local h = 0
+      for _, it in ipairs(shownItems) do h += rowH(it) end
+      return h
+    end, draw = function(w)
+      local y = 0
+      for i = 1, math.max(#shownItems, #pool) do
+        local it, r = shownItems[i], pool[i] or make(i)
+        put(r.b, "Visible", it ~= nil)
+        r.it = it
+        if it then
+          local h, x, right = rowH(it), 16, w - 16
+          place(r.b, 0, y, w, h)
+          put(r.rule, "Visible", i > 1)
+          place(r.rule, 16, 0, w - 32, 1)
+          put(r.edge, "Visible", it.check ~= nil)
+          if it.check ~= nil then
+            place(r.edge, x, h / 2 - 11, 22, 22)
+            paint(r.edge, "BackgroundColor3", it.check and "accent" or "track")
+            put(r.hole, "Visible", not it.check)
+            place(r.hole, 2, 2, 18, 18)
+            put(r.mark, "Visible", it.check)
+            place(r.mark, 7, 7, 8, 8)
+            x += 34
+          end
+          put(r.dot, "Visible", it.dot ~= nil)
+          if it.dot then
+            place(r.dot, x, h / 2 - 5, 10, 10)
+            if type(it.dot) == "string" then paint(r.dot, "BackgroundColor3", it.dot)
+            else painted[r.dot] = nil put(r.dot, "BackgroundColor3", it.dot) end
+            x += 20
+          end
+          for n, x1 in ipairs({ r.b1, r.b2 }) do
+            local text = n == 1 and it.button or n == 2 and it.button2 or nil
+            put(x1, "Visible", text ~= nil)
+            if text then
+              put(x1, "Text", text)
+              dressButton(x1, (n == 1 and it.buttonKind or it.button2Kind) or "plain")
+              place(x1, right - 80, h / 2 - 17, 80, 34)
+              right -= 88
+            end
+          end
+          local sideText = it.side or ""
+          local sideW = sideText ~= "" and math.min(#sideText * 8 + 8, w * 0.45) or 0
+          put(r.g, "Text", sideText)
+          paint(r.g, "TextColor3", it.sideColor or "soft")
+          place(r.g, right - sideW, 0, sideW, h)
+          right -= sideW > 0 and sideW + 8 or 0
+          local two = it.sub ~= nil and it.sub ~= ""
+          put(r.t, "Text", it.title)
+          put(r.s, "Text", it.sub or "")
+          paint(r.t, "TextColor3", it.dim and "meta" or "text")
+          place(r.t, x, two and 8 or 0, right - x, two and 22 or h)
+          place(r.s, x, 30, right - x, two and 18 or 0)
+          y += h
+        end
+      end
+    end })
+  end
+  function Box:custom(o)   -- o.build(root, conns) once, o.height(w), o.draw(root, w, h)
+    local root = box(self.root)
+    if o.build then o.build(root, self.win.conns) end
+    return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
+  end
+
+  -- ----- window: header, tabs, scrolling page, footer with the one main action -----
+  -- o: name, title, sub(), order, x, y (0-1 of the screen), w, h, tabs = { { key, text } }, conns, current(), keyFile, blocked, tick(), lock()
+  function U.window(o)
+    local win = { conns = o.conns, visible = true, tab = o.tabs and o.tabs[1][1] or "main", pages = {} }
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = o.name, false, o.order or 60
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local frame = box(gui, "bg", 12)
+    frame.Active, frame.Draggable = true, true
+    win.gui, win.frame = gui, frame
+    local W, H = o.w or 440, o.h or 600
+    local sizeFile = "bc_ui_box_" .. o.name .. ".txt"
+    pcall(function()
+      local a, b = readfile(sizeFile):match("(%d+),(%d+)")
+      if a then W, H = tonumber(a), tonumber(b) end
+    end)
+    local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
+    title.Text = o.title
+    local hide = press(frame, "field", 8, function() win.visible = false end, o.conns)
+    hide.Font, hide.TextSize, hide.Text = BOLD, 14, "Hide"
+    paint(hide, "TextColor3", "text")
+    -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
+    local key = { name = "LeftAlt", listening = false, blockedUntil = 0 }
+    pcall(function()
+      local saved = readfile(o.keyFile):match("%a%w*")
+      if saved and Enum.KeyCode[saved] then key.name = saved end
+    end)
+    local function isKey(code)
+      if key.name == "LeftAlt" or key.name == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+      return code.Name == key.name
+    end
+    local keyBtn = press(frame, "bg", 8, function() key.listening = not key.listening end, o.conns)
+    keyBtn.Font, keyBtn.TextSize = REG, 13
+    paint(keyBtn, "TextColor3", "meta")
+    table.insert(o.conns, UISvc.InputBegan:Connect(function(input)
+      if not o.current() then return end
+      if input.UserInputType ~= Enum.UserInputType.Keyboard then key.downAt = nil return end
+      local code = input.KeyCode
+      if key.listening then
+        if code == Enum.KeyCode.Unknown then return end
+        key.listening, key.downAt = false, nil
+        if code == Enum.KeyCode.Escape then return end
+        if o.blocked and o.blocked[code.Name] then key.blockedUntil = os.clock() + 2 return end
+        key.name = code.Name == "RightAlt" and "LeftAlt" or code.Name
+        pcall(writefile, o.keyFile, key.name)
+      elseif isKey(code) and not UISvc:GetFocusedTextBox() then key.downAt = os.clock()
+      else key.downAt = nil end
+    end))
+    table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- tabs
+    local tabs = {}
+    for i, t in ipairs(o.tabs or {}) do
+      local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
+      b.TextSize = 15
+      tabs[i] = { b = b, bar = box(b, "accent", 2), key = t[1], text = t[2] }
+    end
+    local tabLine = box(frame, "line")
+    function win.page(name)
+      name = name or "main"
+      if win.pages[name] then return win.pages[name].body end
+      local s = Instance.new("ScrollingFrame")
+      s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
+      paint(s, "ScrollBarImageColor3", "track")
+      s.Parent = frame
+      local body = newBox(box(s), win, 0, 12, false)
+      win.pages[name] = { scroll = s, body = body }
+      return body
+    end
+    local footLine, foot = box(frame, "line"), box(frame)
+    win.footer = newBox(foot, win, 0, 10, false)
+    local tab = press(gui, "accent", 8, function() win.visible = true end, o.conns)
+    tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
+    paint(tab, "TextColor3", "onAccent")
+    tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
+    -- resize grip
+    local grip, drag = press(frame, nil, nil, function() end, o.conns), nil
+    grip.Name, grip.ZIndex = "Grip", 50
+    local g1, g2 = box(grip, "track"), box(grip, "track")
+    local function pointer(i, moving)
+      local t = i.UserInputType
+      return t == Enum.UserInputType.Touch or t == (moving and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+    end
+    table.insert(o.conns, grip.InputBegan:Connect(function(i)
+      if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, w = W, h = H } end
+    end))
+    table.insert(o.conns, UISvc.InputChanged:Connect(function(i)
+      if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+    end))
+    table.insert(o.conns, UISvc.InputEnded:Connect(function(i)
+      if drag and pointer(i) then drag.done = true end
+      if i.UserInputType == Enum.UserInputType.Keyboard and key.downAt and isKey(i.KeyCode) and o.current() then
+        if os.clock() - key.downAt <= 0.6 then win.visible = not win.visible end
+        key.downAt = nil
+      end
+    end))
+    local scaler = Instance.new("UIScale")
+    scaler.Parent = frame
+    local placed, zoom, shownTab
+
+    function win.refresh()
+      local want = PAL[G.BC_UI_THEME == "light" and "light" or "dark"]
+      if want ~= U.colors then
+        U.colors = want
+        for obj, props in pairs(painted) do for prop, name in pairs(props) do obj[prop] = want[name] end end
+      end
+      local room = gui.AbsoluteSize
+      local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
+      zoom = math.min(G.BC_UI_ZOOM, (rw - 12) / 340)
+      if drag then
+        W, H = math.floor(drag.w + drag.dx / zoom), math.floor(drag.h + drag.dy / zoom)
+        if drag.done then drag = nil pcall(writefile, sizeFile, W .. "," .. H) end
+      end
+      W, H = math.clamp(W, 340, 900), math.clamp(H, 260, 1200)
+      local w, h = math.min(W, math.floor((rw - 12) / zoom)), math.min(H, math.floor((rh - 12) / zoom))
+      put(scaler, "Scale", zoom)
+      if not placed and room.X > 100 then
+        placed = true
+        frame.Position = UDim2.fromOffset(math.clamp(rw * (o.x or 0.5), 6, math.max(rw - w * zoom - 6, 6)), math.clamp(rh * (o.y or 0.1), 6, math.max(rh - h * zoom - 6, 6)))
+      end
+      put(frame, "Visible", win.visible)
+      if cache[frame].fw ~= w or cache[frame].fh ~= h then cache[frame].fw, cache[frame].fh = w, h frame.Size = UDim2.fromOffset(w, h) end
+      put(tab, "Visible", not win.visible and not UISvc.KeyboardEnabled)
+      if not win.visible then return end
+      local locked = o.lock ~= nil and o.lock() == true
+      place(title, 18, 12, w - 180, 26)
+      place(sub, 18, 38, w - 36, 18)
+      put(sub, "Text", o.sub and o.sub() or "")
+      place(hide, w - 76, 12, 62, 28)
+      place(keyBtn, w - 166, 12, 86, 28)
+      put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
+      local y = 66
+      local n = #tabs
+      for i, t in ipairs(tabs) do
+        put(t.b, "Visible", not locked)
+        local on = t.key == win.tab
+        local tw = (w - 24) / n
+        place(t.b, 12 + (i - 1) * tw, y, tw, 34)
+        put(t.b, "Text", read(t.text))
+        put(t.b, "Font", on and BOLD or REG)
+        paint(t.b, "TextColor3", on and "text" or "meta")
+        put(t.bar, "Visible", on)
+        place(t.bar, 8, 31, tw - 16, 3)
+      end
+      put(tabLine, "Visible", n > 0 and not locked)
+      if n > 0 and not locked then place(tabLine, 0, y + 34, w, 1) y += 35 end
+      local fh = locked and 0 or win.footer:layout(w - 32)
+      put(foot, "Visible", fh > 0)
+      put(footLine, "Visible", fh > 0)
+      local bottom = h
+      if fh > 0 then
+        place(foot, 16, h - fh - 16, w - 32, fh)
+        bottom = h - fh - 28
+        place(footLine, 0, bottom, w, 1)
+      end
+      local active = locked and "lock" or win.tab
+      for name, p in pairs(win.pages) do
+        put(p.scroll, "Visible", name == active)
+        if name == active then
+          place(p.scroll, 0, y, w, math.max(bottom - y, 10))
+          local ch = p.body:layout(w - 32)
+          place(p.body.root, 16, 14, w - 32, ch)
+          if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 30) end
+        end
+      end
+      shownTab = active
+      place(grip, w - 22, h - 22, 22, 22)
+      place(g1, 4, 14, 12, 2)
+      place(g2, 14, 4, 2, 12)
+    end
+    function win.run()   -- the panel loop
+      gui.Parent = GUI_PARENT
+      task.spawn(function()
+        while o.current() and gui.Parent do
+          local ok, err = pcall(function()
+            if o.tick then o.tick() end
+            win.refresh()
+          end)
+          if not ok then
+            pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
+            if win.lastError ~= err then win.lastError = err warn("[BC panel] " .. tostring(err)) end
+          end
+          task.wait(drag and 0.03 or 0.12)
+        end
+        if o.closed then o.closed() end
+      end)
+    end
+    return win
+  end
+  return U
+end)()
+-- ===== end of BC UI KIT =====
+-- ===== panel =====
 local busyPrep = false
+-- change the orientation, then redraw the preview (not while building)
 local function reorient(fn)
-  if not guard() or running or busyPrep then return end
+  if not current() or running or busyPrep then return end
   busyPrep = true
   task.spawn(function()
     fn()
     saveState()
     pcall(prepare, false)
-    st.status = ("Rotasi %d derajat, laut di sisi %s%s. %s"):format(state.rot or 0,
-      SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, state.mirror and ", cermin" or "", coastReport)
+    st.status = ("Turned %d degrees, sea on the %s side%s. %s"):format(state.rot or 0,
+      SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, state.mirror and ", mirrored" or "", coastReport)
     busyPrep = false
   end)
 end
-table.insert(conns, rotBtn.MouseButton1Click:Connect(function()
-  reorient(function() state.rot = ((state.rot or 0) + 90) % 360 end)
-end))
-table.insert(conns, mirBtn.MouseButton1Click:Connect(function()
-  reorient(function() state.mirror = not state.mirror end)
-end))
-table.insert(conns, seaBtn.MouseButton1Click:Connect(function()
-  reorient(function() state.rot = nil end)
-end))
--- gedung yang dipasang ternyata membelakangi laut -> putar semua 180 derajat (berlaku untuk gedung berikutnya)
-table.insert(conns, flipBtn.MouseButton1Click:Connect(function()
-  reorient(function() state.flip = not state.flip end)
-end))
-table.insert(conns, prevBtn.MouseButton1Click:Connect(function()
-  if not guard() or busyPrep then return end
-  previewOn = not previewOn
-  if previewOn then
-    busyPrep = true
-    task.spawn(function() pcall(showPreview) busyPrep = false end)
-  else
-    clearPreview()
-  end
-end))
--- MODE RINGAN (white screen): dunia 3D tidak digambar + FPS dibatasi; pembangunan tetap jalan. Disimpan, jadi tetap
--- nyala setelah dijalankan ulang / rejoin. Diterapkan dari loop panel, bukan dari thread tombol (batas capability).
-table.insert(conns, lightBtn.MouseButton1Click:Connect(function()
-  if not guard() then return end
-  state.light = not state.light
-  pcall(saveState)
-end))
 function Q.applyLight(on)
-  if (Q.lightOn or false) == on then return end   -- belum pernah dinyalakan: jangan sentuh FPS / 3D (bisa milik hub)
+  if (Q.lightOn or false) == on then return end   -- never switched on: leave FPS / 3D alone (another panel may own it)
   Q.lightOn = on
   local ok, err = pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not on) end)
   if setfpscap then pcall(setfpscap, on and 10 or 60) end
   if on and previewOn then previewOn = false clearPreview() end
   if not ok then note("mode ringan gagal: %s", tostring(err)) end
 end
--- anti-AFK: Roblox menendang setelah 20 menit tanpa input
+-- anti-AFK: Roblox kicks after 20 minutes without input
 table.insert(conns, lp.Idled:Connect(function()
   pcall(function()
     local vu = game:GetService("VirtualUser")
@@ -2139,176 +2685,54 @@ table.insert(conns, lp.Idled:Connect(function()
     vu:ClickButton2(Vector2.new())
   end)
 end))
--- tab kecil hanya untuk perangkat tanpa keyboard (HP); di PC panel hilang total, munculkan lagi dengan tombol pilihan user
-local function togglePanel()
-  local show = not frame.Visible
-  frame.Visible, tab.Visible = show, not show and not UIS.KeyboardEnabled
-end
-table.insert(conns, hideBtn.MouseButton1Click:Connect(togglePanel))
-table.insert(conns, tab.MouseButton1Click:Connect(togglePanel))
--- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
--- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
--- (dipakai game untuk kamera & multi-select) tidak ikut membuka/menutup panel. Teks tombol diubah dari loop sendiri.
-K.hideKey = { file = "bc_key_building.txt", name = "LeftAlt", listening = false, blocked = {  }, msgUntil = 0, TAP = 0.6 }
-pcall(function()
-  local saved = readfile(K.hideKey.file):match("%a%w*")
-  if saved and Enum.KeyCode[saved] then K.hideKey.name = saved end
-end)
-function K.hideKey.matches(code)
-  local n = K.hideKey.name
-  if n == "LeftAlt" or n == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
-  return code.Name == n
-end
-function K.hideKey.begin(input)
-  local hk = K.hideKey
-  if input.UserInputType ~= Enum.UserInputType.Keyboard then hk.downAt = nil return end   -- klik mouse = bukan tap
-  local code = input.KeyCode
-  if hk.listening then
-    if code == Enum.KeyCode.Unknown then return end
-    hk.listening, hk.downAt = false, nil
-    if code == Enum.KeyCode.Escape then return end
-    if hk.blocked[code.Name] then hk.msgUntil = os.clock() + 2 return end   -- sudah dipakai fungsi lain
-    hk.name = (code.Name == "RightAlt") and "LeftAlt" or code.Name
-    pcall(writefile, hk.file, hk.name)
-  elseif hk.matches(code) and not UIS:GetFocusedTextBox() then
-    hk.downAt = os.clock()
-  else
-    hk.downAt = nil
-  end
-end
-function K.hideKey.finish(input)
-  local hk = K.hideKey
-  if input.UserInputType ~= Enum.UserInputType.Keyboard or not hk.downAt or not hk.matches(input.KeyCode) then return false end
-  local tap = os.clock() - hk.downAt <= hk.TAP
-  hk.downAt = nil
-  return tap
-end
-function K.hideKey.text()
-  local hk = K.hideKey
-  if hk.listening then return "tekan..." end
-  if os.clock() < hk.msgUntil then return "dipakai!" end
-  return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
-end
-K.hideKey.button = button(226, 6, 74, 22, "")
-K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 12, Enum.TextTruncate.AtEnd
-table.insert(conns, K.hideKey.button.MouseButton1Click:Connect(function()
-  if not current() then return end
-  K.hideKey.listening = not K.hideKey.listening
-end))
-table.insert(conns, UIS.InputBegan:Connect(function(input)
-  if current() then K.hideKey.begin(input) end
-end))
-table.insert(conns, UIS.InputEnded:Connect(function(input)
-  if current() and K.hideKey.finish(input) then togglePanel() end
-end))
-table.insert(conns, UIS.WindowFocusReleased:Connect(function() K.hideKey.downAt = nil end))
-task.spawn(function()
-  while current() do
-    pcall(function() K.hideKey.button.Text = K.hideKey.text() end)
-    task.wait(0.2)
-  end
-end)
-gui.Parent = GUI_PARENT
-local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
--- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
--- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
-if type(G.BC_UI_SCALE) ~= "number" then
-  local ok, t = pcall(readfile, "bc_ui_scale.txt")
-  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
-end
-if G.BC_UI_THEME == nil then
-  local ok, t = pcall(readfile, "bc_ui_theme.txt")
-  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
-end
-task.spawn(function()
-  local PAIRS = {   -- dark -> light
-    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
-    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
-    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
-    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
-    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
-  }
-  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
-  local toLight, toDark = {}, {}
-  for _, p in ipairs(PAIRS) do
-    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
-    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
-  end
-  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
-  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
-  local scaler = Instance.new("UIScale")
-  scaler.Parent = frame
-  local lastScale, theme, paintAt = nil, "dark", -1
-  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
-  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
-  local own = 1
-  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
-  local drag, input = nil, game:GetService("UserInputService")
-  local grip = Instance.new("TextButton")
-  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
-  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
-  grip.Parent = frame
-  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
-    local b = Instance.new("Frame")
-    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
-    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
-    b.Parent = grip
-  end
-  local function pointer(i, held)
-    local t = i.UserInputType
-    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
-  end
-  table.insert(conns, grip.InputBegan:Connect(function(i)
-    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
-  end))
-  table.insert(conns, input.InputChanged:Connect(function(i)
-    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
-  end))
-  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
-  while current() do
-    if drag then
-      pcall(function()
-        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
-        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
-        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
-      end)
+local win
+win = UI.window({ name = "BCBlueprintBuild", title = "Automatic Building", order = 60, x = 0.01, y = 0.1, w = 440, h = 620, conns = conns, current = current,
+  keyFile = "bc_key_building.txt",
+  sub = function() return running and "Building your city" or bp and "Ready to build" or "Blueprint file is missing" end,
+  closed = function() if Q.stopAll then Q.stopAll() end end,
+  tick = function()
+    Q.applyLight(state.light == true)
+    if os.clock() - (st.warnAt or 0) > 15 then st.warn = "" end   -- old messages should not stay
+  end })
+do
+  local free = function() return not running and not busyPrep and "plain" or "off" end
+  local p = win.page()
+  local s = p:section("Progress", { when = function() return st.stats ~= nil and st.stats ~= "" end })
+  s:note({ size = 15, color = "text", text = function() return st.stats end })
+  s = p:section("Position on your land", { help = function() return running and "Stop building to change this." or "Check the preview in the world before you start." end })
+  s:toggle({ label = "Show preview", help = function() return busyPrep and "Drawing..." or "Coloured boxes where buildings will stand" end, get = function() return previewOn end, click = function()
+    if busyPrep then return end
+    previewOn = not previewOn
+    if previewOn then
+      busyPrep = true
+      task.spawn(function() pcall(showPreview) busyPrep = false end)
+    else
+      clearPreview()
     end
-    if os.clock() - paintAt > 0.25 then pcall(function()
-      paintAt = os.clock()
-      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
-      if swap then
-        theme = G.BC_UI_THEME
-        retheme(function(c) return swap[key(c)] or c end)
-      end
-      for _, o in ipairs(gui:GetDescendants()) do
-        if o:IsA("GuiObject") then
-          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
-          local button = o:IsA("TextButton")
-          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
-            local k = key(o.TextColor3)
-            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
-              local b = o.BackgroundColor3
-              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
-              if key(want) ~= k then o.TextColor3 = want end
-            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
-          end
-        end
-      end
-    end) end
-    pcall(function()
-      local room = gui.AbsoluteSize
-      if room.X < 100 or room.Y < 100 then return end
-      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
-      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
-      if s == lastScale then return end
-      lastScale, scaler.Scale = s, s
-      local p = frame.Position
-      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
-      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
-    end)
-    task.wait(drag and 0.03 or 0.25)
-  end
-end)
+  end })
+  s:action({ label = "Rotation", help = function() return state.rot and state.rot .. " degrees" or "Automatic" end, text = "Turn 90°", kind = free,
+    click = function() reorient(function() state.rot = ((state.rot or 0) + 90) % 360 end) end })
+  s:action({ label = "Find the sea", help = "Turns the city so the harbour side meets the water", text = "Detect", kind = free,
+    click = function() reorient(function() state.rot = nil end) end })
+  s:toggle({ label = "Mirror", help = "Swaps left and right", get = function() return state.mirror end, click = function() reorient(function() state.mirror = not state.mirror end) end })
+  s:toggle({ label = "Turn buildings around", help = "Use this when buildings face away from the sea", get = function() return state.flip end, click = function() reorient(function() state.flip = not state.flip end) end })
+  s = p:section("While it builds")
+  s:toggle({ label = "Light mode", help = "Stops drawing the 3D world so the PC stays cool. Building goes on", get = function() return state.light end, click = function() state.light = not state.light pcall(saveState) end })
+  p:section("Activity", { when = function() return #st.log > 0 end }):note({ code = true, max = 200, text = function() return table.concat(st.log, "\n") end })
+  win.footer:note({ max = 90, text = function() return st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "") end })
+  win.footer:buttons({ { text = function() return running and "Stop building" or "Start building" end, kind = function() return running and "danger" or bp and "primary" or "off" end, click = function()
+    if not current() then return end
+    Q.resuming = nil
+    if running then running = false state.auto = false pcall(saveState) st.status = "Stopping..." return end
+    if not bp then st.status = "The file " .. K.BP_FILE .. " is not in the executor workspace folder." return end
+    running, state.auto = true, true
+    pcall(saveState)
+    st.status = "Starting..."
+    task.spawn(runLoop)
+  end } }, { big = true })
+end
+local gui = win.gui
+win.run()
 
 local function stop()
   if Q.lightOn then pcall(Q.applyLight, false) end
@@ -2317,10 +2741,11 @@ local function stop()
   pcall(clearPreview)
   pcall(function() gui:Destroy() end)
 end
-G.BC_BPBUILD = { stop = stop }
+Q.stopAll = stop
+G.BC_BPBUILD = { stop = stop, show = function() win.visible = not win.visible end, shown = function() return win.visible end }
 
 if not bp then
-  st.status = "File " .. K.BP_FILE .. " belum ada di folder workspace executor."
+  st.status = "The file " .. K.BP_FILE .. " is not in the executor workspace folder."
 else
   -- langsung tampilkan pratinjau supaya posisi & arah laut bisa dicek sebelum MULAI
   previewOn = not state.light
@@ -2328,8 +2753,8 @@ else
     busyPrep = true
     local ok, err = pcall(prepare, false)
     busyPrep = false
-    st.status = ok and ("Pratinjau: rotasi %d, laut di sisi %s. %s"):format(
-      state.rot or 0, SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, coastReport) or ("Gagal menyiapkan: " .. tostring(err))
+    st.status = ok and ("Preview: turned %d degrees, sea on the %s side. %s"):format(
+      state.rot or 0, SIDES[math.floor((state.rot or 0) / 90) % 4 + 1].name, coastReport) or ("Could not prepare: " .. tostring(err))
   end)
 end
 -- ===== LANJUT OTOMATIS setelah rejoin (hanya kalau sebelumnya sedang membangun) =====
@@ -2337,7 +2762,7 @@ end
 -- pastikan laut di sisi yang sama dengan rotasi tersimpan. Kalau ragu: tidak membangun, beri tahu alasannya.
 function Q.autoCancel(fmt, ...)
   Q.resuming = nil
-  st.status = "Lanjut otomatis DIBATALKAN: " .. fmt:format(...) .. " Cek pratinjau, lalu klik MULAI."
+  st.status = "Did not continue by itself: " .. fmt:format(...) .. " Check the preview, then press Start building."
   note("%s", st.status)
 end
 function Q.autoResume()
@@ -2348,7 +2773,7 @@ function Q.autoResume()
     plot = plot or PlotUtil.GetOwnedPlot(lp.UserId)
     local n = Q.ownedModels()
     if n ~= lastN then lastN, stableAt = n, os.clock() end
-    st.status = ("Lanjut otomatis: memuat kota %d/%d (klik MULAI untuk langsung jalan)"):format(n, need)
+    st.status = ("Continuing soon: city loading %d/%d (press Start to go now)"):format(n, need)
     if plot and n >= need and os.clock() - stableAt >= 15 then break end
     if os.clock() - t0 > 900 then return Q.autoCancel("kota baru termuat %d dari %d.", n, need) end
     task.wait(1)
@@ -2382,24 +2807,3 @@ if type(G.BC_RESUME) == "table" and G.BC_RESUME["automatic_building.lua"] then
     end)
   end
 end
-task.spawn(function()
-  while current() and gui.Parent do
-    pcall(function()
-      startBtn.Text = running and "Berhenti" or "Mulai membangun"
-      startBtn.BackgroundColor3 = running and C.stop or C.go
-      rotBtn.Text = "Putar: " .. (state.rot and (state.rot .. "°") or "auto")
-      mirBtn.Text = "Cermin: " .. (state.mirror and "ya" or "tidak")
-      prevBtn.Text = busyPrep and "Menggambar..." or ("Pratinjau: " .. (previewOn and "tampil" or "sembunyi"))
-      Q.applyLight(state.light == true)
-      lightBtn.Text = "Mode ringan: " .. (state.light and "nyala" or "mati")
-      lightBtn.BackgroundColor3 = state.light and C.on or C.btn
-      flipBtn.Text = "Balik arah: " .. (state.flip and "ya" or "tidak")
-      statsLbl.Text = st.stats
-      if os.clock() - (st.warnAt or 0) > 15 then st.warn = "" end   -- pesan lama jangan tertinggal di panel
-      statusLbl.Text = st.status .. (st.warn ~= "" and ("\nGame: " .. st.warn) or "")
-      logLbl.Text = table.concat(st.log, "\n")
-    end)
-    task.wait(0.5)
-  end
-  stop()
-end)

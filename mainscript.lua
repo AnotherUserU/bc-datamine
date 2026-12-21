@@ -152,7 +152,7 @@ local CAT = {}
 for _, c in ipairs(CATS) do CAT[c.id] = c end
 K.MINE_COLOR, K.DEAD_COLOR = Color3.fromRGB(80, 220, 80), Color3.fromRGB(150, 150, 150)
 -- show = sakelar utama label ESP (default mati). Kategori tetap dipakai MARK rudal walau label mati.
-local esp = { show = false, mine = false, hideDead = true, stream = true, status = "Siap", scanning = false, dirty = true }
+local esp = { show = false, mine = false, hideDead = true, stream = true, status = "Ready", scanning = false, dirty = true }
 local entries = {}            -- model -> entry
 local playerOn = {}           -- UserId -> false kalau dimatikan
 
@@ -339,14 +339,14 @@ end
 
 local function fullRescan()
   if esp.scanning then return end
-  esp.scanning, esp.status = true, "Memuat semua plot..."
+  esp.scanning, esp.status = true, "Loading every city..."
   task.spawn(function()
     streamAll()
     task.wait(2)
     local ok, err = pcall(scan)
     local n = 0
     for _ in pairs(entries) do n = n + 1 end
-    esp.status = ok and ("Scan: %d objek"):format(n) or ("Scan ERR: " .. tostring(err))
+    esp.status = ok and ("%d objects found"):format(n) or ("Scan ERR: " .. tostring(err))
     if not ok then log("ESP", esp.status) end
     esp.scanning = false
   end)
@@ -445,7 +445,7 @@ end)
 -- =====================================================================================================
 -- RUDAL: auto-mark lewat fungsi game MissileTargeting.assignTarget (getgc)
 -- =====================================================================================================
-local mis = { limit = 0, fill = false, baseKey = nil, status = "Buka targeting rudal + pilih munisi, lalu MARK", busy = false }
+local mis = { limit = 0, fill = false, baseKey = nil, status = "Open missile targeting in the game first.", busy = false }
 
 local function bases()
   local list = {}
@@ -509,7 +509,7 @@ end
 -- dijalankan di thread sendiri (memanggil fungsi game); hanya menulis mis.status
 local function markWork()
   local fn = findAssign()
-  if not fn then mis.status = "assignTarget tidak ketemu (buka targeting rudal dulu)" return end
+  if not fn then mis.status = "Open missile targeting in the game first." return end
   local limit = mis.limit > 0 and mis.limit or math.huge
   local list = markCandidates()
   local n, skipped, stopMsg = 0, 0, nil
@@ -527,7 +527,7 @@ local function markWork()
       end
     end
   until stopMsg or not mis.fill or passN == 0 or n >= limit
-  mis.status = ("Marked %d dari %d target%s%s"):format(n, #list,
+  mis.status = ("Marked %d of %d targets%s%s"):format(n, #list,
     skipped > 0 and (", %d ditolak"):format(skipped) or "",
     (n == 0 and stopMsg) and (" | " .. tostring(stopMsg)) or "")
   log("MIS", mis.status)
@@ -599,7 +599,7 @@ end
 
 local function onFound(pool, i)
   shuf.found, shuf.on = true, false
-  shuf.status = ("AUGUSTUS DITEMUKAN (kandidat #%d)! Buka City Hall dan appoint."):format(i)
+  shuf.status = ("AUGUSTUS FOUND (candidate %d)! Open City Hall and appoint."):format(i)
   addHistory(("#%d DITEMUKAN AUGUSTUS VALE"):format(shuf.count))
   saveShuffle()
   log("SHUF", ("DITEMUKAN Augustus slot %d setelah %d shuffle (%d PP). Pool: %s"):format(i, shuf.count, shuf.spent, poolText(pool)))
@@ -617,7 +617,7 @@ local function shuffleOnce()
   local ok, res, msg = pcall(ShuffleRemote.InvokeServer, ShuffleRemote)
   if not ok or res ~= true then
     shuf.fails = shuf.fails + 1
-    shuf.err = (ok and "ditolak: " or "error: ") .. tostring(ok and (msg or res) or res)
+    shuf.err = (ok and "refused: " or "error: ") .. tostring(ok and (msg or res) or res)
     addHistory("GAGAL " .. shuf.err)
     saveShuffle()
     log("SHUF", shuf.err)
@@ -641,11 +641,11 @@ local function shuffleStep()
   shuf.pp = s.pp
   if shuf.pool == "-" then shuf.pool = poolText(s.pool) end
   if not shuf.on then return 1 end
-  if not shuf.ready then shuf.status = "City Hall belum jadi / belum ada" return 2 end
+  if not shuf.ready then shuf.status = "You need a finished City Hall" return 2 end
   local i = rareIndex(s.pool)
   if i then onFound(s.pool, i) return 1 end
   if s.pp < SHUFFLE_COST then
-    shuf.status = ("Menunggu PP %d/%d"):format(s.pp, SHUFFLE_COST)
+    shuf.status = ("Waiting for political power %d/%d"):format(s.pp, SHUFFLE_COST)
     return 2
   end
   shuf.status = "Shuffle..."
@@ -864,7 +864,7 @@ end
 -- =====================================================================================================
 K.WEBHOOK_FILE = "bc_hub_webhook.txt"
 local httpRequest = (syn and syn.request) or http_request or request or (http and http.request)
-local hook = { url = "", every = 0, lastSent = os.clock(), status = "Belum diatur", busy = false }
+local hook = { url = "", every = 0, lastSent = os.clock(), status = "Not set", busy = false }
 K.AUTOSEND_FILE = "bc_hub_autosend.txt"   -- menit kirim otomatis, disimpan supaya autoexec tidak reset
 pcall(function()
   if isfile and isfile(K.WEBHOOK_FILE) then hook.url = readfile(K.WEBHOOK_FILE):gsub("%s", "") end
@@ -900,7 +900,7 @@ local function isKey(url)
 end
 hook.url = extractWebhook(hook.url) or hook.url   -- file lama bisa berisi karakter tak terlihat
 local unlocked = isKey(hook.url)
-if hook.url ~= "" then hook.status = unlocked and "Siap" or "URL tersimpan bukan kunci yang benar" end
+if hook.url ~= "" then hook.status = unlocked and "Ready" or "The saved link is not the right key" end
 
 local function summary(note)
   return ("**BC Hub** (%s) %s\nShuffle: %d | PP terpakai: %d | PP: %d | Gagal: %d\nAnti-AFK dicegah %dx"
@@ -1045,11 +1045,11 @@ end
 
 sendLog = function(note)
   if hook.busy then return end
-  hook.busy, hook.status = true, "Mengirim..."
+  hook.busy, hook.status = true, "Sending..."
   task.spawn(function()
     local ok, res = pcall(postLog, note)
     local err = res
-    hook.status = ok and (res > 0 and ("Terkirim %d file baru, %s"):format(res, os.date("%H:%M:%S"))
+    hook.status = ok and (res > 0 and ("Sent %d new files at %s"):format(res, os.date("%H:%M:%S"))
       or ("Tidak ada log baru, " .. os.date("%H:%M:%S"))) or ("Gagal: " .. redact(err))
     if not ok then log("HUB", "webhook " .. hook.status) end
     hook.lastSent, hook.busy = os.clock(), false
@@ -1057,63 +1057,644 @@ sendLog = function(note)
 end
 
 -- =====================================================================================================
--- PANEL (satu jendela, 5 tab). Hanya membaca variabel; tidak memanggil fungsi game.
+-- ===== BC UI KIT (same block in every BC script; source tools/bc/ui/v3/kit.lua) =====
+-- Declarative panel: controls are described once with get / click functions, the panel thread redraws them. Potassium: a
+-- thread that called game modules, and every event thread, may not touch GUI, so clicks only change values.
+-- Theme and text size are shared by all panels: G.BC_UI_THEME ("dark" / "light"), G.BC_UI_ZOOM (set in BC Main).
+local UI = (function()
+  local U = {}
+  local rgb, V2 = Color3.fromRGB, Vector2.new
+  local UISvc = game:GetService("UserInputService")
+  local PAL = {
+    dark = { bg = rgb(11, 23, 33), card = rgb(20, 37, 50), field = rgb(33, 55, 72), line = rgb(38, 60, 77), text = rgb(238, 245, 249),
+      soft = rgb(182, 201, 214), meta = rgb(146, 169, 184), accent = rgb(22, 118, 164), onAccent = rgb(255, 255, 255), sel = rgb(24, 74, 101),
+      link = rgb(124, 208, 247), danger = rgb(176, 58, 50), track = rgb(70, 97, 117), knob = rgb(255, 255, 255), bad = rgb(255, 146, 136) },
+    light = { bg = rgb(240, 246, 250), card = rgb(255, 255, 255), field = rgb(222, 234, 242), line = rgb(214, 227, 236), text = rgb(10, 32, 46),
+      soft = rgb(50, 74, 90), meta = rgb(82, 104, 119), accent = rgb(14, 107, 148), onAccent = rgb(255, 255, 255), sel = rgb(196, 225, 241),
+      link = rgb(8, 90, 130), danger = rgb(176, 52, 44), track = rgb(150, 173, 188), knob = rgb(255, 255, 255), bad = rgb(180, 38, 32) },
+  }
+  U.colors = PAL.dark
+  local REG, BOLD, CODE = Enum.Font.GothamMedium, Enum.Font.GothamBold, Enum.Font.Code
+  if G.BC_UI_THEME == nil then
+    local ok, t = pcall(readfile, "bc_ui_theme.txt")
+    G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+  end
+  if type(G.BC_UI_ZOOM) ~= "number" then
+    local ok, t = pcall(readfile, "bc_ui_zoom.txt")
+    G.BC_UI_ZOOM = math.clamp(ok and tonumber(t) or 1, 0.7, 1.6)
+  end
+  -- ----- properties: written only when they change; colours are names from the palette -----
+  local painted, cache = {}, {}
+  local function put(o, prop, v)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c[prop] ~= v then c[prop] = v o[prop] = v end
+  end
+  local function paint(o, prop, name)
+    local p = painted[o]
+    if not p then p = {} painted[o] = p end
+    if p[prop] ~= name then p[prop] = name o[prop] = U.colors[name] end
+  end
+  U.put, U.paint = put, paint
+  local function place(o, x, y, w, h)
+    local c = cache[o]
+    if not c then c = {} cache[o] = c end
+    if c.x ~= x or c.y ~= y then c.x, c.y = x, y o.Position = UDim2.fromOffset(x, y) end
+    if c.w ~= w or c.h ~= h then c.w, c.h = w, h o.Size = UDim2.fromOffset(w, h) end
+  end
+  U.place = place
+  local function box(parent, color, radius)
+    local f = Instance.new("Frame")
+    f.BorderSizePixel = 0
+    if color then paint(f, "BackgroundColor3", color) else f.BackgroundTransparency = 1 end
+    f.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = f end
+    return f
+  end
+  local function label(parent, size, color, bold, align)
+    local l = Instance.new("TextLabel")
+    l.BackgroundTransparency, l.Text = 1, ""
+    l.Font, l.TextSize = bold and BOLD or REG, size
+    l.TextXAlignment = Enum.TextXAlignment[align or "Left"]
+    paint(l, "TextColor3", color)
+    l.Parent = parent
+    return l
+  end
+  local function press(parent, color, radius, onClick, conns)
+    local b = Instance.new("TextButton")
+    b.BorderSizePixel, b.Text, b.AutoButtonColor = 0, "", false
+    if color then paint(b, "BackgroundColor3", color) else b.BackgroundTransparency = 1 end
+    b.Parent = parent
+    if radius then local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, radius) c.Parent = b end
+    local last = -1
+    table.insert(conns, b.MouseButton1Click:Connect(function()
+      if os.clock() - last < 0.2 then return end
+      last = os.clock()
+      onClick()
+    end))
+    return b
+  end
+  U.box, U.label, U.press = box, label, press
+  -- ----- text height -----
+  local TextSvc = game:GetService("TextService")
+  local heights, heightsN = {}, 0
+  local function textHeight(text, size, width, font)
+    if text == "" then return 0 end
+    local key = size .. "|" .. math.floor(width) .. "|" .. text
+    local h = heights[key]
+    if not h then
+      local ok, v = pcall(function() return TextSvc:GetTextSize(text, size, font or REG, V2(math.max(width, 20), 5000)).Y end)
+      if not ok or type(v) ~= "number" then
+        local n = 0
+        for line in (text .. "\n"):gmatch("(.-)\n") do n += math.max(math.ceil(#line * size * 0.56 / width), 1) end
+        v = n * size * 1.2
+      end
+      h = math.ceil(v) + 2
+      heightsN += 1
+      if heightsN > 600 then heights, heightsN = {}, 0 end   -- live texts change all the time: do not keep them forever
+      heights[key] = h
+    end
+    return h
+  end
+  local function read(v) if type(v) == "function" then return v() end return v end
+
+  -- ----- a Box is a column of controls. Every control: { root, height(width) -> h, draw(width) } -----
+  local Box = {}
+  Box.__index = Box
+  local function newBox(root, win, pad, gap, lines) return setmetatable({ root = root, win = win, items = {}, pad = pad, gap = gap, lines = lines }, Box) end
+  function Box:add(item)
+    self.items[#self.items + 1] = item
+    if self.lines then
+      item.rule = box(item.root, "line")
+      item.rule.ZIndex = 2
+    end
+    return item
+  end
+  function Box:layout(width)
+    local y, shown = self.pad, 0
+    for _, it in ipairs(self.items) do
+      local on = it.when == nil or it.when() == true
+      put(it.root, "Visible", on)
+      if on then
+        shown += 1
+        if shown > 1 then y += (it.above or self.gap) end
+        local h = it.height(width)
+        place(it.root, 0, y, width, h)
+        if it.rule then
+          put(it.rule, "Visible", shown > 1)
+          place(it.rule, 16, 0, width - 32, 1)
+        end
+        if it.draw then it.draw(width, h) end
+        y += h
+      end
+    end
+    return shown > 0 and y + self.pad or 0
+  end
+  -- a titled card
+  function Box:section(title, o)
+    o = o or {}
+    local root = box(self.root)
+    local head = label(root, 15, "text", true)
+    local note = label(root, 13, "meta")
+    note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
+    local card = box(root, "card", 10)
+    local inner = newBox(card, self.win, 0, 0, true)
+    local cardH = 0
+    self:add({ root = root, when = o.when, above = 18, height = function(w)
+      local top = title and 24 or 0
+      local text = read(o.help) or ""
+      local nh = textHeight(text, 13, w - 8)
+      put(head, "Text", read(title) or "")
+      place(head, 4, 0, w - 8, 20)
+      put(note, "Text", text)
+      place(note, 4, top, w - 8, nh)
+      if nh > 0 then top += nh + 6 end
+      cardH = inner:layout(w)
+      place(card, 0, top, w, cardH)
+      return top + cardH
+    end })
+    return inner
+  end
+  -- label + help on the left; returns what the right side needs
+  local function rowText(root, o, rightW)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    name.TextTruncate = Enum.TextTruncate.AtEnd
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local function height(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - 32 - rightW)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      local h = math.max(hh > 0 and 36 + hh + 8 or 46, 46)
+      local x = o.dot and 38 or 16
+      place(name, x, hh > 0 and 9 or 0, w - 16 - x - rightW, hh > 0 and 22 or h)
+      place(help, x, 32, w - 16 - x - rightW, hh)
+      return h
+    end
+    return height, name
+  end
+  function Box:toggle(o)
+    local root = press(self.root, nil, nil, o.click, self.win.conns)
+    local track = box(root, "track", 13)
+    local knob = box(track, "knob", 10)
+    local dot = o.dot and box(root, nil, 6) or nil
+    if dot then dot.BackgroundTransparency = 0 dot.BackgroundColor3 = o.dot end
+    local height, name = rowText(root, o, 62)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      local on = o.get() == true
+      place(track, w - 62, (h - 26) / 2, 46, 26)
+      paint(track, "BackgroundColor3", on and "accent" or "track")
+      place(knob, on and 23 or 3, 3, 20, 20)
+      paint(name, "TextColor3", on and "text" or "soft")
+      if dot then place(dot, 16, h / 2 - 6, 12, 12) end
+    end })
+  end
+  function Box:value(o)   -- read-only line
+    local root = box(self.root)
+    local height = rowText(root, o, 170)
+    local v = label(root, 16, "text", true, "Right")
+    v.TextTruncate = Enum.TextTruncate.AtEnd
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(v, "Text", tostring(o.get()))
+      place(v, w - 180, 0, 164, h)
+    end })
+  end
+  local KINDS = { primary = { "accent", "onAccent" }, plain = { "field", "text" }, danger = { "danger", "onAccent" }, off = { "field", "meta" } }
+  local function dressButton(b, kind)
+    local k = KINDS[kind] or KINDS.plain
+    paint(b, "BackgroundColor3", k[1])
+    paint(b, "TextColor3", k[2])
+  end
+  function Box:action(o)   -- label + help, small button on the right
+    local bw = o.width or 104
+    local root = box(self.root)
+    local height = rowText(root, o, bw + 12)
+    local b = press(root, "field", 8, o.click, self.win.conns)
+    b.Font, b.TextSize = BOLD, 14
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      put(b, "Text", read(o.text))
+      dressButton(b, read(o.kind) or "plain")
+      place(b, w - bw - 12, (h - 34) / 2, bw, 34)
+    end })
+  end
+  function Box:buttons(list, o)   -- a row of equal buttons
+    o = o or {}
+    local root, bs = box(self.root), {}
+    for i, d in ipairs(list) do
+      bs[i] = press(root, "field", 8, d.click, self.win.conns)
+      bs[i].Font, bs[i].TextSize = BOLD, o.big and 17 or 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local side, bh = self.lines and 12 or 0, o.big and 46 or 36
+    return self:add({ root = root, when = o.when, height = function() return bh + side * 2 end, draw = function(w)
+      local shown = {}
+      for i, d in ipairs(list) do
+        local on = d.when == nil or d.when() == true
+        put(bs[i], "Visible", on)
+        if on then shown[#shown + 1] = i end
+      end
+      local each = (w - side * 2 - (#shown - 1) * 8) / math.max(#shown, 1)
+      for n, i in ipairs(shown) do
+        put(bs[i], "Text", read(list[i].text))
+        dressButton(bs[i], read(list[i].kind) or "plain")
+        place(bs[i], side + (n - 1) * (each + 8), side, each, bh)
+      end
+    end })
+  end
+  function Box:choice(o)   -- one of several: options = { { key, text }, ... }
+    local root = box(self.root)
+    local name, help = label(root, 16, "text"), label(root, 13, "meta")
+    help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+    local tray, bs = box(root, "field", 8), {}
+    for i, op in ipairs(o.options) do
+      bs[i] = press(tray, "field", 6, function() o.pick(op[1]) end, self.win.conns)
+      bs[i].Font, bs[i].TextSize = REG, 14
+      bs[i].TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    local cols = o.cols or #o.options
+    local rowsN = math.ceil(#o.options / cols)
+    local side = self.lines and 16 or 0
+    local top = 0
+    return self:add({ root = root, when = o.when, height = function(w)
+      local t = read(o.help) or ""
+      local hh = textHeight(t, 13, w - side * 2)
+      put(name, "Text", read(o.label) or "")
+      put(help, "Text", t)
+      top = side > 0 and 10 or 0
+      if o.label then place(name, side, top, w - side * 2, 22) top += 26 end
+      if hh > 0 then place(help, side, top, w - side * 2, hh) top += hh + 6 end
+      return top + rowsN * 34 + 6 + (side > 0 and 12 or 0)
+    end, draw = function(w)
+      local tw = w - side * 2
+      place(tray, side, top, tw, rowsN * 34 + 6)
+      local each, now = (tw - 6) / cols, o.get()
+      for i, op in ipairs(o.options) do
+        local on = op[1] == now
+        put(bs[i], "Text", read(op[2]))
+        put(bs[i], "Font", on and BOLD or REG)
+        paint(bs[i], "BackgroundColor3", on and "accent" or "field")
+        paint(bs[i], "TextColor3", on and "onAccent" or "soft")
+        place(bs[i], 3 + ((i - 1) % cols) * each, 3 + math.floor((i - 1) / cols) * 34, each, 34)
+      end
+    end })
+  end
+  -- text the player types. set(text) may return the text to show instead. Read here (panel thread) once typing stops
+  local function editor(parent, o)
+    local t = Instance.new("TextBox")
+    t.BorderSizePixel, t.ClearTextOnFocus, t.Text = 0, false, tostring(o.get and o.get() or "")
+    t.Font, t.TextSize = o.lines and CODE or REG, 15
+    t.PlaceholderText = o.placeholder or ""
+    t.TextTruncate = o.lines and Enum.TextTruncate.None or Enum.TextTruncate.AtEnd
+    paint(t, "BackgroundColor3", "field")
+    paint(t, "TextColor3", "text")
+    paint(t, "PlaceholderColor3", "meta")
+    t.Parent = parent
+    local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 8) c.Parent = t
+    local p = Instance.new("UIPadding")
+    p.PaddingLeft, p.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+    if o.lines then p.PaddingTop, p.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8) end
+    p.Parent = t
+    local last = t.Text
+    return t, function()
+      if t:IsFocused() then return end
+      if t.Text ~= last then
+        local shown = o.set(t.Text)
+        if shown ~= nil then t.Text = tostring(shown) end
+        last = t.Text
+      elseif o.get then
+        local v = tostring(o.get())
+        if v ~= last and o.follow then t.Text, last = v, v end
+      end
+    end
+  end
+  function Box:field(o)
+    local root, fw = box(self.root), o.width or 110
+    if o.lines then
+      local name, help = label(root, 16, "text"), label(root, 13, "meta")
+      help.TextWrapped, help.TextYAlignment = true, Enum.TextYAlignment.Top
+      local t, sync = editor(root, o)
+      t.MultiLine, t.TextXAlignment, t.TextYAlignment = true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
+      local top, fh = 0, o.lines * 18 + 16
+      return self:add({ root = root, when = o.when, height = function(w)
+        local text = read(o.help) or ""
+        local hh = textHeight(text, 13, w - 32)
+        put(name, "Text", o.label)
+        put(help, "Text", text)
+        place(name, 16, 10, w - 32, 22)
+        place(help, 16, 34, w - 32, hh)
+        top = 34 + (hh > 0 and hh + 8 or 4)
+        return top + fh + 14
+      end, draw = function(w) place(t, 16, top, w - 32, fh) sync() end })
+    end
+    local height = rowText(root, o, fw + 12)
+    local t, sync = editor(root, o)
+    return self:add({ root = root, when = o.when, height = height, draw = function(w, h)
+      place(t, w - fw - 12, (h - 34) / 2, fw, 34)
+      sync()
+    end })
+  end
+  function Box:note(o)   -- running text
+    local root = box(self.root)
+    local t = label(root, o.size or 14, o.color or "soft")
+    t.TextWrapped, t.TextYAlignment = true, Enum.TextYAlignment.Top
+    if o.code then t.Font, t.TextSize = CODE, 13 end
+    local side = self.lines and 16 or 4
+    return self:add({ root = root, when = function() return (o.when == nil or o.when() == true) and (read(o.text) or "") ~= "" end, height = function(w)
+      local text = read(o.text) or ""
+      local h = textHeight(text, o.code and 13 or o.size or 14, w - side * 2, o.code and CODE or REG)
+      if o.max then h = math.min(h, o.max) end
+      put(t, "Text", text)
+      if type(o.color) == "function" then paint(t, "TextColor3", o.color()) end
+      local v = self.lines and 11 or 0
+      place(t, side, v, w - side * 2, h)
+      return h + v * 2
+    end })
+  end
+  -- list rows from items(): { title, sub, side, dot = palette name / Color3, check = true / false / nil, dim, click, button, buttonKind, onButton, button2, onButton2 }
+  function Box:list(o)
+    local root, pool = box(self.root), {}
+    local shownItems = {}
+    local function make(i)
+      local r = {}
+      r.b = press(root, nil, nil, function() if r.it and r.it.click then r.it.click() end end, self.win.conns)
+      r.rule = box(r.b, "line")
+      r.edge = box(r.b, "track", 6)
+      r.hole = box(r.edge, "card", 5)
+      r.mark = box(r.edge, "onAccent", 2)
+      r.dot = box(r.b, "meta", 5)
+      r.t, r.s = label(r.b, 16, "text"), label(r.b, 13, "meta")
+      r.t.TextTruncate, r.s.TextTruncate = Enum.TextTruncate.AtEnd, Enum.TextTruncate.AtEnd
+      r.g = label(r.b, 14, "soft", false, "Right")
+      r.g.TextTruncate = Enum.TextTruncate.AtEnd
+      r.b1 = press(r.b, "field", 8, function() if r.it and r.it.onButton then r.it.onButton() end end, self.win.conns)
+      r.b2 = press(r.b, "field", 8, function() if r.it and r.it.onButton2 then r.it.onButton2() end end, self.win.conns)
+      for _, x in ipairs({ r.b1, r.b2 }) do x.Font, x.TextSize = BOLD, 14 end
+      pool[i] = r
+      return r
+    end
+    local function rowH(it) return it.sub and it.sub ~= "" and 56 or 46 end
+    return self:add({ root = root, when = o.when, height = function()
+      shownItems = o.items()
+      if #shownItems == 0 then shownItems = { { title = o.empty or "Nothing here yet", sub = o.emptyHelp, dim = true } } end
+      local h = 0
+      for _, it in ipairs(shownItems) do h += rowH(it) end
+      return h
+    end, draw = function(w)
+      local y = 0
+      for i = 1, math.max(#shownItems, #pool) do
+        local it, r = shownItems[i], pool[i] or make(i)
+        put(r.b, "Visible", it ~= nil)
+        r.it = it
+        if it then
+          local h, x, right = rowH(it), 16, w - 16
+          place(r.b, 0, y, w, h)
+          put(r.rule, "Visible", i > 1)
+          place(r.rule, 16, 0, w - 32, 1)
+          put(r.edge, "Visible", it.check ~= nil)
+          if it.check ~= nil then
+            place(r.edge, x, h / 2 - 11, 22, 22)
+            paint(r.edge, "BackgroundColor3", it.check and "accent" or "track")
+            put(r.hole, "Visible", not it.check)
+            place(r.hole, 2, 2, 18, 18)
+            put(r.mark, "Visible", it.check)
+            place(r.mark, 7, 7, 8, 8)
+            x += 34
+          end
+          put(r.dot, "Visible", it.dot ~= nil)
+          if it.dot then
+            place(r.dot, x, h / 2 - 5, 10, 10)
+            if type(it.dot) == "string" then paint(r.dot, "BackgroundColor3", it.dot)
+            else painted[r.dot] = nil put(r.dot, "BackgroundColor3", it.dot) end
+            x += 20
+          end
+          for n, x1 in ipairs({ r.b1, r.b2 }) do
+            local text = n == 1 and it.button or n == 2 and it.button2 or nil
+            put(x1, "Visible", text ~= nil)
+            if text then
+              put(x1, "Text", text)
+              dressButton(x1, (n == 1 and it.buttonKind or it.button2Kind) or "plain")
+              place(x1, right - 80, h / 2 - 17, 80, 34)
+              right -= 88
+            end
+          end
+          local sideText = it.side or ""
+          local sideW = sideText ~= "" and math.min(#sideText * 8 + 8, w * 0.45) or 0
+          put(r.g, "Text", sideText)
+          paint(r.g, "TextColor3", it.sideColor or "soft")
+          place(r.g, right - sideW, 0, sideW, h)
+          right -= sideW > 0 and sideW + 8 or 0
+          local two = it.sub ~= nil and it.sub ~= ""
+          put(r.t, "Text", it.title)
+          put(r.s, "Text", it.sub or "")
+          paint(r.t, "TextColor3", it.dim and "meta" or "text")
+          place(r.t, x, two and 8 or 0, right - x, two and 22 or h)
+          place(r.s, x, 30, right - x, two and 18 or 0)
+          y += h
+        end
+      end
+    end })
+  end
+  function Box:custom(o)   -- o.build(root, conns) once, o.height(w), o.draw(root, w, h)
+    local root = box(self.root)
+    if o.build then o.build(root, self.win.conns) end
+    return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
+  end
+
+  -- ----- window: header, tabs, scrolling page, footer with the one main action -----
+  -- o: name, title, sub(), order, x, y (0-1 of the screen), w, h, tabs = { { key, text } }, conns, current(), keyFile, blocked, tick(), lock()
+  function U.window(o)
+    local win = { conns = o.conns, visible = true, tab = o.tabs and o.tabs[1][1] or "main", pages = {} }
+    local gui = Instance.new("ScreenGui")
+    gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = o.name, false, o.order or 60
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    local frame = box(gui, "bg", 12)
+    frame.Active, frame.Draggable = true, true
+    win.gui, win.frame = gui, frame
+    local W, H = o.w or 440, o.h or 600
+    local sizeFile = "bc_ui_box_" .. o.name .. ".txt"
+    pcall(function()
+      local a, b = readfile(sizeFile):match("(%d+),(%d+)")
+      if a then W, H = tonumber(a), tonumber(b) end
+    end)
+    local title, sub = label(frame, 21, "text", true), label(frame, 14, "soft")
+    sub.TextTruncate = Enum.TextTruncate.AtEnd
+    title.Text = o.title
+    local hide = press(frame, "field", 8, function() win.visible = false end, o.conns)
+    hide.Font, hide.TextSize, hide.Text = BOLD, 14, "Hide"
+    paint(hide, "TextColor3", "text")
+    -- show / hide key: chosen by the player, saved. Reacts on release of a short single press, so Alt+Tab does not count
+    local key = { name = "LeftAlt", listening = false, blockedUntil = 0 }
+    pcall(function()
+      local saved = readfile(o.keyFile):match("%a%w*")
+      if saved and Enum.KeyCode[saved] then key.name = saved end
+    end)
+    local function isKey(code)
+      if key.name == "LeftAlt" or key.name == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
+      return code.Name == key.name
+    end
+    local keyBtn = press(frame, "bg", 8, function() key.listening = not key.listening end, o.conns)
+    keyBtn.Font, keyBtn.TextSize = REG, 13
+    paint(keyBtn, "TextColor3", "meta")
+    table.insert(o.conns, UISvc.InputBegan:Connect(function(input)
+      if not o.current() then return end
+      if input.UserInputType ~= Enum.UserInputType.Keyboard then key.downAt = nil return end
+      local code = input.KeyCode
+      if key.listening then
+        if code == Enum.KeyCode.Unknown then return end
+        key.listening, key.downAt = false, nil
+        if code == Enum.KeyCode.Escape then return end
+        if o.blocked and o.blocked[code.Name] then key.blockedUntil = os.clock() + 2 return end
+        key.name = code.Name == "RightAlt" and "LeftAlt" or code.Name
+        pcall(writefile, o.keyFile, key.name)
+      elseif isKey(code) and not UISvc:GetFocusedTextBox() then key.downAt = os.clock()
+      else key.downAt = nil end
+    end))
+    table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- tabs
+    local tabs = {}
+    for i, t in ipairs(o.tabs or {}) do
+      local b = press(frame, "bg", nil, function() win.tab = t[1] end, o.conns)
+      b.TextSize = 15
+      tabs[i] = { b = b, bar = box(b, "accent", 2), key = t[1], text = t[2] }
+    end
+    local tabLine = box(frame, "line")
+    function win.page(name)
+      name = name or "main"
+      if win.pages[name] then return win.pages[name].body end
+      local s = Instance.new("ScrollingFrame")
+      s.BackgroundTransparency, s.BorderSizePixel, s.ScrollBarThickness = 1, 0, 6
+      paint(s, "ScrollBarImageColor3", "track")
+      s.Parent = frame
+      local body = newBox(box(s), win, 0, 12, false)
+      win.pages[name] = { scroll = s, body = body }
+      return body
+    end
+    local footLine, foot = box(frame, "line"), box(frame)
+    win.footer = newBox(foot, win, 0, 10, false)
+    local tab = press(gui, "accent", 8, function() win.visible = true end, o.conns)
+    tab.Font, tab.TextSize, tab.Text = BOLD, 14, o.title
+    paint(tab, "TextColor3", "onAccent")
+    tab.Position, tab.Size = UDim2.new(o.x or 0.5, 8, o.y or 0.1, 0), UDim2.fromOffset(#o.title * 9 + 24, 34)
+    -- resize grip
+    local grip, drag = press(frame, nil, nil, function() end, o.conns), nil
+    grip.Name, grip.ZIndex = "Grip", 50
+    local g1, g2 = box(grip, "track"), box(grip, "track")
+    local function pointer(i, moving)
+      local t = i.UserInputType
+      return t == Enum.UserInputType.Touch or t == (moving and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+    end
+    table.insert(o.conns, grip.InputBegan:Connect(function(i)
+      if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, w = W, h = H } end
+    end))
+    table.insert(o.conns, UISvc.InputChanged:Connect(function(i)
+      if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+    end))
+    table.insert(o.conns, UISvc.InputEnded:Connect(function(i)
+      if drag and pointer(i) then drag.done = true end
+      if i.UserInputType == Enum.UserInputType.Keyboard and key.downAt and isKey(i.KeyCode) and o.current() then
+        if os.clock() - key.downAt <= 0.6 then win.visible = not win.visible end
+        key.downAt = nil
+      end
+    end))
+    local scaler = Instance.new("UIScale")
+    scaler.Parent = frame
+    local placed, zoom, shownTab
+
+    function win.refresh()
+      local want = PAL[G.BC_UI_THEME == "light" and "light" or "dark"]
+      if want ~= U.colors then
+        U.colors = want
+        for obj, props in pairs(painted) do for prop, name in pairs(props) do obj[prop] = want[name] end end
+      end
+      local room = gui.AbsoluteSize
+      local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
+      zoom = math.min(G.BC_UI_ZOOM, (rw - 12) / 340)
+      if drag then
+        W, H = math.floor(drag.w + drag.dx / zoom), math.floor(drag.h + drag.dy / zoom)
+        if drag.done then drag = nil pcall(writefile, sizeFile, W .. "," .. H) end
+      end
+      W, H = math.clamp(W, 340, 900), math.clamp(H, 260, 1200)
+      local w, h = math.min(W, math.floor((rw - 12) / zoom)), math.min(H, math.floor((rh - 12) / zoom))
+      put(scaler, "Scale", zoom)
+      if not placed and room.X > 100 then
+        placed = true
+        frame.Position = UDim2.fromOffset(math.clamp(rw * (o.x or 0.5), 6, math.max(rw - w * zoom - 6, 6)), math.clamp(rh * (o.y or 0.1), 6, math.max(rh - h * zoom - 6, 6)))
+      end
+      put(frame, "Visible", win.visible)
+      if cache[frame].fw ~= w or cache[frame].fh ~= h then cache[frame].fw, cache[frame].fh = w, h frame.Size = UDim2.fromOffset(w, h) end
+      put(tab, "Visible", not win.visible and not UISvc.KeyboardEnabled)
+      if not win.visible then return end
+      local locked = o.lock ~= nil and o.lock() == true
+      place(title, 18, 12, w - 180, 26)
+      place(sub, 18, 38, w - 36, 18)
+      put(sub, "Text", o.sub and o.sub() or "")
+      place(hide, w - 76, 12, 62, 28)
+      place(keyBtn, w - 166, 12, 86, 28)
+      put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
+      local y = 66
+      local n = #tabs
+      for i, t in ipairs(tabs) do
+        put(t.b, "Visible", not locked)
+        local on = t.key == win.tab
+        local tw = (w - 24) / n
+        place(t.b, 12 + (i - 1) * tw, y, tw, 34)
+        put(t.b, "Text", read(t.text))
+        put(t.b, "Font", on and BOLD or REG)
+        paint(t.b, "TextColor3", on and "text" or "meta")
+        put(t.bar, "Visible", on)
+        place(t.bar, 8, 31, tw - 16, 3)
+      end
+      put(tabLine, "Visible", n > 0 and not locked)
+      if n > 0 and not locked then place(tabLine, 0, y + 34, w, 1) y += 35 end
+      local fh = locked and 0 or win.footer:layout(w - 32)
+      put(foot, "Visible", fh > 0)
+      put(footLine, "Visible", fh > 0)
+      local bottom = h
+      if fh > 0 then
+        place(foot, 16, h - fh - 16, w - 32, fh)
+        bottom = h - fh - 28
+        place(footLine, 0, bottom, w, 1)
+      end
+      local active = locked and "lock" or win.tab
+      for name, p in pairs(win.pages) do
+        put(p.scroll, "Visible", name == active)
+        if name == active then
+          place(p.scroll, 0, y, w, math.max(bottom - y, 10))
+          local ch = p.body:layout(w - 32)
+          place(p.body.root, 16, 14, w - 32, ch)
+          if cache[p.scroll].canvas ~= ch then cache[p.scroll].canvas = ch p.scroll.CanvasSize = UDim2.fromOffset(0, ch + 30) end
+        end
+      end
+      shownTab = active
+      place(grip, w - 22, h - 22, 22, 22)
+      place(g1, 4, 14, 12, 2)
+      place(g2, 14, 4, 2, 12)
+    end
+    function win.run()   -- the panel loop
+      gui.Parent = GUI_PARENT
+      task.spawn(function()
+        while o.current() and gui.Parent do
+          local ok, err = pcall(function()
+            if o.tick then o.tick() end
+            win.refresh()
+          end)
+          if not ok then
+            pcall(function() sub.Text = "Panel error: " .. tostring(err) cache[sub] = nil end)
+            if win.lastError ~= err then win.lastError = err warn("[BC panel] " .. tostring(err)) end
+          end
+          task.wait(drag and 0.03 or 0.12)
+        end
+        if o.closed then o.closed() end
+      end)
+    end
+    return win
+  end
+  return U
+end)()
+-- ===== end of BC UI KIT =====
+-- PANEL. Only reads values; does not call game functions.
 -- =====================================================================================================
-local C = {
-  bg = Color3.fromRGB(12, 24, 34), card = Color3.fromRGB(22, 39, 52), text = Color3.fromRGB(236, 244, 248),
-  muted = Color3.fromRGB(164, 185, 199), on = Color3.fromRGB(14, 107, 148), off = Color3.fromRGB(38, 59, 76),
-  gold = Color3.fromRGB(15, 108, 149), red = Color3.fromRGB(255, 110, 110), blue = Color3.fromRGB(130, 200, 255),
-  green = Color3.fromRGB(120, 255, 120), sel = Color3.fromRGB(72, 108, 134), toggle = Color3.fromRGB(16, 74, 104),
-}
-local function new(class, props, parent)
-  local o = Instance.new(class)
-  for k, v in pairs(props) do o[k] = v end
-  if parent then o.Parent = parent end
-  return o
-end
-local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r or 6) }, o) end
-
-local W, H = 330, 460
-local gui = new("ScreenGui", { Name = "BCHub", ResetOnSpawn = false, DisplayOrder = 50 })
-local frame = new("Frame", { Size = UDim2.fromOffset(W, H), Position = UDim2.new(0, 12, 0.5, -H / 2),
-  BackgroundColor3 = C.bg, BorderSizePixel = 0 }, gui)
-corner(frame, 8)
-local titleLbl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 6),
-  Size = UDim2.new(1, -120, 0, 20), Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.text,
-  TextXAlignment = Enum.TextXAlignment.Left, Text = "Main Script" }, frame)
-local hubErr = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, H - 18),
-  Size = UDim2.new(1, -20, 0, 16), Font = Enum.Font.Code, TextSize = 12, TextColor3 = C.red,
-  TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, frame)
-
-local function clickable(b, onClick)
-  local last = 0
-  connect(b.MouseButton1Click, function()
-    if not current() or os.clock() - last < 0.35 then return end   -- emulator: klik ganda mouse+sentuh
-    last = os.clock()
-    onClick()
-  end)
-end
-
-local TABS = { "ESP", "RUDAL", "SHUFFLE", "LOG" }
-local pages, tabBtns, activeTab = {}, {}, "ESP"
-local tabW = (W - 20) / #TABS
-for i, name in ipairs(TABS) do
-  local tb = new("TextButton", { Position = UDim2.fromOffset(10 + (i - 1) * tabW, 30), Size = UDim2.fromOffset(tabW - 4, 26),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold, TextSize = 12,
-    TextColor3 = C.text, Text = ({ ESP = "ESP", RUDAL = "Rudal", SHUFFLE = "Shuffle", LOG = "Log" })[name] }, frame)
-  corner(tb)
-  clickable(tb, function() activeTab = name end)
-  tabBtns[name] = tb
-  local pg = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(8, 90),
-    Size = UDim2.new(1, -16, 1, -112), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    ScrollBarThickness = 4, Visible = false }, frame)
-  new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, pg)
-  new("UIPadding", { PaddingRight = UDim.new(0, 6) }, pg)
-  pages[name] = pg
-end
--- Baris atas: 3 tombol umum (Anti-AFK | Mode ringan | Sembunyikan gedung)
--- Mode ringan: dunia 3D tidak digambar + FPS dibatasi. Logika script tetap jalan; label ESP baru terlihat lagi
--- setelah mode ringan dimatikan.
+-- light mode: the 3D world is not drawn and FPS is capped. The scripts keep working.
 K.LIGHT_FPS, K.NORMAL_FPS = 10, 60
 local light = { on = false }
 local RunService = game:GetService("RunService")
@@ -1123,308 +1704,177 @@ local function setLight(on)
   if setfpscap then pcall(setfpscap, on and K.LIGHT_FPS or K.NORMAL_FPS) end
   log("HUB", "mode ringan: " .. (on and "ON" or "OFF"))
 end
-local topW = (W - 20) / 3
-local function topButton(i, onClick)
-  local b = new("TextButton", { Position = UDim2.fromOffset(10 + (i - 1) * topW, 60), Size = UDim2.fromOffset(topW - 4, 24),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamMedium, TextSize = 12,
-    TextColor3 = C.text, Text = "" }, frame)
-  corner(b)
-  clickable(b, onClick)
-  return b
-end
-local afkBtn = topButton(1, function() afk.on = not afk.on end)
-local lightBtn = topButton(2, function() setLight(not light.on) end)
-local hideBtn = topButton(3, function() setHide(not hideOpt.on) end)
-
-local order = 0
-local function nextOrder() order = order + 1 return order end
-local function textLine(pg, color, font)
-  return new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-    Font = font or Enum.Font.GothamMedium, TextSize = 12, TextColor3 = color or C.text, TextWrapped = true,
-    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "",
-    LayoutOrder = nextOrder() }, pg)
-end
-local function button(pg, onClick, swatch)
-  local b = new("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card, BorderSizePixel = 0,
-    AutoButtonColor = false, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "",
-    TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = nextOrder() }, pg)
-  corner(b)
-  new("UIPadding", { PaddingLeft = UDim.new(0, swatch and 26 or 8) }, b)
-  local sw
-  if swatch then
-    sw = new("Frame", { Size = UDim2.fromOffset(11, 11), Position = UDim2.new(0, -18, 0.5, -5), BorderSizePixel = 0,
-      BackgroundColor3 = swatch }, b)
-    corner(sw, 3)
-  end
-  clickable(b, onClick)
-  return b, sw
-end
-local function input(pg, caption, placeholder, onCommit)
-  local row = new("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, pg)
-  new("TextLabel", { BackgroundTransparency = 1, Size = UDim2.new(0.5, -6, 1, 0), Font = Enum.Font.GothamMedium,
-    TextSize = 12, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
-    Text = caption }, row)
-  local box = new("TextBox", { Position = UDim2.new(0.5, 0, 0, 2), Size = UDim2.new(0.5, 0, 1, -4),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text,
-    PlaceholderText = placeholder, PlaceholderColor3 = C.muted, ClearTextOnFocus = false, Text = "" }, row)
-  corner(box)
-  connect(box.FocusLost, function() if current() then onCommit(box) end end)
-  return box
-end
-local function numberOf(box) return tonumber((box.Text:gsub("%D", ""))) end
-
--- ----- tab ESP -----
-local ui = {}
+local win
+win = UI.window({ name = "BCHub", title = "Main Script", order = 50, x = 0.01, y = 0.08, w = 460, h = 640, conns = conns, current = current,
+  keyFile = "bc_key_hub.txt", blocked = { Equals = true, Minus = true },
+  tabs = { { "map", "Map" }, { "missiles", "Missiles" }, { "shuffle", "Shuffle" }, { "logs", "Logs" }, { "general", "General" } },
+  sub = function()
+    if not unlocked then return "Locked" end
+    local n = 0
+    for _, v in pairs(esp.perKind or {}) do n += v end
+    return ("%d enemy targets found"):format(n) .. (shuf.on and ", shuffling" or "") .. (light.on and ", light mode" or "")
+  end,
+  lock = function() return not unlocked end,
+  tick = function()
+    if win.tab ~= "map" or os.clock() - (esp.countAt or -1) < 0.5 then return end
+    esp.countAt = os.clock()
+    local cnt, per = {}, {}
+    for _, e in pairs(entries) do
+      if not isMine(e) then
+        if not isDead(e) then cnt[e.kind] = (cnt[e.kind] or 0) + 1 end
+        if e.owner then per[e.owner] = (per[e.owner] or 0) + 1 end
+      end
+    end
+    local ids = {}
+    for id in pairs(per) do ids[#ids + 1] = id end
+    table.sort(ids, function(a, b) return playerName(a) < playerName(b) end)
+    esp.perKind, esp.perPlayer, esp.playerIds = cnt, per, ids
+  end })
+local gui = win.gui
+esp.perKind, esp.perPlayer, esp.playerIds = {}, {}, {}
 do
-  local pg = pages.ESP
-  ui.espShow = button(pg, function() esp.show = not esp.show end)
-  ui.espCats = {}
+  local function digits(t) return tonumber((t:gsub("%D", ""))) end
+  local lockMsg = ""
+  local p = win.page("lock")
+  local s = p:section("Unlock", { help = "Paste the webhook link (the key) you got from the owner. Your logs are sent to the owner's Discord channel. You only do this once." })
+  s:field({ label = "Key", width = 230, placeholder = "https://discord.com/api/...", get = function() return "" end, set = function(t)
+    if not t:find("%S") then return end
+    local url = extractWebhook(t) or ""
+    if not isKey(url) then lockMsg = "That key is not right. Ask the owner for the webhook link." return "" end
+    hook.url, hook.status = url, "Saved"
+    pcall(writefile, K.WEBHOOK_FILE, url)
+    log("HUB", "kunci benar, hub dibuka")
+    unlocked = true
+    return ""
+  end })
+  s:note({ color = "bad", text = function() return lockMsg end })
+
+  p = win.page("map")
+  s = p:section("Labels in the world")
+  s:toggle({ label = "Show labels", help = "Marks enemy buildings and ships on your screen", get = function() return esp.show end, click = function() esp.show = not esp.show end })
+  s:toggle({ label = "Show my own", get = function() return esp.mine end, click = function() esp.mine = not esp.mine end })
+  s:toggle({ label = "Hide destroyed", get = function() return esp.hideDead end, click = function() esp.hideDead = not esp.hideDead end })
+  s = p:section("What to mark", { help = "Also decides what the Missiles tab may target." })
   for _, c in ipairs(CATS) do
-    local b, sw = button(pg, function() c.on = not c.on end, c.color)
-    ui.espCats[c.id] = { b = b, sw = sw }
+    s:toggle({ label = c.label, dot = c.color, help = function() return ("%d found"):format(esp.perKind[c.id] or 0) end, get = function() return c.on end, click = function() c.on = not c.on end })
   end
-  ui.espMine = button(pg, function() esp.mine = not esp.mine end)
-  ui.espDead = button(pg, function() esp.hideDead = not esp.hideDead end)
-  textLine(pg, C.muted).Text = "Pemain (klik untuk sembunyikan):"
-  ui.espPlayers, ui.espPlayerIds = {}, {}
-  for i = 1, 6 do
-    ui.espPlayers[i] = button(pg, function()
-      local id = ui.espPlayerIds[i]
-      if id then playerOn[id] = playerOn[id] == false end
-    end)
-  end
-  ui.espStream = button(pg, function() esp.stream = not esp.stream end)
-  ui.espScan = button(pg, function() fullRescan() end)
-  ui.espStatus = textLine(pg, C.muted)
-end
+  s = p:section("Players", { when = function() return #esp.playerIds > 0 end, help = "Untick the players you do not want to see." })
+  s:list({ items = function()
+    local rows = {}
+    for _, id in ipairs(esp.playerIds) do
+      local on = playerOn[id] ~= false
+      rows[#rows + 1] = { title = playerName(id), side = esp.perPlayer[id] .. " marked", check = on, dim = not on, click = function() playerOn[id] = playerOn[id] == false end }
+    end
+    return rows
+  end })
+  s = p:section("Loading")
+  s:toggle({ label = "Load far cities", help = ("Refreshes every city each %d seconds"):format(K.STREAM_EVERY), get = function() return esp.stream end, click = function() esp.stream = not esp.stream end })
+  s:action({ label = "Scan everything now", help = function() return esp.status .. ". Shortcut: -" end, text = "Scan", click = function() fullRescan() end })
 
--- ----- tab RUDAL -----
-do
-  local pg = pages.RUDAL
-  textLine(pg, C.muted).Text = "Buka targeting rudal + pilih munisi di game, lalu klik Tandai target. Yang ditandai "
-    .. "hanya kategori yang nyala di tab ESP. Urutan: Aquilla/S-500/Arrow3 > hypersonic > SAMP/S-400/PAC-3/EW > FP9/B-Strike/MRBM."
-  ui.misBase = button(pg, function()
+  p = win.page("missiles")
+  s = p:section("Mark targets", { help = "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers." })
+  s:action({ label = "Enemy base", help = function() local b = selectedBase() return b and b.name or "All bases" end, text = "Next", click = function()
     local list, idx = bases(), 0
     for i, b in ipairs(list) do if b.key == mis.baseKey then idx = i end end
     local nxt = list[idx + 1]
     mis.baseKey = nxt and nxt.key or nil
-  end)
-  input(pg, "Batas jumlah target", "otomatis", function(box)
-    local n = numberOf(box)
+  end })
+  s:field({ label = "Most targets to mark", help = "Empty = as many as fit", width = 90, placeholder = "auto", get = function() return mis.limit > 0 and mis.limit or "" end, set = function(t)
+    local n = digits(t)
     mis.limit = (n and n > 0) and math.floor(n) or 0
-    box.Text = mis.limit > 0 and tostring(mis.limit) or ""
-  end)
-  ui.misFill = button(pg, function() mis.fill = not mis.fill end)
-  ui.misMark = button(pg, function() mark() end)
-  ui.misStatus = textLine(pg)
-end
+    return mis.limit > 0 and mis.limit or ""
+  end })
+  s:toggle({ label = "Fill every slot", help = "Marks the same targets again when slots are left", get = function() return mis.fill end, click = function() mis.fill = not mis.fill end })
+  s:buttons({ { text = function() return mis.busy and "Marking..." or "Mark targets  ( = )" end, kind = function() return mis.busy and "off" or "primary" end, click = function() mark() end } })
+  s:note({ text = function() return mis.status end })
 
--- ----- tab SHUFFLE -----
-do
-  local pg = pages.SHUFFLE
-  ui.shufOn = button(pg, function()
-    shuf.found = false
-    shuf.on = not shuf.on
-    shuf.status = shuf.on and "ON" or "OFF"
-    log("SHUF", shuf.on and "ON" or "OFF")
-    shuf.lastReport = os.clock()
-    if not shuf.on then shuf.report("dimatikan") end
-  end)
-  ui.shufStatus = textLine(pg)
-  local hookBox = input(pg, "Webhook kabar shuffle", "https://discord.com/api/webhooks/...", function(box)
-    local raw = box.Text
-    box.Text = ""
+  p = win.page("shuffle")
+  s = p:section("Find Augustus", { help = "Shuffles your City Hall candidates until Augustus shows up. The chance is about 0.05% each time." })
+  s:note({ size = 16, color = "text", text = function() return shuf.status end })
+  s:note({ color = "bad", text = function() return shuf.err end })
+  s:buttons({ { text = function() return shuf.on and "Stop shuffling" or shuf.found and "Found! Keep shuffling" or "Start shuffling" end,
+    kind = function() return shuf.on and "danger" or "primary" end, click = function()
+      shuf.found = false
+      shuf.on = not shuf.on
+      shuf.status = shuf.on and "Shuffling" or "Stopped"
+      log("SHUF", shuf.on and "ON" or "OFF")
+      shuf.lastReport = os.clock()
+      if not shuf.on then shuf.report("dimatikan") end
+    end } })
+  s = p:section("So far")
+  s:value({ label = "Shuffles", get = function() return shuf.count end })
+  s:value({ label = "Political power spent", get = function() return shuf.spent end })
+  s:value({ label = "Political power left", get = function() return shuf.pp end })
+  s:value({ label = "Failed", get = function() return shuf.fails end })
+  s:value({ label = "City Hall", get = function() return shuf.ready and "Ready" or "Not ready" end })
+  s:note({ size = 13, color = "meta", text = function() return "Candidates now: " .. tostring(shuf.pool) end })
+  s = p:section("Tell me on Discord", { help = function()
+    return validWebhook(shuf.hook) and ("Saved (...%s). You get a message when Augustus is found."):format(shuf.hook:sub(-6)) or "Paste a Discord webhook link to get a message."
+  end })
+  s:field({ label = "Webhook", width = 230, placeholder = "https://discord.com/api/...", get = function() return "" end, set = function(raw)
     if raw:gsub("%s", "") == "" then return end
     local url = extractWebhook(raw)
-    if not url then
-      shuf.hookMsg = ("Tidak ditemukan URL webhook di teks yang ditempel (%d karakter). Salin ulang dari "
-        .. "Discord: Edit Channel > Integrations > Webhooks > Copy Webhook URL."):format(#raw)
-      return
-    end
+    if not url then shuf.hookMsg = "No webhook link in that text. Discord: Edit Channel > Integrations > Webhooks > Copy Webhook URL." return "" end
     shuf.hook = url
     local ok, err = pcall(writefile, K.SHUF_HOOK_FILE, url)
-    shuf.hookMsg = ok and "Tersimpan. Tekan Tes kirim untuk memastikan." or ("Gagal menyimpan: " .. tostring(err))
+    shuf.hookMsg = ok and "Saved. Send a test to be sure." or ("Could not save: " .. tostring(err))
     log("SHUF", "webhook kabar shuffle " .. (ok and "disimpan" or "gagal disimpan"))
-  end)
-  hookBox.TextTruncate = Enum.TextTruncate.AtEnd
-  ui.shufHook = textLine(pg, C.muted)
-  ui.shufHookTest = button(pg, function()
-    if not validWebhook(shuf.hook) then shuf.hookMsg = "Isi webhook dulu." return end
-    shuf.hookMsg = "Mengirim pesan tes..."
+    return ""
+  end })
+  s:action({ label = "Send a test message", help = function() return shuf.hookMsg end, text = "Send", click = function()
+    if not validWebhook(shuf.hook) then shuf.hookMsg = "Paste the webhook link first." return end
+    shuf.hookMsg = "Sending..."
     task.spawn(function()
       local ok, err = pcall(post, ("Tes kabar shuffle dari %s: webhook berfungsi."):format(lp.Name), {}, shuf.hook)
-      shuf.hookMsg = ok and ("Tes terkirim " .. os.date("%H:%M:%S") .. ". Cek channel Discord.")
-        or ("Tes GAGAL: " .. redact(err))
+      shuf.hookMsg = ok and ("Sent at " .. os.date("%H:%M:%S") .. ". Look at your Discord channel.") or ("It failed: " .. redact(err))
     end)
-  end)
-  ui.shufHookTest.Text = "Tes kirim ke webhook shuffle"
-  ui.shufStats = textLine(pg, C.muted)
-  ui.shufErr = textLine(pg, C.red)
-  textLine(pg, C.muted).Text = "Pool sekarang:"
-  ui.shufPool = textLine(pg)
-  textLine(pg, C.muted).Text = ("Riwayat (terbaru di atas, %d terakhir, tersimpan di %s):"):format(K.HISTORY_MAX, STATS_FILE)
-  ui.shufHist = textLine(pg, nil, Enum.Font.Code)
-  button(pg, function()
+  end })
+  s = p:section("History", { when = function() return #shuf.history > 0 end })
+  s:note({ code = true, max = 260, text = function() return table.concat(shuf.history, "\n") end })
+  s:action({ label = "Clear statistics", text = "Clear", click = function()
     shuf.count, shuf.spent, shuf.fails, shuf.history = 0, 0, 0, {}
     saveShuffle()
     log("SHUF", "statistik direset")
-  end).Text = "Reset statistik & riwayat"
-end
+  end })
 
--- ----- tab LOG -----
-do
-  local pg = pages.LOG
-  textLine(pg, C.muted).Text = "Log aktivitas: folder " .. HUB_DIR .. "/ (1 file per kategori per sesi). Log perang: folder "
-    .. COMBAT_DIR .. "/ (1 file per sesi). Rejoin = file baru. Kirim hanya mengirim file / bagian yang belum terkirim."
-  local urlBox = input(pg, "URL webhook", "https://discord.com/api/webhooks/...", function(box)
-    if box.Text:gsub("%s", "") == "" then return end
-    local url = extractWebhook(box.Text) or ""
-    if not isKey(url) then hook.status = "Bukan URL webhook kunci yang benar" return end
-    hook.url, hook.status = url, "Tersimpan"
+  p = win.page("logs")
+  s = p:section("Record")
+  s:toggle({ label = "Record battles", help = function() return ("%d events, %d air defences watched"):format(combat.events, combat.watched) end, get = function() return combat.on end, click = function() combat.on = not combat.on end })
+  s:toggle({ label = "Film battles while I am away", help = function()
+    return camrec.on and camrec.status or ("After %d minutes without input the camera moves to the biggest battle"):format(K.CAMREC_IDLE / 60)
+  end, get = function() return camrec.on end, click = function() camrec.set(not camrec.on) end })
+  s = p:section("Send logs", { help = "Only new parts are sent." })
+  s:value({ label = "Webhook", get = function() return validWebhook(hook.url) and "..." .. hook.url:sub(-6) or "Not set" end })
+  s:field({ label = "Change webhook", width = 230, placeholder = "https://discord.com/api/...", get = function() return "" end, set = function(t)
+    if t:gsub("%s", "") == "" then return end
+    local url = extractWebhook(t) or ""
+    if not isKey(url) then hook.status = "That is not the right key" return "" end
+    hook.url, hook.status = url, "Saved"
     pcall(writefile, K.WEBHOOK_FILE, url)
-    box.Text = ""
-  end)
-  urlBox.TextTruncate = Enum.TextTruncate.AtEnd
-  local everyBox = input(pg, "Auto kirim (menit)", "0 = mati", function(box)
-    local n = numberOf(box)
+    return ""
+  end })
+  s:field({ label = "Send every", help = "Minutes. Empty = never", width = 80, placeholder = "never", get = function() return hook.every > 0 and hook.every / 60 or "" end, set = function(t)
+    local n = digits(t)
     hook.every = (n and n > 0) and n * 60 or 0
-    box.Text = hook.every > 0 and tostring(hook.every / 60) or ""
     pcall(writefile, K.AUTOSEND_FILE, tostring(hook.every / 60))
-  end)
-  everyBox.Text = hook.every > 0 and tostring(hook.every / 60) or ""
-  ui.combatOn = button(pg, function() combat.on = not combat.on end)
-  ui.combatInfo = textLine(pg, C.muted)
-  ui.camrecBtn = button(pg, function() camrec.set(not camrec.on) end)
-  ui.camrecInfo = textLine(pg, C.muted)
-  ui.hookSend = button(pg, function() sendLog("(kirim manual)") end)
-  ui.hookStatus = textLine(pg)
-  textLine(pg, C.muted).Text = "Augustus ditemukan = log otomatis terkirim (kalau webhook sudah diisi)."
-  ui.hookTail = textLine(pg, Color3.fromRGB(184, 214, 230), Enum.Font.Code)
-end
+    return hook.every > 0 and hook.every / 60 or ""
+  end })
+  s:action({ label = "Send now", help = function() return hook.status end, text = function() return hook.busy and "Sending" or "Send" end,
+    kind = function() return hook.busy and "off" or "primary" end, click = function() sendLog("(kirim manual)") end })
+  s = p:section("Latest activity")
+  s:note({ code = true, max = 300, text = function()
+    local lines = {}
+    for _, tag in ipairs({ "HUB", "SHUF", "CAP", "MIS" }) do for _, l in ipairs(recent[tag] or {}) do lines[#lines + 1] = tag .. " " .. l end end
+    return #lines > 0 and table.concat(lines, "\n") or "Nothing yet"
+  end })
 
--- ----- render -----
-local function renderESP()
-  local cnt, per = {}, {}
-  for _, e in pairs(entries) do
-    if not isMine(e) then
-      if not isDead(e) then cnt[e.kind] = (cnt[e.kind] or 0) + 1 end
-      if e.owner then per[e.owner] = (per[e.owner] or 0) + 1 end
-    end
-  end
-  for i, c in ipairs(CATS) do
-    local r = ui.espCats[c.id]
-    r.sw.BackgroundTransparency = c.on and 0 or 0.75
-    r.b.Text = ("%s   %d"):format(c.label, cnt[c.id] or 0)
-    r.b.TextColor3 = c.on and C.text or C.muted
-  end
-  ui.espShow.Text = "Label ESP: " .. (esp.show and "tampil" or "sembunyi (kategori tetap dipakai tab Rudal)")
-  ui.espShow.BackgroundColor3 = esp.show and C.toggle or C.off
-  ui.espMine.Text = "Milik sendiri: " .. (esp.mine and "tampil" or "sembunyi")
-  ui.espDead.Text = "Yang hancur: " .. (esp.hideDead and "sembunyi" or "tampil")
-  local ids = {}
-  for id in pairs(per) do ids[#ids + 1] = id end
-  table.sort(ids, function(a, b) return playerName(a) < playerName(b) end)
-  ui.espPlayerIds = ids
-  for i, b in ipairs(ui.espPlayers) do
-    local id = ids[i]
-    b.Visible = id ~= nil
-    if id then
-      b.Text = ("%s   %d%s"):format(playerName(id), per[id], playerOn[id] == false and "   (disembunyikan)" or "")
-      b.TextColor3 = playerOn[id] == false and C.muted or C.text
-    end
-  end
-  ui.espStream.Text = ("Muat semua plot tiap %ds: %s"):format(K.STREAM_EVERY, esp.stream and "nyala" or "mati")
-  ui.espScan.Text = "Muat semua dan scan ulang   (tombol -)"
-  ui.espStatus.Text = esp.status
+  p = win.page("general")
+  s = p:section("Comfort")
+  s:toggle({ label = "Stay in the game", help = function() return afk.count > 0 and ("Stopped the idle kick %d times"):format(afk.count) or "Prevents the kick after 20 minutes without input" end,
+    get = function() return afk.on end, click = function() afk.on = not afk.on end })
+  s:toggle({ label = "Light mode", help = "Stops drawing the 3D world so the PC stays cool. Scripts keep running", get = function() return light.on end, click = function() setLight(not light.on) end })
+  s:toggle({ label = "Hide buildings", help = function() return hideOpt.on and ("%d hidden"):format(hideOpt.count) or "Makes the map lighter to draw" end, get = function() return hideOpt.on end, click = function() setHide(not hideOpt.on) end })
 end
-
-local function renderRudal()
-  local b = selectedBase()
-  ui.misBase.Text = "Base target: " .. (b and b.name or "Semua") .. "   (klik untuk ganti)"
-  ui.misFill.Text = "Isi semua slot (ulang daftar): " .. (mis.fill and "nyala" or "mati")
-  ui.misMark.Text = mis.busy and "Menandai..." or "Tandai target   (tombol =)"
-  ui.misMark.BackgroundColor3 = mis.busy and C.off or C.gold
-  ui.misStatus.Text = mis.status
-end
-
-local function renderShuffle()
-  ui.shufOn.Text = shuf.on and "Shuffle jalan, klik untuk berhenti"
-    or (shuf.found and "Ditemukan, klik untuk lanjut" or "Mulai auto shuffle")
-  ui.shufOn.BackgroundColor3 = shuf.found and C.gold or (shuf.on and C.toggle or C.off)
-  ui.shufStatus.Text = shuf.status
-  ui.shufHook.Text = validWebhook(shuf.hook)
-    and ("Kabar shuffle: tersimpan (...%s). Augustus ketemu = langsung dikirim; belum ketemu = total PP tiap %d menit.")
-      :format(shuf.hook:sub(-6), K.OWNER_REPORT_EVERY / 60)
-    or "Kabar shuffle: belum diisi (tempel webhook di atas, langsung tersimpan)"
-  if shuf.hookMsg then ui.shufHook.Text = ui.shufHook.Text .. "\n" .. shuf.hookMsg end
-  ui.shufStatus.TextColor3 = shuf.found and C.gold or C.text
-  ui.shufStats.Text = ("Shuffle: %d | PP terpakai: %d | PP sekarang: %d | Gagal: %d\nCity Hall: %s | "
-    .. "Peluang Augustus ~0,05%%/shuffle (rata-rata ~2000 shuffle)")
-    :format(shuf.count, shuf.spent, shuf.pp, shuf.fails, shuf.ready and "siap" or "belum siap")
-  ui.shufErr.Text = shuf.err
-  ui.shufErr.Visible = shuf.err ~= ""
-  ui.shufPool.Text = shuf.pool
-  ui.shufHist.Text = #shuf.history > 0 and table.concat(shuf.history, "\n") or "(belum ada)"
-end
-
-local function renderLog()
-  ui.camrecBtn.Text = ("Kamera rekam saat AFK (%d menit): %s"):format(K.CAMREC_IDLE / 60, camrec.on and "nyala" or "mati")
-  ui.camrecBtn.BackgroundColor3 = camrec.on and C.toggle or C.card
-  ui.camrecInfo.Text = camrec.status .. "\nKamera pindah ke pertempuran terbesar supaya event rudal di sana ikut terekam. "
-    .. "Sentuh / gerakkan mouse = kamera kembali."
-  ui.combatOn.Text = "Log perang (rudal & intercept): " .. (combat.on and "nyala" or "mati")
-  ui.combatOn.BackgroundColor3 = combat.on and C.toggle or C.off
-  ui.combatInfo.Text = ("%d event, %d air defense dilacak, %d remote\nFile: %s"):format(
-    combat.events, combat.watched, combat.remotes, combat.file or "(belum mulai)")
-  ui.hookSend.Text = hook.busy and "Mengirim..." or "Kirim log sekarang"
-  ui.hookSend.BackgroundColor3 = hook.busy and C.off or C.on
-  ui.hookStatus.Text = ("Webhook: %s | otomatis: %s\nStatus: %s"):format(
-    validWebhook(hook.url) and ("..." .. hook.url:sub(-6)) or "belum diisi",
-    hook.every > 0 and ("tiap %d menit"):format(hook.every / 60) or "mati", hook.status)
-  local lines = {}
-  for _, tag in ipairs({ "HUB", "SHUF", "CAP", "MIS" }) do
-    for _, l in ipairs(recent[tag]) do lines[#lines + 1] = tag .. " " .. l end
-  end
-  ui.hookTail.Text = #lines > 0 and table.concat(lines, "\n") or "(log kosong)"
-end
-
-local RENDER = { ESP = renderESP, RUDAL = renderRudal, SHUFFLE = renderShuffle, LOG = renderLog }
-local function render()
-  for name, tb in pairs(tabBtns) do
-    local on = name == activeTab
-    tb.BackgroundColor3 = on and C.sel or C.card
-    pages[name].Visible = on
-  end
-  afkBtn.Text = ("Anti-AFK: %s%s"):format(afk.on and "nyala" or "mati", afk.count > 0 and (" (%d)"):format(afk.count) or "")
-  afkBtn.BackgroundColor3 = afk.on and C.toggle or C.card
-  lightBtn.Text = "Ringan: " .. (light.on and "nyala" or "mati")
-  lightBtn.BackgroundColor3 = light.on and C.toggle or C.card
-  hideBtn.Text = "Gedung: " .. (hideOpt.on and ("sembunyi (%d)"):format(hideOpt.count) or "tampil")
-  hideBtn.BackgroundColor3 = hideOpt.on and C.toggle or C.card
-  RENDER[activeTab]()
-end
-
--- seret panel dari judul (mouse atau sentuh)
-do
-  local dragging, start, origin
-  connect(titleLbl.InputBegan, function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-      dragging, start, origin = true, i.Position, frame.Position
-    end
-  end)
-  connect(UIS.InputChanged, function(i)
-    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-      local d = i.Position - start
-      frame.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
-    end
-  end)
-  connect(UIS.InputEnded, function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-      dragging = false
-    end
-  end)
-end
-
 connect(UIS.InputBegan, function(i, processed)
   if processed or not current() or not unlocked then return end
   local k = i.KeyCode
@@ -1434,207 +1884,7 @@ connect(UIS.InputBegan, function(i, processed)
     fullRescan()
   end
 end)
-
--- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
--- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
--- (dipakai game untuk kamera & multi-select) tidak ikut membuka/menutup panel. Teks tombol diubah dari loop sendiri.
-K.hideKey = { file = "bc_key_hub.txt", name = "LeftAlt", listening = false, blocked = { Equals = true, Minus = true }, msgUntil = 0, TAP = 0.6 }
-pcall(function()
-  local saved = readfile(K.hideKey.file):match("%a%w*")
-  if saved and Enum.KeyCode[saved] then K.hideKey.name = saved end
-end)
-function K.hideKey.matches(code)
-  local n = K.hideKey.name
-  if n == "LeftAlt" or n == "RightAlt" then return code.Name == "LeftAlt" or code.Name == "RightAlt" end
-  return code.Name == n
-end
-function K.hideKey.begin(input)
-  local hk = K.hideKey
-  if input.UserInputType ~= Enum.UserInputType.Keyboard then hk.downAt = nil return end   -- klik mouse = bukan tap
-  local code = input.KeyCode
-  if hk.listening then
-    if code == Enum.KeyCode.Unknown then return end
-    hk.listening, hk.downAt = false, nil
-    if code == Enum.KeyCode.Escape then return end
-    if hk.blocked[code.Name] then hk.msgUntil = os.clock() + 2 return end   -- sudah dipakai fungsi lain
-    hk.name = (code.Name == "RightAlt") and "LeftAlt" or code.Name
-    pcall(writefile, hk.file, hk.name)
-  elseif hk.matches(code) and not UIS:GetFocusedTextBox() then
-    hk.downAt = os.clock()
-  else
-    hk.downAt = nil
-  end
-end
-function K.hideKey.finish(input)
-  local hk = K.hideKey
-  if input.UserInputType ~= Enum.UserInputType.Keyboard or not hk.downAt or not hk.matches(input.KeyCode) then return false end
-  local tap = os.clock() - hk.downAt <= hk.TAP
-  hk.downAt = nil
-  return tap
-end
-function K.hideKey.text()
-  local hk = K.hideKey
-  if hk.listening then return "tekan..." end
-  if os.clock() < hk.msgUntil then return "dipakai!" end
-  return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
-end
-K.hideKey.button = new("TextButton", { Position = UDim2.fromOffset(W - 106, 5), Size = UDim2.fromOffset(98, 20), BackgroundColor3 = C.card,
-  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, TextTruncate = Enum.TextTruncate.AtEnd,
-  Text = "" }, frame)
-connect(K.hideKey.button.MouseButton1Click, function()
-  if not current() then return end
-  K.hideKey.listening = not K.hideKey.listening
-end)
-connect(UIS.InputBegan, function(input)
-  if current() and unlocked then K.hideKey.begin(input) end
-end)
-connect(UIS.InputEnded, function(input)
-  if current() and unlocked and K.hideKey.finish(input) then gui.Enabled = not gui.Enabled end
-end)
-connect(UIS.WindowFocusReleased, function() K.hideKey.downAt = nil end)
-task.spawn(function()
-  while current() do
-    pcall(function() K.hideKey.button.Text = K.hideKey.text() end)
-    task.wait(0.2)
-  end
-end)
-
--- Layar awal: minta URL webhook sebelum panel utama muncul (dilewati kalau sudah tersimpan & valid).
-local function showWebhookPrompt()
-  frame.Visible = false
-  local box = new("Frame", { Size = UDim2.fromOffset(360, 170), Position = UDim2.new(0.5, -180, 0.5, -85),
-    BackgroundColor3 = C.bg, BorderSizePixel = 0 }, gui)
-  corner(box, 8)
-  new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -24, 0, 54),
-    Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = C.text, TextWrapped = true,
-    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-    Text = "BC Hub terkunci. Tempel URL webhook (kunci) dari pemilik script. Log kamu (.txt) akan dikirim ke "
-      .. "channel Discord pemilik kunci. Disimpan lokal di Delta, cukup sekali." }, box)
-  local field = new("TextBox", { Position = UDim2.fromOffset(12, 66), Size = UDim2.new(1, -24, 0, 30),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 12, TextColor3 = C.text,
-    PlaceholderText = "https://discord.com/api/webhooks/...", PlaceholderColor3 = C.muted, ClearTextOnFocus = false,
-    TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, box)
-  corner(field)
-  local msg = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 100), Size = UDim2.new(1, -24, 0, 18),
-    Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = C.red, TextXAlignment = Enum.TextXAlignment.Left, Text = "" }, box)
-  local save = new("TextButton", { Position = UDim2.fromOffset(12, 126), Size = UDim2.new(1, -24, 0, 32),
-    BackgroundColor3 = C.on, BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = C.text,
-    Text = "Buka kunci & mulai" }, box)
-  corner(save)
-  clickable(save, function()
-    local url = extractWebhook(field.Text) or ""
-    if not isKey(url) then msg.Text = "Kunci salah. Minta URL webhook yang benar ke pemilik script." return end
-    hook.url, hook.status = url, "Tersimpan"
-    pcall(writefile, K.WEBHOOK_FILE, url)
-    log("HUB", "kunci benar, hub dibuka")
-    unlocked = true
-    box:Destroy()
-    frame.Visible = true
-  end)
-end
-if not unlocked then showWebhookPrompt() end
-
-gui.Parent = GUI_PARENT
-local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
--- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
--- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
-if type(G.BC_UI_SCALE) ~= "number" then
-  local ok, t = pcall(readfile, "bc_ui_scale.txt")
-  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
-end
-if G.BC_UI_THEME == nil then
-  local ok, t = pcall(readfile, "bc_ui_theme.txt")
-  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
-end
-task.spawn(function()
-  local PAIRS = {   -- dark -> light
-    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
-    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
-    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
-    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
-    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
-  }
-  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
-  local toLight, toDark = {}, {}
-  for _, p in ipairs(PAIRS) do
-    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
-    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
-  end
-  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
-  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
-  local scaler = Instance.new("UIScale")
-  scaler.Parent = frame
-  local lastScale, theme, paintAt = nil, "dark", -1
-  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
-  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
-  local own = 1
-  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
-  local drag, input = nil, game:GetService("UserInputService")
-  local grip = Instance.new("TextButton")
-  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
-  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
-  grip.Parent = frame
-  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
-    local b = Instance.new("Frame")
-    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
-    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
-    b.Parent = grip
-  end
-  local function pointer(i, held)
-    local t = i.UserInputType
-    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
-  end
-  table.insert(conns, grip.InputBegan:Connect(function(i)
-    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
-  end))
-  table.insert(conns, input.InputChanged:Connect(function(i)
-    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
-  end))
-  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
-  while current() do
-    if drag then
-      pcall(function()
-        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
-        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
-        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
-      end)
-    end
-    if os.clock() - paintAt > 0.25 then pcall(function()
-      paintAt = os.clock()
-      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
-      if swap then
-        theme = G.BC_UI_THEME
-        retheme(function(c) return swap[key(c)] or c end)
-      end
-      for _, o in ipairs(gui:GetDescendants()) do
-        if o:IsA("GuiObject") then
-          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
-          local button = o:IsA("TextButton")
-          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
-            local k = key(o.TextColor3)
-            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
-              local b = o.BackgroundColor3
-              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
-              if key(want) ~= k then o.TextColor3 = want end
-            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
-          end
-        end
-      end
-    end) end
-    pcall(function()
-      local room = gui.AbsoluteSize
-      if room.X < 100 or room.Y < 100 then return end
-      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
-      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
-      if s == lastScale then return end
-      lastScale, scaler.Scale = s, s
-      local p = frame.Position
-      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
-      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
-    end)
-    task.wait(drag and 0.03 or 0.25)
-  end
-end)
+win.run()
 
 local function stop()
   alive = false
@@ -1647,7 +1897,7 @@ local function stop()
   pcall(function() holder:Destroy() end)
   pcall(function() gui:Destroy() end)
 end
-G.BC_HUB = { stop = stop }
+G.BC_HUB = { stop = stop, show = function() win.visible = not win.visible end, shown = function() return win.visible end }
 
 local function running() return current() and gui.Parent ~= nil end
 local function waitUnlock() while running() and not unlocked do task.wait(0.5) end end
@@ -1700,18 +1950,18 @@ task.spawn(function()
     local center, n = camrec.hotspot()     -- dipanggil terus supaya daftar kejadian lama dibuang
     local idle = os.clock() - camrec.lastInput
     if not camrec.on then
-      camrec.status = "Mati"
+      camrec.status = "Off"
     elseif idle < K.CAMREC_IDLE then
       local left = math.ceil(K.CAMREC_IDLE - idle)
-      camrec.status = ("Menunggu AFK: %d:%02d lagi"):format(math.floor(left / 60), left % 60)
+      camrec.status = ("Starts in %d:%02d"):format(math.floor(left / 60), left % 60)
     elseif not center then
-      camrec.status = "AFK, tapi belum ada pertempuran terdeteksi"
+      camrec.status = "Waiting for a battle"
     else
       if not camrec.active or not camrec.center or (center - camrec.center).Magnitude > K.CAMREC_MOVE_MIN then
         local ok, err = pcall(camrec.point, center)
         if not ok then log("HUB", "kamera rekam gagal: " .. tostring(err)) end
       end
-      camrec.status = ("Aktif: kamera di pertempuran (%.0f, %.0f), %d kejadian dalam %d dtk"):format(
+      camrec.status = ("Filming the battle at (%.0f, %.0f), %d events in %d s"):format(
         center.X, center.Z, n, K.CAMREC_WINDOW)
     end
     task.wait(5)
@@ -1739,19 +1989,6 @@ task.spawn(function()
       sendLog("(otomatis)")
     end
     task.wait(10)
-  end
-end)
-
--- ===== loop panel (hanya menggambar) =====
-task.spawn(function()
-  local lastErr = ""
-  while running() do
-    local ok, err = pcall(render)
-    local msg = ok and "" or ("Panel ERR: " .. tostring(err))
-    hubErr.Text = msg
-    if msg ~= "" and msg ~= lastErr then log("HUB", msg) end
-    lastErr = msg
-    task.wait(0.4)
   end
 end)
 
