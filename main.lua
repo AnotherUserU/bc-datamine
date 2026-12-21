@@ -27,11 +27,11 @@ local SCRIPTS = {
   { file = "automatic_building.lua", key = "BC_BPBUILD", name = "Automatic Building", info = "bangun kota dari blueprint" },
   { file = "order.lua", key = "BC_ORDER", name = "Auto Order", info = "produksi sampai stok + antrean = target" },
   { file = "stoporder.lua", key = "BC_STOPORDER", name = "Stop Order Industri", info = "hentikan produksi pabrik: pilih / semua" },
-  { file = "osprey.lua", key = "BC_OSPREY", name = "Auto Capture (Osprey)", info = "pilih pasukan tiap helipad dan zona tujuan" },
+  { file = "osprey.lua", key = "BC_OSPREY", name = "Auto Capture (Osprey)", info = "kirim pasukan merebut zona" },
 }
 local alive, conns = true, {}
 local function current() return alive and G.BCMainRun == RUN_ID end
-local V = { visible = true, msg = "Pilih script, lalu klik MUAT.", loadAll = false, save = false }
+local V = { visible = true, msg = "Klik Muat, atau centang beberapa script lalu Muat yang dicentang.", loadAll = false, save = false }
 pcall(function()
   local saved = readfile(K.PICK_FILE)
   for _, s in ipairs(SCRIPTS) do s.pick = saved:find(s.file, 1, true) ~= nil end
@@ -72,10 +72,10 @@ local function unload(s)
 end
 
 -- ===== panel =====
-local C = { bg = Color3.fromRGB(22, 24, 30), card = Color3.fromRGB(32, 35, 44), text = Color3.fromRGB(225, 228, 235),
-  dim = Color3.fromRGB(150, 155, 165), btn = Color3.fromRGB(55, 60, 75), go = Color3.fromRGB(40, 150, 80),
-  stop = Color3.fromRGB(170, 60, 60), bad = Color3.fromRGB(255, 110, 110), ok = Color3.fromRGB(120, 220, 140) }
-local W, H = 340, 36 + #SCRIPTS * 60 + 80
+local C = { bg = Color3.fromRGB(12, 24, 34), card = Color3.fromRGB(22, 39, 52), text = Color3.fromRGB(236, 244, 248),
+  dim = Color3.fromRGB(164, 185, 199), btn = Color3.fromRGB(38, 59, 76), go = Color3.fromRGB(14, 107, 148),
+  stop = Color3.fromRGB(164, 54, 48), bad = Color3.fromRGB(255, 110, 110), ok = Color3.fromRGB(112, 200, 240), on = Color3.fromRGB(16, 74, 104), sel = Color3.fromRGB(72, 108, 134) }
+local W, H = 380, 40 + #SCRIPTS * 60 + 120
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCMain", false, 70
 local frame = Instance.new("Frame")
@@ -107,24 +107,34 @@ local function onClick(b, fn)
     fn()
   end))
 end
-label(12, 6, 180, 22, 14, C.text, Enum.Font.GothamBold, "BC Main (geser di sini)")
+label(12, 6, 180, 22, 14, C.text, Enum.Font.GothamBold, "BC Main")
 local hideBtn = button(W - 36, 6, 26, 22, "-")
 onClick(hideBtn, function() V.visible = false end)
 for i, s in ipairs(SCRIPTS) do
   local card = make("Frame", { BackgroundColor3 = C.card, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 36 + (i - 1) * 60),
     Size = UDim2.fromOffset(W - 20, 54) })
   s.check = button(10, 14, 26, 26, "", C.btn, card)
-  label(46, 6, 180, 20, 13, C.text, Enum.Font.GothamBold, s.name, card)
-  s.label = label(46, 26, 180, 24, 10, C.dim, Enum.Font.GothamMedium, s.info, card)
-  s.run = button(W - 20 - 88, 12, 78, 30, "MUAT", C.go, card)
+  label(46, 6, W - 170, 20, 14, C.text, Enum.Font.GothamBold, s.name, card)
+  s.label = label(46, 26, W - 170, 22, 12, C.dim, Enum.Font.GothamMedium, s.info, card)
+  s.run = button(W - 20 - 98, 12, 88, 30, "Muat", C.go, card)
   onClick(s.check, function() s.pick = not s.pick V.save = true end)
   onClick(s.run, function() s.want = loaded(s) and "stop" or "load" end)
 end
-local allBtn = button(10, 36 + #SCRIPTS * 60 + 4, W - 20, 32, "MUAT YANG DIPILIH", C.go)
+local allBtn = button(10, 36 + #SCRIPTS * 60 + 4, W - 20, 32, "Muat yang dicentang", C.go)
 onClick(allBtn, function() V.loadAll = true end)
-local msgLbl = label(12, 36 + #SCRIPTS * 60 + 40, W - 24, 34, 11, C.dim, Enum.Font.GothamMedium, "")
+-- text size of every BC panel
+local sizeY = 36 + #SCRIPTS * 60 + 44
+local themeBtn = button(10, sizeY, 150, 30, "")
+onClick(themeBtn, function() V.themeTo = G.BC_UI_THEME == "light" and "dark" or "light" end)
+label(172, sizeY, 60, 30, 13, C.dim, Enum.Font.GothamMedium, "Ukuran")
+local sizeLbl = label(W - 110, sizeY, 58, 30, 13, C.text, Enum.Font.GothamBold, "")
+sizeLbl.TextXAlignment = Enum.TextXAlignment.Center
+local function resize(step) V.scaleTo = math.clamp(math.floor((G.BC_UI_SCALE + step) * 20 + 0.5) / 20, 0.8, 2) end
+onClick(button(W - 152, sizeY, 40, 30, "A-"), function() resize(-0.1) end)
+onClick(button(W - 50, sizeY, 40, 30, "A+"), function() resize(0.1) end)
+local msgLbl = label(12, 36 + #SCRIPTS * 60 + 80, W - 24, 36, 12, C.dim, Enum.Font.GothamMedium, "")
 local tab = make("TextButton", { Position = UDim2.new(0.5, -40, 0, 8), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
-  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "MAIN", Visible = false }, gui)
+  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "BC Main", Visible = false }, gui)
 onClick(tab, function() V.visible = true end)
 -- ===== tombol buka/tutup panel: dipilih user lewat tombol di judul, disimpan; default Alt =====
 -- Reaksi saat tombol DILEPAS dan hanya kalau ditekan sendirian & singkat, supaya Alt+Tab, Alt+klik, atau tahan Alt
@@ -170,7 +180,7 @@ function K.hideKey.text()
   return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
 end
 K.hideKey.button = button(W - 106, 6, 64, 22, "")
-K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 10, Enum.TextTruncate.AtEnd
+K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 12, Enum.TextTruncate.AtEnd
 table.insert(conns, K.hideKey.button.MouseButton1Click:Connect(function()
   if not current() then return end
   K.hideKey.listening = not K.hideKey.listening
@@ -189,6 +199,106 @@ task.spawn(function()
   end
 end)
 gui.Parent = GUI_PARENT
+local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
+-- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
+-- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
+if type(G.BC_UI_SCALE) ~= "number" then
+  local ok, t = pcall(readfile, "bc_ui_scale.txt")
+  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
+end
+if G.BC_UI_THEME == nil then
+  local ok, t = pcall(readfile, "bc_ui_theme.txt")
+  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+end
+task.spawn(function()
+  local PAIRS = {   -- dark -> light
+    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
+    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
+    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
+    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
+    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+  }
+  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
+  local toLight, toDark = {}, {}
+  for _, p in ipairs(PAIRS) do
+    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
+    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  end
+  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
+  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
+  local scaler = Instance.new("UIScale")
+  scaler.Parent = frame
+  local lastScale, theme, paintAt = nil, "dark", -1
+  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
+  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
+  local own = 1
+  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
+  local drag, input = nil, game:GetService("UserInputService")
+  local grip = Instance.new("TextButton")
+  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
+  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
+  grip.Parent = frame
+  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
+    local b = Instance.new("Frame")
+    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
+    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
+    b.Parent = grip
+  end
+  local function pointer(i, held)
+    local t = i.UserInputType
+    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  end
+  table.insert(conns, grip.InputBegan:Connect(function(i)
+    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
+  end))
+  table.insert(conns, input.InputChanged:Connect(function(i)
+    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+  end))
+  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
+  while current() do
+    if drag then
+      pcall(function()
+        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
+        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
+        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
+      end)
+    end
+    if os.clock() - paintAt > 0.25 then pcall(function()
+      paintAt = os.clock()
+      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
+      if swap then
+        theme = G.BC_UI_THEME
+        retheme(function(c) return swap[key(c)] or c end)
+      end
+      for _, o in ipairs(gui:GetDescendants()) do
+        if o:IsA("GuiObject") then
+          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
+          local button = o:IsA("TextButton")
+          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
+            local k = key(o.TextColor3)
+            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
+              local b = o.BackgroundColor3
+              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
+              if key(want) ~= k then o.TextColor3 = want end
+            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+          end
+        end
+      end
+    end) end
+    pcall(function()
+      local room = gui.AbsoluteSize
+      if room.X < 100 or room.Y < 100 then return end
+      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
+      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
+      if s == lastScale then return end
+      lastScale, scaler.Scale = s, s
+      local p = frame.Position
+      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
+      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
+    end)
+    task.wait(drag and 0.03 or 0.25)
+  end
+end)
 
 G.BC_MAIN = { stop = function()
   alive = false
@@ -208,6 +318,16 @@ task.spawn(function()
         end
         V.msg = n > 0 and ("Memuat %d script..."):format(n) or "Centang script yang belum aktif dulu."
       end
+      if V.scaleTo then
+        G.BC_UI_SCALE, V.scaleTo = V.scaleTo, nil
+        pcall(writefile, "bc_ui_scale.txt", tostring(G.BC_UI_SCALE))
+      end
+      if V.themeTo then
+        G.BC_UI_THEME, V.themeTo = V.themeTo, nil
+        pcall(writefile, "bc_ui_theme.txt", G.BC_UI_THEME)
+      end
+      themeBtn.Text = G.BC_UI_THEME == "light" and "Tema: terang" or "Tema: gelap"
+      sizeLbl.Text = ("%d%%"):format(G.BC_UI_SCALE * 100 + 0.5)
       frame.Visible, tab.Visible = V.visible, not V.visible and not UIS.KeyboardEnabled
       local active = 0
       for _, s in ipairs(SCRIPTS) do
@@ -217,10 +337,10 @@ task.spawn(function()
         if on then active = active + 1 s.err = nil end
         if s.busy and not on and os.clock() - s.at > K.TIMEOUT then s.err = "lama sekali, cek koneksi" end
         s.check.Text = s.pick and "X" or ""
-        s.check.BackgroundColor3 = s.pick and C.go or C.btn
-        s.run.Text = on and "HENTIKAN" or s.busy and "MEMUAT" or "MUAT"
+        s.check.BackgroundColor3 = s.pick and C.on or C.btn
+        s.run.Text = on and "Hentikan" or s.busy and "Memuat" or "Muat"
         s.run.BackgroundColor3 = on and C.stop or s.busy and C.btn or C.go
-        s.label.Text = s.err and s.err:sub(1, 80) or on and "AKTIF" or s.info
+        s.label.Text = s.err and s.err:sub(1, 80) or on and "Aktif" or s.info
         s.label.TextColor3 = s.err and C.bad or on and C.ok or C.dim
       end
       if active > 0 and V.msg:find("Memuat") then

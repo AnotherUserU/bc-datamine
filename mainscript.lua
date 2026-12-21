@@ -1060,10 +1060,10 @@ end
 -- PANEL (satu jendela, 5 tab). Hanya membaca variabel; tidak memanggil fungsi game.
 -- =====================================================================================================
 local C = {
-  bg = Color3.fromRGB(22, 24, 30), card = Color3.fromRGB(36, 39, 48), text = Color3.fromRGB(225, 228, 235),
-  muted = Color3.fromRGB(150, 154, 165), on = Color3.fromRGB(40, 150, 80), off = Color3.fromRGB(80, 82, 92),
-  gold = Color3.fromRGB(200, 150, 30), red = Color3.fromRGB(255, 110, 110), blue = Color3.fromRGB(130, 200, 255),
-  green = Color3.fromRGB(120, 255, 120),
+  bg = Color3.fromRGB(12, 24, 34), card = Color3.fromRGB(22, 39, 52), text = Color3.fromRGB(236, 244, 248),
+  muted = Color3.fromRGB(164, 185, 199), on = Color3.fromRGB(14, 107, 148), off = Color3.fromRGB(38, 59, 76),
+  gold = Color3.fromRGB(15, 108, 149), red = Color3.fromRGB(255, 110, 110), blue = Color3.fromRGB(130, 200, 255),
+  green = Color3.fromRGB(120, 255, 120), sel = Color3.fromRGB(72, 108, 134), toggle = Color3.fromRGB(16, 74, 104),
 }
 local function new(class, props, parent)
   local o = Instance.new(class)
@@ -1080,9 +1080,9 @@ local frame = new("Frame", { Size = UDim2.fromOffset(W, H), Position = UDim2.new
 corner(frame, 8)
 local titleLbl = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 6),
   Size = UDim2.new(1, -120, 0, 20), Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.text,
-  TextXAlignment = Enum.TextXAlignment.Left, Text = "BC Hub  (seret di sini)" }, frame)
+  TextXAlignment = Enum.TextXAlignment.Left, Text = "Main Script" }, frame)
 local hubErr = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, H - 18),
-  Size = UDim2.new(1, -20, 0, 16), Font = Enum.Font.Code, TextSize = 11, TextColor3 = C.red,
+  Size = UDim2.new(1, -20, 0, 16), Font = Enum.Font.Code, TextSize = 12, TextColor3 = C.red,
   TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, frame)
 
 local function clickable(b, onClick)
@@ -1099,8 +1099,8 @@ local pages, tabBtns, activeTab = {}, {}, "ESP"
 local tabW = (W - 20) / #TABS
 for i, name in ipairs(TABS) do
   local tb = new("TextButton", { Position = UDim2.fromOffset(10 + (i - 1) * tabW, 30), Size = UDim2.fromOffset(tabW - 4, 26),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold, TextSize = 11,
-    TextColor3 = C.text, Text = name }, frame)
+    BackgroundColor3 = C.card, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold, TextSize = 12,
+    TextColor3 = C.text, Text = ({ ESP = "ESP", RUDAL = "Rudal", SHUFFLE = "Shuffle", LOG = "Log" })[name] }, frame)
   corner(tb)
   clickable(tb, function() activeTab = name end)
   tabBtns[name] = tb
@@ -1126,7 +1126,7 @@ end
 local topW = (W - 20) / 3
 local function topButton(i, onClick)
   local b = new("TextButton", { Position = UDim2.fromOffset(10 + (i - 1) * topW, 60), Size = UDim2.fromOffset(topW - 4, 24),
-    BackgroundColor3 = C.card, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamMedium, TextSize = 11,
+    BackgroundColor3 = C.card, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamMedium, TextSize = 12,
     TextColor3 = C.text, Text = "" }, frame)
   corner(b)
   clickable(b, onClick)
@@ -1201,15 +1201,15 @@ end
 -- ----- tab RUDAL -----
 do
   local pg = pages.RUDAL
-  textLine(pg, C.muted).Text = "Buka targeting rudal + pilih munisi di game, lalu MARK (atau tombol =). Target ikut "
-    .. "kategori ESP yang ON; prioritas: Aquilla/S-500/Arrow3 > hypersonic > SAMP/S-400/PAC-3/EW > FP9/B-Strike/MRBM."
+  textLine(pg, C.muted).Text = "Buka targeting rudal + pilih munisi di game, lalu klik Tandai target. Yang ditandai "
+    .. "hanya kategori yang nyala di tab ESP. Urutan: Aquilla/S-500/Arrow3 > hypersonic > SAMP/S-400/PAC-3/EW > FP9/B-Strike/MRBM."
   ui.misBase = button(pg, function()
     local list, idx = bases(), 0
     for i, b in ipairs(list) do if b.key == mis.baseKey then idx = i end end
     local nxt = list[idx + 1]
     mis.baseKey = nxt and nxt.key or nil
   end)
-  input(pg, "Limit MARK", "Auto (kosong)", function(box)
+  input(pg, "Batas jumlah target", "otomatis", function(box)
     local n = numberOf(box)
     mis.limit = (n and n > 0) and math.floor(n) or 0
     box.Text = mis.limit > 0 and tostring(mis.limit) or ""
@@ -1257,7 +1257,7 @@ do
         or ("Tes GAGAL: " .. redact(err))
     end)
   end)
-  ui.shufHookTest.Text = ">> Tes kirim ke webhook shuffle"
+  ui.shufHookTest.Text = "Tes kirim ke webhook shuffle"
   ui.shufStats = textLine(pg, C.muted)
   ui.shufErr = textLine(pg, C.red)
   textLine(pg, C.muted).Text = "Pool sekarang:"
@@ -1299,7 +1299,7 @@ do
   ui.hookSend = button(pg, function() sendLog("(kirim manual)") end)
   ui.hookStatus = textLine(pg)
   textLine(pg, C.muted).Text = "Augustus ditemukan = log otomatis terkirim (kalau webhook sudah diisi)."
-  ui.hookTail = textLine(pg, Color3.fromRGB(190, 230, 190), Enum.Font.Code)
+  ui.hookTail = textLine(pg, Color3.fromRGB(184, 214, 230), Enum.Font.Code)
 end
 
 -- ----- render -----
@@ -1314,13 +1314,13 @@ local function renderESP()
   for i, c in ipairs(CATS) do
     local r = ui.espCats[c.id]
     r.sw.BackgroundTransparency = c.on and 0 or 0.75
-    r.b.Text = ("[%d] %s (%d)"):format(i, c.label, cnt[c.id] or 0)
+    r.b.Text = ("%s   %d"):format(c.label, cnt[c.id] or 0)
     r.b.TextColor3 = c.on and C.text or C.muted
   end
-  ui.espShow.Text = "Tampilkan label ESP: " .. (esp.show and "ON" or "OFF (kategori tetap dipakai MARK)")
-  ui.espShow.BackgroundColor3 = esp.show and C.on or C.off
-  ui.espMine.Text = "Tampilkan milik sendiri: " .. (esp.mine and "ON" or "OFF")
-  ui.espDead.Text = "Sembunyikan yang hancur: " .. (esp.hideDead and "ON" or "OFF")
+  ui.espShow.Text = "Label ESP: " .. (esp.show and "tampil" or "sembunyi (kategori tetap dipakai tab Rudal)")
+  ui.espShow.BackgroundColor3 = esp.show and C.toggle or C.off
+  ui.espMine.Text = "Milik sendiri: " .. (esp.mine and "tampil" or "sembunyi")
+  ui.espDead.Text = "Yang hancur: " .. (esp.hideDead and "sembunyi" or "tampil")
   local ids = {}
   for id in pairs(per) do ids[#ids + 1] = id end
   table.sort(ids, function(a, b) return playerName(a) < playerName(b) end)
@@ -1329,28 +1329,28 @@ local function renderESP()
     local id = ids[i]
     b.Visible = id ~= nil
     if id then
-      b.Text = ("%s %s (%d)"):format(playerOn[id] == false and "[ ]" or "[x]", playerName(id), per[id])
+      b.Text = ("%s   %d%s"):format(playerName(id), per[id], playerOn[id] == false and "   (disembunyikan)" or "")
       b.TextColor3 = playerOn[id] == false and C.muted or C.text
     end
   end
-  ui.espStream.Text = ("Muat semua plot tiap %ds: %s"):format(K.STREAM_EVERY, esp.stream and "ON" or "OFF")
-  ui.espScan.Text = ">> Muat semua + scan ulang  [-]"
+  ui.espStream.Text = ("Muat semua plot tiap %ds: %s"):format(K.STREAM_EVERY, esp.stream and "nyala" or "mati")
+  ui.espScan.Text = "Muat semua dan scan ulang   (tombol -)"
   ui.espStatus.Text = esp.status
 end
 
 local function renderRudal()
   local b = selectedBase()
-  ui.misBase.Text = "Base target: " .. (b and b.name or "Semua") .. "  (klik = ganti)"
-  ui.misFill.Text = "Isi semua slot (ulang daftar): " .. (mis.fill and "ON" or "OFF")
-  ui.misMark.Text = mis.busy and ">> Marking..." or ">> MARK  [=]"
+  ui.misBase.Text = "Base target: " .. (b and b.name or "Semua") .. "   (klik untuk ganti)"
+  ui.misFill.Text = "Isi semua slot (ulang daftar): " .. (mis.fill and "nyala" or "mati")
+  ui.misMark.Text = mis.busy and "Menandai..." or "Tandai target   (tombol =)"
   ui.misMark.BackgroundColor3 = mis.busy and C.off or C.gold
   ui.misStatus.Text = mis.status
 end
 
 local function renderShuffle()
-  ui.shufOn.Text = shuf.on and "Auto Shuffle: ON (klik untuk berhenti)"
-    or (shuf.found and "DITEMUKAN - klik untuk lanjut" or "Auto Shuffle: OFF (klik untuk mulai)")
-  ui.shufOn.BackgroundColor3 = shuf.found and C.gold or (shuf.on and C.on or C.off)
+  ui.shufOn.Text = shuf.on and "Shuffle jalan, klik untuk berhenti"
+    or (shuf.found and "Ditemukan, klik untuk lanjut" or "Mulai auto shuffle")
+  ui.shufOn.BackgroundColor3 = shuf.found and C.gold or (shuf.on and C.toggle or C.off)
   ui.shufStatus.Text = shuf.status
   ui.shufHook.Text = validWebhook(shuf.hook)
     and ("Kabar shuffle: tersimpan (...%s). Augustus ketemu = langsung dikirim; belum ketemu = total PP tiap %d menit.")
@@ -1368,15 +1368,15 @@ local function renderShuffle()
 end
 
 local function renderLog()
-  ui.camrecBtn.Text = ("Kamera rekam saat AFK (%d menit): %s"):format(K.CAMREC_IDLE / 60, camrec.on and "ON" or "OFF")
-  ui.camrecBtn.BackgroundColor3 = camrec.on and C.on or C.card
+  ui.camrecBtn.Text = ("Kamera rekam saat AFK (%d menit): %s"):format(K.CAMREC_IDLE / 60, camrec.on and "nyala" or "mati")
+  ui.camrecBtn.BackgroundColor3 = camrec.on and C.toggle or C.card
   ui.camrecInfo.Text = camrec.status .. "\nKamera pindah ke pertempuran terbesar supaya event rudal di sana ikut terekam. "
     .. "Sentuh / gerakkan mouse = kamera kembali."
-  ui.combatOn.Text = "Log perang (rudal & intercept): " .. (combat.on and "ON" or "OFF")
-  ui.combatOn.BackgroundColor3 = combat.on and C.on or C.off
+  ui.combatOn.Text = "Log perang (rudal & intercept): " .. (combat.on and "nyala" or "mati")
+  ui.combatOn.BackgroundColor3 = combat.on and C.toggle or C.off
   ui.combatInfo.Text = ("%d event, %d air defense dilacak, %d remote\nFile: %s"):format(
     combat.events, combat.watched, combat.remotes, combat.file or "(belum mulai)")
-  ui.hookSend.Text = hook.busy and ">> Mengirim..." or ">> Kirim log sekarang"
+  ui.hookSend.Text = hook.busy and "Mengirim..." or "Kirim log sekarang"
   ui.hookSend.BackgroundColor3 = hook.busy and C.off or C.on
   ui.hookStatus.Text = ("Webhook: %s | otomatis: %s\nStatus: %s"):format(
     validWebhook(hook.url) and ("..." .. hook.url:sub(-6)) or "belum diisi",
@@ -1392,15 +1392,15 @@ local RENDER = { ESP = renderESP, RUDAL = renderRudal, SHUFFLE = renderShuffle, 
 local function render()
   for name, tb in pairs(tabBtns) do
     local on = name == activeTab
-    tb.BackgroundColor3 = on and C.on or C.card
+    tb.BackgroundColor3 = on and C.sel or C.card
     pages[name].Visible = on
   end
-  afkBtn.Text = ("Anti-AFK: %s%s"):format(afk.on and "ON" or "OFF", afk.count > 0 and (" (%d)"):format(afk.count) or "")
-  afkBtn.BackgroundColor3 = afk.on and C.on or C.card
-  lightBtn.Text = "Mode ringan: " .. (light.on and "ON" or "OFF")
-  lightBtn.BackgroundColor3 = light.on and C.on or C.card
+  afkBtn.Text = ("Anti-AFK: %s%s"):format(afk.on and "nyala" or "mati", afk.count > 0 and (" (%d)"):format(afk.count) or "")
+  afkBtn.BackgroundColor3 = afk.on and C.toggle or C.card
+  lightBtn.Text = "Ringan: " .. (light.on and "nyala" or "mati")
+  lightBtn.BackgroundColor3 = light.on and C.toggle or C.card
   hideBtn.Text = "Gedung: " .. (hideOpt.on and ("sembunyi (%d)"):format(hideOpt.count) or "tampil")
-  hideBtn.BackgroundColor3 = hideOpt.on and C.on or C.card
+  hideBtn.BackgroundColor3 = hideOpt.on and C.toggle or C.card
   RENDER[activeTab]()
 end
 
@@ -1479,7 +1479,7 @@ function K.hideKey.text()
   return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
 end
 K.hideKey.button = new("TextButton", { Position = UDim2.fromOffset(W - 106, 5), Size = UDim2.fromOffset(98, 20), BackgroundColor3 = C.card,
-  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.text, TextTruncate = Enum.TextTruncate.AtEnd,
+  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, TextTruncate = Enum.TextTruncate.AtEnd,
   Text = "" }, frame)
 connect(K.hideKey.button.MouseButton1Click, function()
   if not current() then return end
@@ -1516,7 +1516,7 @@ local function showWebhookPrompt()
     TextTruncate = Enum.TextTruncate.AtEnd, Text = "" }, box)
   corner(field)
   local msg = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 100), Size = UDim2.new(1, -24, 0, 18),
-    Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = C.red, TextXAlignment = Enum.TextXAlignment.Left, Text = "" }, box)
+    Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = C.red, TextXAlignment = Enum.TextXAlignment.Left, Text = "" }, box)
   local save = new("TextButton", { Position = UDim2.fromOffset(12, 126), Size = UDim2.new(1, -24, 0, 32),
     BackgroundColor3 = C.on, BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = C.text,
     Text = "Buka kunci & mulai" }, box)
@@ -1535,6 +1535,106 @@ end
 if not unlocked then showWebhookPrompt() end
 
 gui.Parent = GUI_PARENT
+local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
+-- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
+-- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
+if type(G.BC_UI_SCALE) ~= "number" then
+  local ok, t = pcall(readfile, "bc_ui_scale.txt")
+  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
+end
+if G.BC_UI_THEME == nil then
+  local ok, t = pcall(readfile, "bc_ui_theme.txt")
+  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+end
+task.spawn(function()
+  local PAIRS = {   -- dark -> light
+    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
+    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
+    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
+    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
+    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+  }
+  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
+  local toLight, toDark = {}, {}
+  for _, p in ipairs(PAIRS) do
+    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
+    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  end
+  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
+  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
+  local scaler = Instance.new("UIScale")
+  scaler.Parent = frame
+  local lastScale, theme, paintAt = nil, "dark", -1
+  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
+  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
+  local own = 1
+  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
+  local drag, input = nil, game:GetService("UserInputService")
+  local grip = Instance.new("TextButton")
+  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
+  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
+  grip.Parent = frame
+  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
+    local b = Instance.new("Frame")
+    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
+    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
+    b.Parent = grip
+  end
+  local function pointer(i, held)
+    local t = i.UserInputType
+    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  end
+  table.insert(conns, grip.InputBegan:Connect(function(i)
+    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
+  end))
+  table.insert(conns, input.InputChanged:Connect(function(i)
+    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+  end))
+  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
+  while current() do
+    if drag then
+      pcall(function()
+        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
+        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
+        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
+      end)
+    end
+    if os.clock() - paintAt > 0.25 then pcall(function()
+      paintAt = os.clock()
+      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
+      if swap then
+        theme = G.BC_UI_THEME
+        retheme(function(c) return swap[key(c)] or c end)
+      end
+      for _, o in ipairs(gui:GetDescendants()) do
+        if o:IsA("GuiObject") then
+          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
+          local button = o:IsA("TextButton")
+          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
+            local k = key(o.TextColor3)
+            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
+              local b = o.BackgroundColor3
+              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
+              if key(want) ~= k then o.TextColor3 = want end
+            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+          end
+        end
+      end
+    end) end
+    pcall(function()
+      local room = gui.AbsoluteSize
+      if room.X < 100 or room.Y < 100 then return end
+      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
+      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
+      if s == lastScale then return end
+      lastScale, scaler.Scale = s, s
+      local p = frame.Position
+      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
+      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
+    end)
+    task.wait(drag and 0.03 or 0.25)
+  end
+end)
 
 local function stop()
   alive = false

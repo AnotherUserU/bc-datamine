@@ -103,18 +103,20 @@ local function countOf(s)
 end
 
 -- ===== panel (dibuat sebelum modul game di-require) =====
-local W = 380
+local W = 440
+local C = { bg = Color3.fromRGB(12, 24, 34), btn = Color3.fromRGB(38, 59, 76), sel = Color3.fromRGB(72, 108, 134), text = Color3.fromRGB(236, 244, 248),
+  dim = Color3.fromRGB(164, 185, 199), go = Color3.fromRGB(14, 107, 148), stop = Color3.fromRGB(164, 54, 48) }
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.ZIndexBehavior = "BCRencana", false, Enum.ZIndexBehavior.Sibling
 local frame = Instance.new("Frame")
 frame.Size, frame.Position = UDim2.fromOffset(W, 120), UDim2.new(0, 40, 0, 120)
-frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = Color3.fromRGB(22, 24, 30), 0, true, true
+frame.BackgroundColor3, frame.BorderSizePixel, frame.Active, frame.Draggable = C.bg, 0, true, true
 frame.Parent = gui
 Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
 local function label(y, h, size, color)
   local l = Instance.new("TextLabel")
-  l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(10, y), UDim2.fromOffset(W - 20, h)
-  l.Font, l.TextSize, l.TextColor3 = Enum.Font.Gotham, size, color or Color3.fromRGB(230, 232, 238)
+  l.BackgroundTransparency, l.Position, l.Size = 1, UDim2.fromOffset(12, y), UDim2.fromOffset(W - 24, h)
+  l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamMedium, size, color or C.text
   l.TextXAlignment, l.TextYAlignment, l.TextWrapped, l.Text = Enum.TextXAlignment.Left, Enum.TextYAlignment.Top, true, ""
   l.Parent = frame
   return l
@@ -122,61 +124,62 @@ end
 local function button(x, y, w, text, color)
   local b = Instance.new("TextButton")
   b.Position, b.Size, b.Text = UDim2.fromOffset(x, y), UDim2.fromOffset(w, 26), text
-  b.BackgroundColor3, b.TextColor3, b.Font, b.TextSize = color, Color3.new(1, 1, 1), Enum.Font.GothamBold, 12
+  b.BackgroundColor3, b.TextColor3, b.Font, b.TextSize = color or C.btn, C.text, Enum.Font.GothamBold, 12
   b.BorderSizePixel, b.AutoButtonColor, b.TextWrapped = 0, true, true
   Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
   b.Parent = frame
   return b
 end
-local titleLbl = label(8, 18, 14)
-titleLbl.Text = "Rencana: " .. K.PLAN_FILE
-local closeBtn = button(W - 36, 6, 28, "X", Color3.fromRGB(70, 72, 80))
-local y = 32
+local titleLbl = label(9, 18, 14)
+titleLbl.Text, titleLbl.Font = "Rencana kota", Enum.Font.GothamBold
+local closeBtn = button(W - 40, 6, 28, "X")
+local y = 36
 local stageBtns = {}
-local SEL_ON, SEL_OFF = Color3.fromRGB(60, 120, 200), Color3.fromRGB(48, 52, 62)
 for i in ipairs(stages) do
-  stageBtns[i] = button(10, y, W - 20, "", SEL_OFF)
+  stageBtns[i] = button(12, y, W - 24, "")
   stageBtns[i].TextXAlignment = Enum.TextXAlignment.Left
-  y += 30
+  y += 29
 end
-stageBtns[0] = button(10, y, W - 20, "SEMUA TAHAP (preview saja)", SEL_OFF)
+stageBtns[0] = button(12, y, W - 24, "  Semua tahap (lihat saja)")
+stageBtns[0].TextXAlignment = Enum.TextXAlignment.Left
+y += 36
+local bw = (W - 24 - 3 * 6) / 4
+local lihatBtn = button(12, y, bw, "Lihat")
+local hideBtn = button(12 + (bw + 6), y, bw, "Sembunyi")
+local ulangBtn = button(12 + 2 * (bw + 6), y, bw, "Ulang")
+local stopBtn = button(12 + 3 * (bw + 6), y, bw, "Stop", C.stop)
+y += 32
+local half2 = (W - 24 - 6) / 2
+local pasangBtn = button(12, y, half2, "Pasang tahap ini", C.go)
+local allBtn = button(18 + half2, y, half2, "Pasang semua tahap", C.go)
 y += 34
-local bw = math.floor((W - 20 - 4 * 6) / 5)
-local lihatBtn = button(10, y, bw, "LIHAT", Color3.fromRGB(60, 120, 200))
-local hideBtn = button(10 + (bw + 6), y, bw, "SEMBUNYI", Color3.fromRGB(80, 84, 96))
-local pasangBtn = button(10 + 2 * (bw + 6), y, bw, "PASANG", Color3.fromRGB(50, 150, 90))
-local stopBtn = button(10 + 3 * (bw + 6), y, bw, "STOP", Color3.fromRGB(170, 60, 60))
-local ulangBtn = button(10 + 4 * (bw + 6), y, bw, "ULANG", Color3.fromRGB(150, 110, 40))
-y += 32
-local delRoadBtn = button(10, y, W - 20, "HAPUS JALAN LAMA yang menghalangi tahap ini (hitung dulu)", Color3.fromRGB(120, 50, 50))
-y += 32
-local delOldBtn = button(10, y, W - 20, "HAPUS BANGUNAN LAMA (kecuali industri, tambang, listrik, militer)", Color3.fromRGB(120, 50, 50))
-y += 32
-local parkBtn = button(10, y, W - 20, "PARKIR industri & tambang lama ke titik kosong sementara (hitung dulu)", Color3.fromRGB(90, 70, 140))
-y += 32
-local treeBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
-y += 32
-local reuseBtn = button(10, y, W - 20, "", Color3.fromRGB(48, 52, 62))
-y += 32
-local failBtn = button(10, y, W - 20, "TANDAI GAGAL (merah) untuk tahap ini", Color3.fromRGB(150, 40, 40))
-y += 32
-local solarBtn = button(10, y, W - 20, "HAPUS SOLAR LAMA di luar rencana (hitung dulu)", Color3.fromRGB(120, 50, 50))
-y += 32
-local cleanBtn = button(10, y, W - 20, "BERSIHKAN: hapus SEMUA yang tidak ada di rencana (hitung dulu)", Color3.fromRGB(160, 30, 30))
-y += 32
-local allBtn = button(10, y, W - 20, "PASANG SEMUA TAHAP berurutan (pohon dilewati)", Color3.fromRGB(40, 130, 70))
-y += 32
-local treesBtn = button(10, y, W - 20, "HAPUS SEMUA POHON (hitung dulu, dipasang lagi di tahap 4)", Color3.fromRGB(120, 50, 50))
-y += 32
-local ignoreBtn = button(10, y, W - 20, "ABAIKAN YANG GAGAL di tahap ini (memang tidak bisa)", Color3.fromRGB(90, 90, 100))
-y += 32
-local fundBtn = button(10, y, W - 20, "UPGRADE semua POLISI & PEMADAM ke level maks (hitung dulu)", Color3.fromRGB(40, 90, 160))
-y += 32
-local pickBtn = button(10, y, W - 20, "AMBIL KOORDINAT: OFF (klik tanah, hasil di bc_rencana_titik.txt)", Color3.fromRGB(48, 52, 62))
-y += 32
-local statusLbl = label(y, 58, 12)
-y += 60
-local logLbl = label(y, 92, 11, Color3.fromRGB(160, 165, 175))
+label(y, 14, 12, C.dim).Text = "Kalau ada yang gagal"
+y += 17
+local failBtn = button(12, y, half2, "Tandai gagal")
+local ignoreBtn = button(18 + half2, y, half2, "Abaikan yang gagal")
+y += 34
+label(y, 14, 12, C.dim).Text = "Membongkar: klik pertama menghitung, klik kedua menghapus"
+y += 17
+local delRoadBtn = button(12, y, half2, "Hapus jalan lama")
+local delOldBtn = button(18 + half2, y, half2, "Hapus bangunan lama")
+y += 30
+local solarBtn = button(12, y, half2, "Hapus solar lama")
+local treesBtn = button(18 + half2, y, half2, "Hapus semua pohon")
+y += 30
+local cleanBtn = button(12, y, half2, "Bersihkan di luar rencana")
+local parkBtn = button(18 + half2, y, half2, "Parkir industri lama")
+y += 34
+label(y, 14, 12, C.dim).Text = "Lainnya"
+y += 17
+local fundBtn = button(12, y, half2, "Upgrade polisi, pemadam")
+local pickBtn = button(18 + half2, y, half2, "Ambil koordinat")
+y += 30
+local treeBtn = button(12, y, half2, "")
+local reuseBtn = button(18 + half2, y, half2, "")
+y += 34
+local statusLbl = label(y, 60, 12)
+y += 62
+local logLbl = label(y, 92, 12, C.dim)
 logLbl.Font = Enum.Font.Code
 frame.Size = UDim2.fromOffset(W, y + 98)
 
@@ -210,6 +213,106 @@ table.insert(conns, treeBtn.MouseButton1Click:Connect(function() if current() th
 table.insert(conns, reuseBtn.MouseButton1Click:Connect(function() if current() and not st.busy then st.reuse = not st.reuse end end))
 table.insert(conns, closeBtn.MouseButton1Click:Connect(clicked("tutup")))
 gui.Parent = GUI_PARENT
+local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
+-- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
+-- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
+if type(G.BC_UI_SCALE) ~= "number" then
+  local ok, t = pcall(readfile, "bc_ui_scale.txt")
+  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
+end
+if G.BC_UI_THEME == nil then
+  local ok, t = pcall(readfile, "bc_ui_theme.txt")
+  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+end
+task.spawn(function()
+  local PAIRS = {   -- dark -> light
+    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
+    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
+    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
+    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
+    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+  }
+  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
+  local toLight, toDark = {}, {}
+  for _, p in ipairs(PAIRS) do
+    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
+    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  end
+  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
+  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
+  local scaler = Instance.new("UIScale")
+  scaler.Parent = frame
+  local lastScale, theme, paintAt = nil, "dark", -1
+  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
+  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
+  local own = 1
+  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
+  local drag, input = nil, game:GetService("UserInputService")
+  local grip = Instance.new("TextButton")
+  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
+  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
+  grip.Parent = frame
+  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
+    local b = Instance.new("Frame")
+    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
+    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
+    b.Parent = grip
+  end
+  local function pointer(i, held)
+    local t = i.UserInputType
+    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  end
+  table.insert(conns, grip.InputBegan:Connect(function(i)
+    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
+  end))
+  table.insert(conns, input.InputChanged:Connect(function(i)
+    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+  end))
+  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
+  while current() do
+    if drag then
+      pcall(function()
+        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
+        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
+        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
+      end)
+    end
+    if os.clock() - paintAt > 0.25 then pcall(function()
+      paintAt = os.clock()
+      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
+      if swap then
+        theme = G.BC_UI_THEME
+        retheme(function(c) return swap[key(c)] or c end)
+      end
+      for _, o in ipairs(gui:GetDescendants()) do
+        if o:IsA("GuiObject") then
+          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
+          local button = o:IsA("TextButton")
+          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
+            local k = key(o.TextColor3)
+            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
+              local b = o.BackgroundColor3
+              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
+              if key(want) ~= k then o.TextColor3 = want end
+            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+          end
+        end
+      end
+    end) end
+    pcall(function()
+      local room = gui.AbsoluteSize
+      if room.X < 100 or room.Y < 100 then return end
+      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
+      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
+      if s == lastScale then return end
+      lastScale, scaler.Scale = s, s
+      local p = frame.Position
+      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
+      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
+    end)
+    task.wait(drag and 0.03 or 0.25)
+  end
+end)
 
 local function stopAll()
   alive = false
@@ -229,20 +332,20 @@ task.spawn(function()
   while current() and gui.Parent do
     for i, b in pairs(stageBtns) do
       if i == 0 then
-        b.BackgroundColor3 = st.sel == 0 and SEL_ON or SEL_OFF
+        b.BackgroundColor3 = st.sel == 0 and C.sel or C.btn
       else
         local s = stages[i]
         local total, done = countOf(s), doneOf(i)
-        b.Text = ("  %d. %s  |  %d bangunan, %s jalan, $%s  |  terkirim %d"):format(i, tostring(s.name), total,
+        b.Text = ("  %d. %s   %d bangunan, %s jalan, $%s, terkirim %d"):format(i, tostring(s.name), total,
           tostring(s.roads or "?"), tostring(s.cost or "?"), math.min(done, total))
-        b.BackgroundColor3 = st.sel == i and SEL_ON or SEL_OFF
+        b.BackgroundColor3 = st.sel == i and C.sel or C.btn
       end
     end
-    treeBtn.Text = st.treeAll and "POHON 100%: NYALA (preview berat)" or "POHON 100%: MATI (preview pohon disampel)"
-    reuseBtn.Text = st.reuse and "BANGUNAN LAMA: DIPINDAH (Move) dulu, sisanya beli baru" or "BANGUNAN LAMA: tidak dipakai, semua beli baru"
+    treeBtn.Text = st.treeAll and "Lihat pohon: semua" or "Lihat pohon: sebagian"
+    reuseBtn.Text = st.reuse and "Bangunan lama: dipindah" or "Bangunan lama: tak dipakai"
     statusLbl.Text = st.status
-    pickBtn.Text = ("AMBIL KOORDINAT: %s (klik tanah, hasil di bc_rencana_titik.txt)"):format(st.picking and "ON" or "OFF")
-    pickBtn.BackgroundColor3 = st.picking and Color3.fromRGB(200, 140, 40) or Color3.fromRGB(48, 52, 62)
+    pickBtn.Text = st.picking and "Klik tanah di peta" or "Ambil koordinat"
+    pickBtn.BackgroundColor3 = st.picking and C.sel or C.btn
     logLbl.Text = table.concat(st.log, "\n")
     -- name tags over the red boxes: queued by the worker (it may not make GUI), made here
     local q = st.labelQueue

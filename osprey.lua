@@ -41,14 +41,10 @@ local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
 for _, old in ipairs(GUI_PARENT:GetChildren()) do if old.Name == "BCOsprey" then old:Destroy() end end
 -- neutral dark; the only hues say who owns a zone (green yours, red enemy), white means chosen
 local rgb = Color3.fromRGB
-local GROUND, PANEL, RAISED, LINE, EDGE = rgb(17, 17, 17), rgb(26, 26, 26), rgb(42, 42, 42), rgb(40, 40, 40), rgb(80, 80, 80)
-local INK, SOFT, META = rgb(245, 245, 245), rgb(184, 184, 184), rgb(148, 148, 148)
-local MINE, ENEMY, FREE, STOPBG, STOPINK = rgb(63, 192, 122), rgb(229, 96, 88), rgb(120, 120, 120), rgb(58, 27, 26), rgb(255, 160, 152)
-local function font(name, fallback)
-  local ok, f = pcall(function() return Enum.Font[name] end)
-  return ok and f or fallback
-end
-local REGULAR, BOLD = font("BuilderSansMedium", Enum.Font.GothamMedium), font("BuilderSansBold", Enum.Font.GothamBold)
+local GROUND, PANEL, RAISED, LINE, EDGE = rgb(12, 24, 34), rgb(22, 39, 52), rgb(38, 59, 76), rgb(32, 51, 66), rgb(96, 124, 145)
+local INK, SOFT, META = rgb(236, 244, 248), rgb(190, 208, 219), rgb(150, 172, 187)
+local MINE, ENEMY, FREE, GO, STOPBG = rgb(70, 184, 232), rgb(229, 96, 88), rgb(140, 140, 140), rgb(14, 107, 148), rgb(164, 54, 48)
+local REGULAR, BOLD = Enum.Font.GothamMedium, Enum.Font.GothamBold
 local W, H, M = 372, 640, 14   -- panel width, height, outer margin
 local IN = W - 2 * M
 local conns = {}
@@ -81,7 +77,6 @@ local function button(parent, x, y, w, h, color, radius, onClick)
 end
 local frame = box(gui, 0, 0, W, H, GROUND, 8)
 frame.Position, frame.Active, frame.Draggable = UDim2.new(0, 12, 0.5, -H / 2), true, true
-local scale = Instance.new("UIScale", frame)
 label(frame, M, 10, 240, 24, 20, INK, true).Text = "Osprey capture"
 local state = label(frame, M, 34, IN, 16, 13, SOFT)
 local hideBtn = button(frame, W - M - 48, 10, 48, 24, PANEL, 6, function() V.visible = false end)
@@ -129,13 +124,13 @@ local MAP = 168
 local map = box(frame, M, 94, MAP, MAP, PANEL, 8)
 map.ClipsDescendants = true
 zoneOnly[1] = map
-local caption = label(map, 8, MAP - 20, MAP - 16, 16, 12, SOFT)
+local caption = label(map, 8, MAP - 20, MAP - 16, 16, 13, SOFT)
 local ownerRows = {}
 for i, o in ipairs(OWNERS) do
   local b = button(frame, M + MAP + 8, 94 + (i - 1) * 34, IN - MAP - 8, 32, GROUND, 6, function() V.owner = o[1] end)
   local dot = OWNER_COLOR[o[1]] and box(b, 10, 13, 7, 7, OWNER_COLOR[o[1]], 4)
-  label(b, dot and 24 or 10, 0, 112, 32, 13, INK).Text = o[2]
-  local n = label(b, IN - MAP - 8 - 40, 0, 30, 32, 14, INK, true)
+  label(b, dot and 24 or 10, 0, 118, 32, 13, INK).Text = o[2]
+  local n = label(b, IN - MAP - 8 - 36, 0, 28, 32, 14, INK, true)
   n.TextXAlignment = Enum.TextXAlignment.Right
   ownerRows[o[1]] = { b = b, n = n }
   zoneOnly[#zoneOnly + 1] = b
@@ -151,7 +146,7 @@ do
     x += k[2] + 6
   end
 end
-local listNote = label(frame, M, 302, 150, 18, 12, META)
+local listNote = label(frame, M, 302, 150, 18, 13, META)
 local chooseShown = button(frame, W - M - 178, 300, 94, 22, GROUND, 6, function()
   local order = {}   -- your own pits first, then the nearest ones: only two pits fit
   for _, z in ipairs(S.zones) do if shown(z) then order[#order + 1] = z end end
@@ -191,6 +186,110 @@ start.Font, start.TextSize = BOLD, 16
 local open = button(gui, 0, 0, 158, 32, GROUND, 6, function() V.visible = true end)
 open.Position, open.Visible = UDim2.new(0, 12, 0.5, -16), false
 gui.Parent = GUI_PARENT
+local function retheme(map)
+  GROUND, PANEL, RAISED, LINE, EDGE = map(GROUND), map(PANEL), map(RAISED), map(LINE), map(EDGE)
+  INK, SOFT, META, MINE, ENEMY = map(INK), map(SOFT), map(META), map(MINE), map(ENEMY)
+  OWNER_COLOR.mine, OWNER_COLOR.enemy, OWNER_COLOR.chosen = MINE, ENEMY, INK
+end
+-- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
+-- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
+if type(G.BC_UI_SCALE) ~= "number" then
+  local ok, t = pcall(readfile, "bc_ui_scale.txt")
+  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
+end
+if G.BC_UI_THEME == nil then
+  local ok, t = pcall(readfile, "bc_ui_theme.txt")
+  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+end
+task.spawn(function()
+  local PAIRS = {   -- dark -> light
+    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
+    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
+    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
+    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
+    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+  }
+  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
+  local toLight, toDark = {}, {}
+  for _, p in ipairs(PAIRS) do
+    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
+    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  end
+  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
+  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
+  local scaler = Instance.new("UIScale")
+  scaler.Parent = frame
+  local lastScale, theme, paintAt = nil, "dark", -1
+  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
+  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
+  local own = 1
+  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
+  local drag, input = nil, game:GetService("UserInputService")
+  local grip = Instance.new("TextButton")
+  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
+  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
+  grip.Parent = frame
+  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
+    local b = Instance.new("Frame")
+    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
+    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
+    b.Parent = grip
+  end
+  local function pointer(i, held)
+    local t = i.UserInputType
+    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  end
+  table.insert(conns, grip.InputBegan:Connect(function(i)
+    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
+  end))
+  table.insert(conns, input.InputChanged:Connect(function(i)
+    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+  end))
+  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
+  while current() do
+    if drag then
+      pcall(function()
+        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
+        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
+        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
+      end)
+    end
+    if os.clock() - paintAt > 0.25 then pcall(function()
+      paintAt = os.clock()
+      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
+      if swap then
+        theme = G.BC_UI_THEME
+        retheme(function(c) return swap[key(c)] or c end)
+      end
+      for _, o in ipairs(gui:GetDescendants()) do
+        if o:IsA("GuiObject") then
+          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
+          local button = o:IsA("TextButton")
+          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
+            local k = key(o.TextColor3)
+            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
+              local b = o.BackgroundColor3
+              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
+              if key(want) ~= k then o.TextColor3 = want end
+            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+          end
+        end
+      end
+    end) end
+    pcall(function()
+      local room = gui.AbsoluteSize
+      if room.X < 100 or room.Y < 100 then return end
+      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
+      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
+      if s == lastScale then return end
+      lastScale, scaler.Scale = s, s
+      local p = frame.Position
+      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
+      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
+    end)
+    task.wait(drag and 0.03 or 0.25)
+  end
+end)
 local marks = {}   -- helipad key -> number floating above the helipad
 G.BC_OSPREY = { stop = function()
   alive = false
@@ -214,7 +313,7 @@ local function fill(kind, items)   -- items: { title, sub, side, dot, check = ni
       r = { b = button(lists[kind], 0, (i - 1) * ROW_H, IN, ROW_H, GROUND, nil, function() if r and r.click then r.click() end end) }
       box(r.b, 0, ROW_H - 1, IN, 1, LINE)
       r.dot = box(r.b, 2, 11, 7, 7, FREE, 4)
-      r.t, r.s = label(r.b, 0, 5, 220, 18, 14, INK, true), label(r.b, 0, 23, IN - 46, 16, 12, SOFT)
+      r.t, r.s = label(r.b, 0, 5, 220, 18, 14, INK, true), label(r.b, 0, 23, IN - 46, 16, 13, SOFT)
       r.side = label(r.b, 110, 5, IN - 114, 18, 13, SOFT)
       r.side.TextXAlignment = Enum.TextXAlignment.Right
       r.edge = box(r.b, IN - 22, 13, 18, 18, EDGE, 4)
@@ -270,9 +369,9 @@ local function pickItems()
     V.pick, V.dirty = nil, true
   end end
   for _, s in ipairs(S.squads) do
-    if s.count > 0 then items[#items + 1] = { title = s.name, sub = ("Loads 2 of the %d in Barracks"):format(s.count), side = "Choose", click = choose(s.id) } end
+    if s.locked then items[#items + 1] = { title = s.name, sub = "Research needed: " .. s.locked, side = "Locked", dim = true }
+    else items[#items + 1] = { title = s.name, sub = s.count > 0 and s.count .. " in Barracks" or "None in Barracks, recruited when needed", side = "Choose", click = choose(s.id) } end
   end
-  if #items == 0 then items[1] = { title = "Barracks is empty", sub = "Recruit a unit there first", dim = true } end
   items[#items + 1] = { title = "Do not use", sub = "No Osprey will fly from here", side = "Choose", click = choose("off") }
   return items
 end
@@ -318,7 +417,7 @@ local function drawMap()
       d.Position = UDim2.fromOffset(math.clamp(x, 6, MAP - 6) - 3, math.clamp(y, 6, MAP - 26) - 3)
     end
   end
-  caption.Text = V.hover and V.hover.label or (S.scan or "White ring: chosen")
+  caption.Text = V.hover and V.hover.label or (S.scan or "Ring: chosen")
 end
 local function drawMarks()
   local seen = {}
@@ -330,7 +429,7 @@ local function drawMarks()
       m = Instance.new("BillboardGui")
       m.Name, m.Adornee, m.AlwaysOnTop, m.Size = "BCOsprey", p.model, true, UDim2.fromOffset(90, 22)
       m.StudsOffsetWorldSpace = Vector3.new(0, 12, 0)
-      local t = label(m, 0, 0, 90, 22, 14, INK, true)
+      local t = label(m, 0, 0, 90, 22, 14, rgb(236, 244, 248), true)
       t.TextStrokeTransparency, t.TextXAlignment, t.Text = 0.3, Enum.TextXAlignment.Center, "Helipad " .. p.n
       m.Parent = GUI_PARENT
       marks[p.key] = m
@@ -364,8 +463,6 @@ local function draw()
     pcall(function() writefile(CHOICE_FILE, Http:JSONEncode(C)) end)
   end
   if not V.visible then return end
-  local cam = workspace.CurrentCamera
-  if cam then scale.Scale = math.clamp((cam.ViewportSize.Y - 24) / H, 0.6, 1) end   -- small window: shrink, never cut off
   local show = V.pick and "pick" or V.tab
   local pads, zones = counts()
   for k, l in pairs(lists) do l.Visible = k == show end
@@ -386,8 +483,8 @@ local function draw()
   end
   local ready = pads > 0 and zones > 0
   start.Text = V.run and "Stop capture" or (pads == 0 and "Choose troops first" or (zones == 0 and "Choose a zone first" or "Start capture"))
-  start.BackgroundColor3 = V.run and STOPBG or (ready and INK or RAISED)
-  start.TextColor3 = V.run and STOPINK or (ready and GROUND or SOFT)
+  start.BackgroundColor3 = V.run and STOPBG or (ready and GO or RAISED)
+  start.TextColor3 = (V.run or ready) and INK or SOFT
 end
 task.spawn(function()
   while current() and gui.Parent do
@@ -433,6 +530,8 @@ local GameActions = require(RS:WaitForChild("GameActions"))
 local HeliKinds = require(RS:WaitForChild("HeliKinds"))
 local SquadCatalog = require(RS:WaitForChild("SquadCatalog"))
 local ZoneTypes = require(RS:WaitForChild("CaptureZoneTypes"))
+local Weapons = require(RS:WaitForChild("WeaponOrders"))
+local Research = require(RS:WaitForChild("WeaponResearch"))
 local okSites, SiteCatalog = pcall(function() return require(RS:WaitForChild("ResourceSiteCatalog", 10)) end)
 
 local function attr(o, k) local ok, v = pcall(o.GetAttribute, o, k) return ok and v or nil end
@@ -728,6 +827,83 @@ local function fail(pad, msg)
   if note[pad.key] ~= msg then log(("helipad %d: %s"):format(pad.n, msg)) end
   note[pad.key], retryAt[pad.key] = msg, os.clock() + K.RETRY
 end
+-- ===== empty Barracks: recruit, and order the missing weapons at a factory =====
+local FACTORIES = { LargeMilitaryFactory = true, MilitaryFactory = true }
+local orderedAt, orderId = {}, 1879048192
+local function own(template)   -- own finished buildings of a kind
+  local list, folder = {}, workspace:FindFirstChild("PlacedRoads")
+  for _, m in ipairs(folder and folder:GetChildren() or {}) do
+    local t = attr(m, "RoadTemplateName")
+    if (t == template or (template == nil and FACTORIES[t])) and attr(m, "PlacementOwnerUserId") == lp.UserId
+      and attr(m, "UnderConstruction") ~= true and attr(m, "Destroyed") ~= true then list[#list + 1] = m end
+  end
+  return list
+end
+local function orderWeapon(id, n)   -- shortest factory queue; what is already queued counts. Returns what to tell the user
+  local o = Weapons.Get(id)
+  if not o then return id .. " cannot be produced" end
+  if not Research.IsResearched(lp, id) then return "research " .. o.displayName .. " first" end
+  local best, bestLen, queued = nil, 50, 0
+  for _, f in ipairs(own()) do
+    if Weapons.SupportsFactory(o, attr(f, "RoadTemplateName")) then
+      local len = 0
+      for q in tostring(attr(f, "WeaponOrderQueue") or ""):gmatch("[^|]+") do
+        len += 1
+        if q == id then queued += 1 end
+      end
+      if len < bestLen then best, bestLen = f, len end
+    end
+  end
+  local need = math.min(n - queued, 50 - bestLen)
+  if need > 0 and os.clock() - (orderedAt[id] or -1e9) > 20 then
+    if not best then return "no free factory for " .. o.displayName end
+    orderedAt[id] = os.clock()
+    orderId += 1
+    pcall(function() RS.MilitaryRemotes.MilitaryAction:FireServer(need > 1 and "QueueMany" or "QueueOrder", best, id, orderId, need) end)
+    log(("order pabrik: %d x %s"):format(need, id))
+  end
+  return ("%s ordered at the factory (%d short)"):format(o.displayName, n)
+end
+local recruitAnswer = { at = -1, text = "" }
+pcall(function()
+  table.insert(conns, RS.BarracksRemotes.RecruitResult.OnClientEvent:Connect(function(ok, text)
+    if not ok then recruitAnswer = { at = os.clock(), text = tostring(text) } end
+  end))
+end)
+local recruiting = false
+local function recruit(pad, squadId, want)   -- until `want` units are ready; one helipad at a time
+  while recruiting and current() and V.run do task.wait(0.5) end
+  if stock(squadId) >= want or not V.run then return end
+  local item, barracks = SquadCatalog.Get(squadId), own("Barracks")[1]
+  if not barracks then return fail(pad, "Barracks is empty and no Barracks building is loaded") end
+  recruiting = true
+  local problem
+  while current() and V.run and stock(squadId) < want and not problem do
+    local short = want - stock(squadId)
+    for stored, n in pairs(item.weaponCost or {}) do
+      local id = stored:gsub("Stored$", "")
+      local w = Weapons.Get(id)
+      local missing = n * short - (tonumber(attr(lp, w and w.totalAttribute or id .. "Total")) or 0)
+      if missing > 0 then
+        local told = orderWeapon(id, missing)
+        if missing > n * (short - 1) then problem = told end   -- not even one unit can be equipped yet
+      end
+    end
+    if not problem then
+      note[pad.key] = "Recruiting " .. item.displayName
+      local before, t0 = stock(squadId), os.clock()
+      pcall(function() RS.BarracksRemotes.RecruitSquad:FireServer(barracks, squadId) end)
+      if waitFor(8, function() return stock(squadId) > before or recruitAnswer.at >= t0 end) and stock(squadId) > before then
+        log(("helipad %d: rekrut %s, stok %d"):format(pad.n, squadId, stock(squadId)))
+        task.wait(0.5)
+      else
+        problem = recruitAnswer.at >= t0 and recruitAnswer.text or "no answer from Barracks"
+      end
+    end
+  end
+  recruiting = false
+  if problem then fail(pad, "Recruiting: " .. problem) end
+end
 local function boardAll(pad, h, squadId)
   while current() and V.run and aboard(h) < K.SEATS and stock(squadId) > 0 do
     local before, t0 = aboard(h), os.clock()
@@ -797,7 +973,7 @@ end
 local function work(pad, squadId)
   local rec, h = wing(pad)
   if not rec and not h then
-    if (tonumber(attr(lp, "MV22BTotal")) or 0) < 1 then return fail(pad, "No Osprey in stock. Build one at a Large Military Factory") end
+    if (tonumber(attr(lp, "MV22BTotal")) or 0) < 1 then return fail(pad, "No Osprey in stock: " .. orderWeapon("MV22B", 1)) end
     local t0 = os.clock()
     note[pad.key] = "Spawning Osprey"
     baseOrder(pad, "Buy", "MV22B")
@@ -807,10 +983,14 @@ local function work(pad, squadId)
   if not h then return fail(pad, "Its Osprey is not loaded here yet") end
   local kind = tostring(attr(h, "HeliKind") or (rec and rec.kind))
   if kind ~= "MV22B" then return fail(pad, "Occupied by another aircraft (" .. kind .. ")") end
-  if aboard(h) < K.SEATS and attr(h, "HeliMode") == "Parked" and (aboard(h) == 0 or stock(squadId) > 0) then
-    if aboard(h) == 0 and stock(squadId) == 0 then return fail(pad, "None left in Barracks: " .. squadId) end
+  if aboard(h) < K.SEATS and attr(h, "HeliMode") == "Parked" then
     if aboard(h) == 0 and not nearestZone(pad) then note[pad.key] = "Ready: every chosen zone is handled" return end
-    boardAll(pad, h, squadId)
+    local short = K.SEATS - aboard(h)
+    if stock(squadId) < short then
+      local ok, err = pcall(recruit, pad, squadId, short)
+      if not ok then recruiting = false fail(pad, "Recruiting: " .. tostring(err)) end
+    end
+    if stock(squadId) > 0 then boardAll(pad, h, squadId) end
   end
   if aboard(h) == 0 then
     if attr(h, "HeliMode") ~= "Parked" then goHome(pad, h) end
@@ -864,7 +1044,12 @@ local function tick()
   end
   local squads, list, pads = {}, zones(), helipads()
   for _, item in ipairs(SquadCatalog.GetOrderedItems()) do
-    squads[#squads + 1] = { id = item.id, name = item.displayName, count = stock(item.id) }
+    local locked
+    for _, id in ipairs(SquadCatalog.OrderIds(item)) do
+      local w = Weapons.Get(id)
+      if w and not Research.IsResearched(lp, id) then locked = w.displayName or id break end
+    end
+    squads[#squads + 1] = { id = item.id, name = item.displayName, count = stock(item.id), locked = locked }
   end
   local mine, doneN, onN = mySquads(), 0, 0
   local full = pitsInHand(list, mine) >= MAX_PITS

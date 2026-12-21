@@ -87,7 +87,7 @@ local K = {
 local alive, running = true, false
 local conns = {}
 local function current() return alive and G.BCOrderRun == RUN_ID end
-local st = { status = "Isi target, lalu klik MULAI.", msg = "", msgAt = 0 }
+local st = { status = "Isi target, lalu klik Mulai memesan.", msg = "", msgAt = 0 }
 local logLines = {}
 local function note(fmt, ...)
   local ok, s = pcall(string.format, fmt, ...)
@@ -407,11 +407,11 @@ if V.err then error(V.err, 0) end
 
 LOAD.step(#V.shown .. " pesanan, membuat panel")
 -- ===== panel =====
-local C = { bg = Color3.fromRGB(22, 24, 30), field = Color3.fromRGB(36, 39, 48), text = Color3.fromRGB(225, 228, 235),
-  dim = Color3.fromRGB(150, 155, 165), btn = Color3.fromRGB(55, 60, 75), go = Color3.fromRGB(40, 150, 80),
-  stop = Color3.fromRGB(170, 60, 60), gold = Color3.fromRGB(232, 212, 77), ok = Color3.fromRGB(120, 220, 140),
-  bad = Color3.fromRGB(255, 110, 110) }
-local W, H = 400, 430
+local C = { bg = Color3.fromRGB(12, 24, 34), field = Color3.fromRGB(22, 39, 52), text = Color3.fromRGB(236, 244, 248),
+  dim = Color3.fromRGB(164, 185, 199), btn = Color3.fromRGB(38, 59, 76), go = Color3.fromRGB(14, 107, 148),
+  stop = Color3.fromRGB(164, 54, 48), gold = Color3.fromRGB(140, 212, 244), ok = Color3.fromRGB(112, 200, 240),
+  bad = Color3.fromRGB(255, 130, 122), on = Color3.fromRGB(16, 74, 104), sel = Color3.fromRGB(72, 108, 134) }
+local W, H = 440, 470
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "BCOrder", false, 62
 local frame = Instance.new("Frame")
@@ -440,22 +440,22 @@ local function field(x, y, w, h, text, parent)
     BorderSizePixel = 0, Font = Enum.Font.Code, TextSize = 13, TextColor3 = C.text, ClearTextOnFocus = false, Text = text,
     PlaceholderText = "0" }, parent)
 end
-label(10, 6, 190, 22, 14, C.text, Enum.Font.GothamBold).Text = "Auto Order (geser di sini)"
+label(10, 6, 190, 22, 14, C.text, Enum.Font.GothamBold).Text = "Auto Order"
 local hideBtn = button(W - 36, 6, 26, 22, "-")
-local startBtn = button(10, 34, W - 20, 30, "MULAI", C.go)
+local startBtn = button(10, 34, W - 20, 30, "Mulai memesan", C.go)
 local tabW, catBtns, pages, activeCat = (W - 20) / #K.CATEGORIES, {}, {}, "Drones"
 for i, name in ipairs(K.CATEGORIES) do
-  local b = button(10 + (i - 1) * tabW, 70, tabW - 3, 24, name)
-  b.TextSize = 9
+  local b = button(10 + (i - 1) * tabW, 70, tabW - 3, 24, name == "Interceptors" and "Intercept" or name)
+  b.TextSize = 12
   catBtns[name] = b
   local pg = make("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 118),
-    Size = UDim2.fromOffset(W - 20, 218), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    Size = UDim2.fromOffset(W - 20, 256), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
     ScrollBarThickness = 4, Visible = false })
   pages[name] = pg
   make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, pg)
   table.insert(conns, b.MouseButton1Click:Connect(function() if current() then activeCat = name end end))
 end
-for _, h in ipairs({ { 14, "Senjata", 130 }, { 150, "Stok", 70 }, { 216, "Antrean", 70 }, { 284, "Target", 80 } }) do
+for _, h in ipairs({ { 14, "Senjata", 150 }, { 176, "Stok", 70 }, { 246, "Antrean", 70 }, { 318, "Target", 80 } }) do
   label(h[1], 98, h[3], 16, 11, C.dim).Text = h[2]
 end
 local rows = {}
@@ -463,11 +463,11 @@ for i, s in ipairs(V.shown) do
   local pg = pages[s.category]
   if pg then
     local row = make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, -8, 0, 32), LayoutOrder = i }, pg)
-    local r = { id = s.id, category = s.category, name = label(4, 0, 136, 32, 12, C.text, nil, row),
-      stock = label(140, 0, 64, 32, 12, C.text, Enum.Font.Code, row), queue = label(206, 0, 66, 32, 12, C.dim, Enum.Font.Code, row) }
+    local r = { id = s.id, category = s.category, name = label(4, 0, 158, 32, 13, C.text, nil, row),
+      stock = label(166, 0, 66, 32, 13, C.text, Enum.Font.Code, row), queue = label(236, 0, 70, 32, 13, C.dim, Enum.Font.Code, row) }
     r.name.Text = s.name
     local t = state.targets[s.id] or 0
-    r.box = field(274, 3, 86, 26, t > 0 and commas(t) or "", row)
+    r.box = field(308, 3, 98, 26, t > 0 and commas(t) or "", row)
     r.last = r.box.Text
     rows[#rows + 1] = r
   end
@@ -486,8 +486,8 @@ local function readBox(r)
   E.refused[r.id] = nil
   saveState()
 end
-label(10, 340, 190, 22, 11, C.dim).Text = "Antrean maks per pabrik (1-50):"
-local depthBox = field(196, 340, 46, 22, tostring(state.depth))
+label(10, 380, 200, 22, 11, C.dim).Text = "Antrean maks per pabrik (1-50):"
+local depthBox = field(214, 380, 46, 22, tostring(state.depth))
 local depthLast = depthBox.Text
 local function readDepth()
   if depthBox:IsFocused() or depthBox.Text == depthLast then return end
@@ -496,11 +496,11 @@ local function readDepth()
   depthLast = depthBox.Text
   saveState()
 end
-local statsLbl = label(250, 340, W - 260, 22, 11, C.gold)
-local statusLbl = label(10, 364, W - 20, 60, 12)
+local statsLbl = label(270, 380, W - 280, 22, 11, C.gold)
+local statusLbl = label(10, 406, W - 20, 58, 12)
 statusLbl.TextYAlignment = Enum.TextYAlignment.Top
 local tab = make("TextButton", { Position = UDim2.new(1, -92, 0, 112), Size = UDim2.fromOffset(80, 26), BackgroundColor3 = C.bg,
-  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "ORDER", Visible = false }, gui)
+  BorderSizePixel = 0, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.text, Text = "Order", Visible = false }, gui)
 
 local lastClick = 0
 table.insert(conns, startBtn.MouseButton1Click:Connect(function()
@@ -560,7 +560,7 @@ function K.hideKey.text()
   return (hk.name == "LeftAlt") and "[Alt]" or "[" .. hk.name .. "]"
 end
 K.hideKey.button = button(W - 106, 6, 64, 22, "")
-K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 10, Enum.TextTruncate.AtEnd
+K.hideKey.button.TextSize, K.hideKey.button.TextTruncate = 12, Enum.TextTruncate.AtEnd
 table.insert(conns, K.hideKey.button.MouseButton1Click:Connect(function()
   if not current() then return end
   K.hideKey.listening = not K.hideKey.listening
@@ -579,6 +579,106 @@ task.spawn(function()
   end
 end)
 gui.Parent = GUI_PARENT
+local function retheme(map) for k, v in pairs(C) do C[k] = map(v) end end
+-- ===== shared look: text size and light / dark theme of every BC panel come from G.BC_UI_SCALE / G.BC_UI_THEME (set
+-- and saved in BC Main). Colours are swapped in place: `retheme(map)` renews this script's own colour values. =====
+if type(G.BC_UI_SCALE) ~= "number" then
+  local ok, t = pcall(readfile, "bc_ui_scale.txt")
+  G.BC_UI_SCALE = math.clamp(ok and tonumber(t) or 1.35, 0.8, 2)
+end
+if G.BC_UI_THEME == nil then
+  local ok, t = pcall(readfile, "bc_ui_theme.txt")
+  G.BC_UI_THEME = ok and t == "light" and "light" or "dark"
+end
+task.spawn(function()
+  local PAIRS = {   -- dark -> light
+    { 12, 24, 34, 246, 250, 253 }, { 22, 39, 52, 228, 238, 245 }, { 38, 59, 76, 208, 223, 233 }, { 72, 108, 134, 150, 188, 211 },
+    { 236, 244, 248, 10, 32, 46 }, { 190, 208, 219, 48, 72, 88 }, { 164, 185, 199, 62, 86, 102 }, { 150, 172, 187, 74, 96, 111 },
+    { 32, 51, 66, 214, 226, 235 }, { 96, 124, 145, 128, 152, 169 }, { 16, 74, 104, 176, 217, 238 },
+    { 140, 212, 244, 10, 88, 126 }, { 112, 200, 240, 10, 90, 128 }, { 255, 130, 122, 184, 40, 34 }, { 255, 110, 110, 185, 41, 35 },
+    { 255, 120, 110, 186, 42, 36 }, { 184, 214, 230, 40, 74, 94 }, { 70, 184, 232, 12, 118, 166 }, { 229, 96, 88, 200, 50, 44 },
+  }
+  local function key(c) return ("%d,%d,%d"):format(c.R * 255 + 0.5, c.G * 255 + 0.5, c.B * 255 + 0.5) end
+  local toLight, toDark = {}, {}
+  for _, p in ipairs(PAIRS) do
+    toLight[("%d,%d,%d"):format(p[1], p[2], p[3])] = Color3.fromRGB(p[4], p[5], p[6])
+    toDark[("%d,%d,%d"):format(p[4], p[5], p[6])] = Color3.fromRGB(p[1], p[2], p[3])
+  end
+  local LIGHT_INK, DARK_INK = Color3.fromRGB(236, 244, 248), Color3.fromRGB(10, 32, 46)
+  local inks = { ["236,244,248"] = true, ["10,32,46"] = true, ["255,255,255"] = true }
+  local scaler = Instance.new("UIScale")
+  scaler.Parent = frame
+  local lastScale, theme, paintAt = nil, "dark", -1
+  -- corner grip: drag = resize this panel (saved per panel). Event threads only note the mouse, this thread resizes.
+  local sizeFile = "bc_ui_size_" .. gui.Name .. ".txt"
+  local own = 1
+  pcall(function() own = math.clamp(tonumber(readfile(sizeFile)) or 1, 0.5, 2) end)
+  local drag, input = nil, game:GetService("UserInputService")
+  local grip = Instance.new("TextButton")
+  grip.Name, grip.Text, grip.BackgroundTransparency, grip.ZIndex = "Grip", "", 1, 50
+  grip.AnchorPoint, grip.Position, grip.Size = Vector2.new(1, 1), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(20, 20)
+  grip.Parent = frame
+  for _, bar in ipairs({ { 12, 2 }, { 2, 12 } }) do
+    local b = Instance.new("Frame")
+    b.AnchorPoint, b.Position, b.Size = Vector2.new(1, 1), UDim2.new(1, -4, 1, -4), UDim2.fromOffset(bar[1], bar[2])
+    b.BackgroundColor3, b.BorderSizePixel, b.ZIndex = Color3.fromRGB(164, 185, 199), 0, 51
+    b.Parent = grip
+  end
+  local function pointer(i, held)
+    local t = i.UserInputType
+    return t == Enum.UserInputType.Touch or t == (held and Enum.UserInputType.MouseMovement or Enum.UserInputType.MouseButton1)
+  end
+  table.insert(conns, grip.InputBegan:Connect(function(i)
+    if pointer(i) then drag = { x = i.Position.X, y = i.Position.Y, dx = 0, dy = 0, from = own, scale = lastScale or 1 } end
+  end))
+  table.insert(conns, input.InputChanged:Connect(function(i)
+    if drag and pointer(i, true) then drag.dx, drag.dy = i.Position.X - drag.x, i.Position.Y - drag.y end
+  end))
+  table.insert(conns, input.InputEnded:Connect(function(i) if drag and pointer(i) then drag.done = true end end))
+  while current() do
+    if drag then
+      pcall(function()
+        local w, h = frame.Size.X.Offset * drag.scale, frame.Size.Y.Offset * drag.scale
+        own = math.clamp(drag.from * (1 + (drag.dx / w + drag.dy / h) / 2), 0.5, 2)
+        if drag.done then drag = nil pcall(writefile, sizeFile, ("%.3f"):format(own)) end
+      end)
+    end
+    if os.clock() - paintAt > 0.25 then pcall(function()
+      paintAt = os.clock()
+      local swap = theme ~= G.BC_UI_THEME and (G.BC_UI_THEME == "light" and toLight or toDark) or nil
+      if swap then
+        theme = G.BC_UI_THEME
+        retheme(function(c) return swap[key(c)] or c end)
+      end
+      for _, o in ipairs(gui:GetDescendants()) do
+        if o:IsA("GuiObject") then
+          if swap then o.BackgroundColor3 = swap[key(o.BackgroundColor3)] or o.BackgroundColor3 end
+          local button = o:IsA("TextButton")
+          if button or o:IsA("TextBox") or o:IsA("TextLabel") then
+            local k = key(o.TextColor3)
+            if button and o.BackgroundTransparency < 0.5 and inks[k] then   -- readable on whatever colour the button has now
+              local b = o.BackgroundColor3
+              local want = b.R * 0.3 + b.G * 0.59 + b.B * 0.11 > 0.55 and DARK_INK or LIGHT_INK
+              if key(want) ~= k then o.TextColor3 = want end
+            elseif swap then o.TextColor3 = swap[k] or o.TextColor3 end
+          end
+        end
+      end
+    end) end
+    pcall(function()
+      local room = gui.AbsoluteSize
+      if room.X < 100 or room.Y < 100 then return end
+      local w, h = frame.Size.X.Offset, frame.Size.Y.Offset
+      local s = math.min(math.max(G.BC_UI_SCALE * own, 0.6), (room.X - 12) / w, (room.Y - 12) / h)   -- shrinks only when the window is too small
+      if s == lastScale then return end
+      lastScale, scaler.Scale = s, s
+      local p = frame.Position
+      local x, y = p.X.Scale * room.X + p.X.Offset, p.Y.Scale * room.Y + p.Y.Offset
+      frame.Position = UDim2.fromOffset(math.clamp(x, 6, math.max(room.X - w * s - 6, 6)), math.clamp(y, 6, math.max(room.Y - h * s - 6, 6)))
+    end)
+    task.wait(drag and 0.03 or 0.25)
+  end
+end)
 LOAD.step("panel tampil di " .. tostring(GUI_PARENT))
 
 local function stop()
@@ -595,11 +695,11 @@ end
 task.spawn(function()
   while current() and gui.Parent do
     local ok, err = pcall(function()
-      startBtn.Text = running and "BERHENTI" or "MULAI"
+      startBtn.Text = running and "Berhenti" or "Mulai memesan"
       startBtn.BackgroundColor3 = running and C.stop or C.go
       for name, pg in pairs(pages) do
         pg.Visible = name == activeCat
-        catBtns[name].BackgroundColor3 = name == activeCat and C.go or C.btn
+        catBtns[name].BackgroundColor3 = name == activeCat and C.sel or C.btn
       end
       frame.Visible, tab.Visible = V.visible, not V.visible and not UIS.KeyboardEnabled
       readDepth()
