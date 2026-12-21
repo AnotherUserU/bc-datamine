@@ -3124,16 +3124,19 @@ local function current() return alive and G.BCOspreyRun == RUN_ID end
 -- ===== choices (saved): pads[padKey] = squad id or "off" (nil = not chosen yet), zones[zoneKey] = true =====
 local Http = game:GetService("HttpService")
 local CHOICE_FILE, MAX_PITS = "bc_osprey_pilihan.json", 2   -- rare metal pits: the 2nd pays half, a 3rd nothing
-local C = { pads = {}, zones = {} }
+local C = { pads = {}, zones = {}, helis = {} }   -- helis[zoneKey] = how many Ospreys drop there (nil = automatic)
 pcall(function()
   local d = Http:JSONDecode(readfile(CHOICE_FILE))
   if type(d) == "table" then
     if type(d.pads) == "table" then C.pads = d.pads end
     if type(d.zones) == "table" then C.zones = d.zones end
+    if type(d.helis) == "table" then C.helis = d.helis end
     for k, off in pairs(type(d.skip) == "table" and d.skip or {}) do if off == false then C.zones[k] = true end end   -- older file
   end
 end)
 local function ticked(key) return C.zones[key] == true end
+local MAX_HELIS = 12
+local function helisFor(key) local n = tonumber(C.helis[key]) return n and math.clamp(math.floor(n), 1, MAX_HELIS) or nil end
 
 -- ===== panel: 1 pick troops, 2 pick zones, 3 start / stop. Built before any game module is required; only the panel
 -- thread touches it (Potassium: a thread that called game modules may not touch GUI). Worker writes S, buttons write C, V. =====
@@ -3194,7 +3197,7 @@ do
   end
   win = UI.window({ name = "BCOsprey", title = "Osprey Capture", order = 58, x = 0.01, y = 0.06, w = 460, h = 700, conns = conns, current = current, keyFile = "bc_key_osprey.txt",
     sub = function() return S.line end,
-    tabs = { { "troops", function() return ("Troops (%d of %d)"):format((counts()), #S.pads) end }, { "zones", function() local _, z = counts() return ("Zones (%d chosen)"):format(z) end } },
+    tabs = { { "troops", function() return ("Troops (%d of %d)"):format((counts()), #S.pads) end }, { "zones", function() local _, z = counts() return ("Zones (%d)"):format(z) end }, { "helis", "Helis" } },
     tick = function()
       drawMarks()
       if V.dirty then
@@ -3340,6 +3343,27 @@ do
     end end
     return rows
   end })
+  p = win.page("helis")
+  local function setHelis(z, step)   -- Automatic, 1, 2, ... 12
+    local n = math.clamp((helisFor(z.key) or 0) + step, 0, MAX_HELIS)
+    C.helis[z.key], V.dirty = n > 0 and n or nil, true
+  end
+  s = p:section("Helis for each zone", { when = function() local _, n = counts() return n > 0 end,
+    help = function() return ("Each heli drops 2 units. Automatic sends 1, and 1 more to a mine that is slow. With fewer helipads (%d now) they fly again."):format((counts())) end })
+  s:list({ items = function()
+    local rows = {}
+    for _, z in ipairs(S.zones) do if ticked(z.key) then
+      local n = helisFor(z.key)
+      rows[#rows + 1] = { title = z.label, dot = OWNER_COLOR[owned(z)], side = n and (n == 1 and "1 heli" or n .. " helis") or "Automatic",
+        sub = ("%d units there, %d helis coming"):format(z.units or 0, z.coming or 0),
+        button = "More", buttonKind = n == MAX_HELIS and "off" or nil, onButton = function() setHelis(z, 1) end,
+        button2 = "Fewer", button2Kind = not n and "off" or nil, onButton2 = function() setHelis(z, -1) end }
+    end end
+    return rows
+  end })
+  s:buttons({ { text = "6 helis to every chosen zone", click = function() for _, z in ipairs(S.zones) do if ticked(z.key) then C.helis[z.key] = 6 end end V.dirty = true end },
+    { text = "All automatic", click = function() C.helis = {} V.dirty = true end } })
+  p:section("No zone chosen yet", { help = "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", when = function() local _, n = counts() return n == 0 end })
   win.footer:buttons({ { text = function()
     local pads, zones = counts()
     return V.run and "Stop capture" or (pads == 0 and "Choose troops first" or (zones == 0 and "Choose a zone first" or "Start capture"))
@@ -3668,6 +3692,12 @@ end)
 
 -- ===== one helipad =====
 local promised, busy, note, retryAt, landedAt, droppedAt, lookedAt = {}, {}, {}, {}, {}, {}, {}   -- by zone key / helipad key
+local inflight, drops, dropped = {}, {}, {}   -- by zone key: Ospreys on the way, times of the last drops, drops since Start
+local function unitsComing(z, have)   -- units there or certainly on their way (just dropped ones may not be loaded here yet)
+  local fresh = 0
+  for _, t in ipairs(drops[z.key] or {}) do if os.clock() - t < K.UNSEEN then fresh += K.SEATS end end
+  return math.max(have, fresh) + (inflight[z.key] or 0) * K.SEATS
+end
 local function pitTaken(z, squads)   -- troops standing in a pit you did not choose do not use up a place
   return z.owner == lp.UserId or promised[z.key] ~= nil or (ticked(z.key) and #squadsAt(z, squads) > 0)
 end
@@ -3682,7 +3712,13 @@ local function needed()   -- ticked zones without your flag, without your squads
   local full = pitsInHand(list, squads) >= MAX_PITS
   for _, z in ipairs(list) do
     local third = full and z.kind == "Rare metal" and not pitTaken(z, squads)
-    if ticked(z.key) and not z.done and not promised[z.key] and not third then
+    local goal = helisFor(z.key)
+    if goal then   -- the player asked for this many: fill up, and replace losses only while the zone is not yours
+      local have = #squadsAt(z, squads)
+      z.backup, z.more = false, have > 0 or inflight[z.key] ~= nil or (dropped[z.key] or 0) > 0
+      if ticked(z.key) and not third and unitsComing(z, have) < goal * K.SEATS
+        and (not z.done or (dropped[z.key] or 0) + (inflight[z.key] or 0) < goal) then out[#out + 1] = z end
+    elseif ticked(z.key) and not z.done and not promised[z.key] and not third then
       local n, since = #squadsAt(z, squads), landedAt[z.key]
       z.backup = z.r ~= nil and n > 0 and n < K.MINE_SQUADS and since ~= nil and os.clock() - since > K.BACKUP
       local unseen = n == 0 and os.clock() - (droppedAt[z.key] or -1e9) < K.UNSEEN   -- just dropped, models not loaded here yet
@@ -3784,11 +3820,18 @@ local function boardAll(pad, h, squadId)
   end
   log(("helipad %d: %d x %s naik, sisa di barak %d"):format(pad.n, aboard(h), squadId, stock(squadId)))
 end
+local dropSpot = {}
 local function deliver(pad, h, z)
   log(("helipad %d: terbang ke %s dengan %d unit%s"):format(pad.n, z.label, aboard(h), z.backup and " (Osprey kedua)" or ""))
   note[pad.key] = "On the way to " .. z.label
   local t0, asked = os.clock(), 0
-  heliOrder("Unload", h, z.pos)
+  local target = z.pos
+  if helisFor(z.key) then   -- several at once: each lands on its own spot around the middle
+    dropSpot[z.key] = (dropSpot[z.key] or -1) + 1
+    local a, r = dropSpot[z.key] * 2.4, math.min(z.sx, z.sz, 160) * (dropSpot[z.key] % 6 == 0 and 0 or 0.22)
+    target = z.pos + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
+  end
+  heliOrder("Unload", h, target)
   local function current_h()   -- the model is replaced when it streams out and in again
     local _, now = wing(pad)
     h = now or h
@@ -3807,6 +3850,11 @@ local function deliver(pad, h, z)
   if not out then return fail(pad, "Troops not dropped yet at " .. z.label .. ": " .. reason(t0)) end
   if not current() then return end
   droppedAt[z.key] = os.clock()
+  dropped[z.key] = (dropped[z.key] or 0) + 1
+  drops[z.key] = drops[z.key] or {}
+  table.insert(drops[z.key], os.clock())
+  inflight[z.key] = (inflight[z.key] or 1) - 1   -- counted as dropped from here on
+  z.landed = true
   task.spawn(stream, z.pos)   -- never wait for it: requests can queue for minutes
   waitFor(10, function() return #squadsAt(z, mySquads()) > 0 end)
   task.wait(1)
@@ -3834,7 +3882,7 @@ end
 local function nearestZone(pad)   -- a mine waiting for its second Osprey goes first
   local best, bestD
   for _, z in ipairs(needed()) do
-    local d = (z.pos - pad.pos).Magnitude - (z.backup and 1e6 or 0)
+    local d = (z.pos - pad.pos).Magnitude - (z.backup and 1e6 or 0) + (z.more and 1e6 or 0)   -- every zone gets its first one before the extra ones
     if not best or d < bestD then best, bestD = z, d end
   end
   return best
@@ -3868,9 +3916,10 @@ local function work(pad, squadId)
   if not V.run then return end
   local z = nearestZone(pad)
   if not z then note[pad.key] = "Troops aboard, waiting: every chosen zone is handled" return end
-  promised[z.key] = "way"
+  promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + 1
   local ok, err = pcall(deliver, pad, h, z)
-  promised[z.key] = nil
+  if not z.landed then inflight[z.key] = (inflight[z.key] or 1) - 1 end
+  if inflight[z.key] <= 0 then inflight[z.key], promised[z.key] = nil, nil else promised[z.key] = "way" end
   if not ok then log("ERROR antar: " .. tostring(err)) end
   local _, now = wing(pad)
   if now and aboard(now) == 0 then goHome(pad, now) end
@@ -3909,7 +3958,7 @@ local function tick()
   if V.run ~= wasRun then
     wasRun = V.run
     log(V.run and "MULAI ditekan" or "STOP ditekan: tidak ada perintah baru, Osprey yang sudah terbang menyelesaikan antarannya")
-    if V.run then retryAt = {} end
+    if V.run then retryAt, dropped, drops = {}, {}, {} end
   end
   local squads, list, pads = {}, zones(), helipads()
   for _, item in ipairs(SquadCatalog.GetOrderedItems()) do
@@ -3930,6 +3979,7 @@ local function tick()
     end
     wasOwner[z.key] = z.owner or 0
     landedAt[z.key] = #at > 0 and (landedAt[z.key] or os.clock()) or nil
+    z.units, z.coming = #at, inflight[z.key] or 0
     z.status = zoneStatus(z, #at, full and z.kind == "Rare metal" and not pitTaken(z, mine))
     if started and ticked(z.key) then log(("pilihan %s: %s, %d squad di dalam"):format(z.label, z.status, #at)) end
     if V.run and not z.done and #at == 0 and droppedAt[z.key] and os.clock() - droppedAt[z.key] < K.UNSEEN and os.clock() - (lookedAt[z.key] or -1e9) > 15 then
@@ -3944,7 +3994,7 @@ local function tick()
         local p = {}
         for _, q in ipairs(at) do local o = posOf(q) - z.pos p[#p + 1] = ("(%d,%d)"):format(o.X, o.Z) end
         log(("progres %s: state=%s owner=%s milikku=%s%% idle=%s pasukan=%s"):format(z.label, tostring(z.state), tostring(z.owner), tostring(z.share), tostring(z.idle), table.concat(p, " ")))
-      elseif V.run and #at > 0 and not promised[z.key] and os.clock() - (spreadAt[z.key] or 0) > (z.r and K.PATROL or K.RESPREAD) then spread(z, at) end
+      elseif V.run and #at > 0 and (helisFor(z.key) or not promised[z.key]) and os.clock() - (spreadAt[z.key] or 0) > (z.r and K.PATROL or K.RESPREAD) then spread(z, at) end
     end
   end
   for _, pad in ipairs(pads) do
@@ -3965,7 +4015,7 @@ local function tick()
   end
   S.squads, S.zones, S.pads = squads, list, pads
   local flying, helis = 0, {}
-  for _ in pairs(promised) do flying += 1 end
+  for _, n in pairs(inflight) do flying += math.max(n, 0) end
   for _, h in ipairs(workspace:FindFirstChild("Helicopters") and workspace.Helicopters:GetChildren() or {}) do
     if attr(h, "OwnerUserId") == lp.UserId and attr(h, "HeliKind") == "MV22B" and attr(h, "HeliMode") ~= "Parked" then helis[#helis + 1] = posOf(h) end
   end
