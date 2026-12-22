@@ -26,6 +26,7 @@ local SCRIPTS = {
   { file = "war.lua", key = "BC_WAR", name = "War", info = "Attack, capture zones, map labels" },
   { file = "production.lua", key = "BC_PRODUCTION", name = "Production", info = "Order weapons, run your factories" },
   { file = "city.lua", key = "BC_CITY", name = "City", info = "City plan and blueprint builder" },
+  { file = "trade.lua", key = "BC_TRADE", name = "Trade", info = "Ship to a player, buy cheap, sell on the market" },
   { file = "settings.lua", key = "BC_SETTINGS", name = "Settings", info = "Stay online, change server, shuffle" },
 }
 local alive, conns = true, {}
@@ -494,8 +495,9 @@ local UI = (function()
             if text then
               put(x1, "Text", text)
               dressButton(x1, (n == 1 and it.buttonKind or it.button2Kind) or "plain")
-              place(x1, right - 64, math.floor(h / 2) - 14, 64, 28)
-              right -= 70
+              local bw = #text == 1 and 34 or 64   -- "+" and "-" are small
+              place(x1, right - bw, math.floor(h / 2) - 14, bw, 28)
+              right -= bw + 6
             end
           end
           local sideText = it.side or ""
@@ -1002,6 +1004,14 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_CITY", "BCCity", "blueprint", "main", "While it builds", "", "City  >  Blueprint" },
   { "BC_CITY", "BCCity", "blueprint", "main", "Light mode", "Stops drawing the 3D world so the PC stays cool. Building goes on", "City  >  Blueprint" },
   { "BC_CITY", "BCCity", "blueprint", "main", "Activity", "", "City  >  Blueprint" },
+  { "BC_TRADE", "BCTrade", "main", "ship", "Send all my ships to", "auto ship to kirim kapal pelabuhan player One click sets every trade agreement and keeps it that way, also after a rejoin. Players pay 30% more than the nations.", "Trade  >  Ship to" },
+  { "BC_TRADE", "BCTrade", "main", "ship", "Your agreements", "", "Trade  >  Ship to" },
+  { "BC_TRADE", "BCTrade", "main", "buy", "Limits", "", "Trade  >  Buy cheap" },
+  { "BC_TRADE", "BCTrade", "main", "buy", "Spend at most", "", "Trade  >  Buy cheap" },
+  { "BC_TRADE", "BCTrade", "main", "buy", "Bought goods are for your own buildings only, the game does not let you sell them again. You need a working port, and at most 5 deliveries run at once.", "", "Trade  >  Buy cheap" },
+  { "BC_TRADE", "BCTrade", "main", "buy", "On the way", "", "Trade  >  Buy cheap" },
+  { "BC_TRADE", "BCTrade", "main", "sell", "Limits", "", "Trade  >  Sell" },
+  { "BC_TRADE", "BCTrade", "main", "sell", "Keep in stock", "Units of every chosen item that are never sold", "Trade  >  Sell" },
   { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Shuffle candidates", "Shuffles your City Hall candidates until one you ticked shows up, then stops.", "Settings  >  Shuffle" },
   { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Stop when I get", "", "Settings  >  Shuffle" },
   { "BC_SETTINGS", "BCSettings", "main", "shuffle", "5 star of an ideology", "", "Settings  >  Shuffle" },

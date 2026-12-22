@@ -425,8 +425,9 @@ local UI = (function()
             if text then
               put(x1, "Text", text)
               dressButton(x1, (n == 1 and it.buttonKind or it.button2Kind) or "plain")
-              place(x1, right - 64, math.floor(h / 2) - 14, 64, 28)
-              right -= 70
+              local bw = #text == 1 and 34 or 64   -- "+" and "-" are small
+              place(x1, right - bw, math.floor(h / 2) - 14, bw, 28)
+              right -= bw + 6
             end
           end
           local sideText = it.side or ""
