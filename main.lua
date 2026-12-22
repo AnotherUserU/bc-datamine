@@ -941,6 +941,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_WAR", "BCWar", "attack", "attack", "Shots at each unit", "", "War  >  Attack  >  Attack" },
   { "BC_WAR", "BCWar", "attack", "attack", "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "War  >  Attack  >  Attack" },
   { "BC_WAR", "BCWar", "attack", "attack", "What to hit first", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Focus the first 2 waves", "spam fokus warehouse gudang", "War  >  Attack  >  Attack" },
   { "BC_WAR", "BCWar", "attack", "attack", "Hit one spot instead", "", "War  >  Attack  >  Attack" },
   { "BC_WAR", "BCWar", "attack", "attack", "Activity", "", "War  >  Attack  >  Attack" },
   { "BC_WAR", "BCWar", "attack", "plan", "Attack plan", "One line is one wave, fired from top to bottom.", "War  >  Attack  >  Plan" },
