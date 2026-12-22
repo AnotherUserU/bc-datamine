@@ -768,6 +768,8 @@ local K = {
   AIM_NEXT = { auto = "aa", aa = "misil", misil = "mahal", mahal = "auto" },
   LOG_FILE = "bc_attack_log.txt",   -- kiriman volley, jawaban server, hasil antrean
   QUEUE_STALL = 3,         -- detik tanpa peluncuran baru (dan tidak dikunci server) = antrean dianggap selesai
+  QUEUE_FIRST = 12,        -- detik menunggu peluncuran PERTAMA (server lambat saat menyimpan kota)
+  RESENDS = 3,             -- kiriman yang ditolak karena kunci dicoba lagi sampai segini
   QUEUE_MAX = 120,         -- detik maks menunggu satu kiriman keluar semua
   PARALLEL = 3,            -- kiriman drone/cruise dipecah jadi 3 kiriman serentak (3 antrean peluncuran di server)
   DEFAULT_PLAN = "99 shahed 136\n99 shahed 236\n40 cruise + 59 karrar\n5 cluster + 40 mrbm + 59 srbm\n12 hypers\nsemua icbm",
@@ -1420,6 +1422,7 @@ local function sendAccepted(chunk, n)
     if not (current() and running) then return false end
     local t0 = os.clock()
     flog(("KIRIM G%s %d proyektil (%d launcher)"):format(tostring(st.waveNo or "?"), n, #chunk))
+    st.sentAt = os.clock()
     local ok, err = pcall(Volley.FireServer, Volley, chunk)
     if not ok then note("GAGAL kirim: " .. tostring(err)) flog("GAGAL kirim: " .. tostring(err)) return false end
     -- jawaban server dicek tiap frame, paling lama 0,4 dtk
@@ -1452,7 +1455,7 @@ local function waitQueue(chunk, base, since)
     local locked = (st.volleyUntil or 0) > os.clock()
     sawLock = sawLock or locked
     if done ~= lastDone or locked then lastDone, lastMove = done, os.clock() end
-    if os.clock() - lastMove > K.QUEUE_STALL or os.clock() - t0 > K.QUEUE_MAX then break end
+    if os.clock() - lastMove > (done == 0 and K.QUEUE_FIRST or K.QUEUE_STALL) or os.clock() - t0 > K.QUEUE_MAX then break end
     st.status = ("Wave %s: %d/%d launchers fired%s"):format(tostring(st.waveNo or "?"), done, #chunk,
       locked and (" (server kunci volley %.0f dtk)"):format((st.volleyUntil or 0) - os.clock()) or "")
     task.wait(0.1)
@@ -1506,6 +1509,13 @@ local function sendBarrage(entries, from, to, final)
   end
   local left = (#refused < #chunk) and waitQueue(chunk, base, sentAt) or {}
   for _, e in ipairs(refused) do left[#left + 1] = e end   -- tidak diterima server = belum meluncur
+  for try = 1, final and K.RESENDS or 0 do
+    if #left == 0 or not (current() and running) then break end
+    flog(("KIRIM ULANG %d/%d: %d launcher yang ditolak"):format(try, K.RESENDS, #left))
+    local again, b, at = left, { flights = {}, reload = {} }, os.clock()
+    for _, e in ipairs(again) do b.flights[e.launcher], b.reload[e.launcher] = st.launched[e.launcher] or 0, e.launcher:GetAttribute("ReloadingUntil") or 0 end
+    if sendAccepted(again, weightOf(again)) then left = waitQueue(again, b, at) end
+  end
   if #left > 0 then
     if final then
       note(("%d launcher tetap tidak meluncur, dilewati"):format(#left))
@@ -2248,7 +2258,7 @@ function st.watchUnits(shots)   -- shots[model] = aim point. Missiles fly to a p
     end
     local gone = 0
     for _, w in pairs(list) do if w.gone then gone += 1 end end
-    st.unitResult = ("%s of %d units: %d destroyed, %d damaged, %d walked away, %d out of view, %d not hit."):format(final and "Last attack," or "Landing now,", count, dead, hurt, moved, gone, count - dead - hurt - moved - gone)
+    st.unitResult = ("%s of %d units: %d destroyed, %d damaged, %d walked away, %d out of view, %d not hit%s."):format(final and "Last attack," or "Landing now,", count, dead, hurt, moved, gone, count - dead - hurt - moved - gone, final and "" or " yet")
   end
   while current() and os.clock() - t0 < K.UNIT_WATCH do pcall(look) task.wait(1) end
   local ok, err = pcall(look, true)
@@ -2484,10 +2494,11 @@ table.insert(conns, UIS.InputBegan:Connect(function(input, processed)
 end))
 table.insert(conns, MissileRemotes:WaitForChild("MissileResult").OnClientEvent:Connect(function(ok, msg)
   st.lastRes = { ok = ok and true or false, msg = msg, at = os.clock() }
-  if running then flog(("JAWAB %s %s"):format(ok and "ok" or "TOLAK", tostring(msg))) end
+  if running or os.clock() - (st.sentAt or -99) < 20 then flog(("JAWAB %s %s"):format(ok and "ok" or "TOLAK", tostring(msg))) end
   -- "Volley limit reached: wait 19s before launching another 100 projectiles."
   local m = tostring(msg or "")
-  if not ok and m:lower():find("volley limit", 1, true) then
+  local saving = m:lower():find("saving", 1, true) ~= nil
+  if not ok and (saving or m:lower():find("volley limit", 1, true)) then
     local secs = tonumber(m:match("wait%s+(%d+%.?%d*)%s*s")) or 5
     st.volleyAt, st.volleyUntil = os.clock(), math.max(st.volleyUntil or 0, os.clock() + secs + 0.2)
   end
