@@ -1203,7 +1203,7 @@ local function isStop(msg)
 end
 
 local function isAlly(e)
-  return e.owner ~= nil and ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","):find("," .. tostring(e.owner) .. ",", 1, true) ~= nil
+  return e.owner ~= nil and ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","):find("," .. tostring(e.owner) .. ",", 1, true) ~= nil
 end
 local function markCandidates()
   local cam = workspace.CurrentCamera.CFrame.Position

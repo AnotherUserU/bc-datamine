@@ -1562,7 +1562,7 @@ end)
 local function enemyShips()
   local list, ships = {}, workspace:FindFirstChild("Ships")
   local skip = { total = 0, sekutu = 0, pvp = 0, selam = 0 }
-  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
+  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","
   for _, sh in ipairs(ships and ships:GetChildren() or {}) do
     local owner, state, motion = sh:GetAttribute("OwnerUserId"), sh:GetAttribute("ShipState"), sh:GetAttribute("ShipMotion")
     local mine = owner == lp.UserId and sh:GetAttribute("Faction") ~= "Hostile"
@@ -2135,7 +2135,7 @@ function st.isEnemy(m)   -- same rule as the game's unit labels (UnitLabel.Relat
   local faction, uid = m:GetAttribute("Faction"), m:GetAttribute("OwnerUserId")
   if faction == "Hostile" then return true end
   if uid == lp.UserId or faction == "Defender" then return false end
-  return uid == nil or not ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","):find("," .. tostring(uid) .. ",", 1, true)
+  return uid == nil or not ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","):find("," .. tostring(uid) .. ",", 1, true)
 end
 local unitSeen = setmetatable({}, { __mode = "k" })
 local okVisual, Visual = pcall(function() return require(RS:WaitForChild("VehicleVisualState", 10)) end)
@@ -2541,7 +2541,7 @@ local function plotCenters()
   return at
 end
 local function enemies()
-  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
+  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","
   local mine = ownPlot()
   local y, size = mine and mine.Position.Y or 0, mine and mine.Size or Vector3.new(600, 1, 600)
   local list = {}
@@ -3105,7 +3105,7 @@ local function onFlight(fl)
   if not (st.autoReply and current() and type(fl) == "table" and typeof(fl.to) == "Vector3") then return end
   local uid = tonumber(fl.ownerUserId)
   if not uid or uid == lp.UserId or st.replyUid then return end
-  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","
+  local allies = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","
   if allies:find("," .. uid .. ",", 1, true) or not hitsMyPlot(fl.to) then return end
   st.replyUid, st.replyPending = uid, true      -- yang PERTAMA menyerang; berikutnya diabaikan sampai balasan selesai
 end
@@ -3612,7 +3612,7 @@ local function seeZones()
 end
 local function friendly(owner)
   if owner == lp.UserId then return true end
-  return owner ~= nil and string.find("," .. tostring(attr(lp, "AlliedUserIds") or "") .. ",", "," .. tostring(owner) .. ",", 1, true) ~= nil
+  return owner ~= nil and string.find("," .. tostring(attr(lp, "AlliedUserIds") or "") .. "," .. tostring(attr(lp, "CoopLinks") or "") .. ",", "," .. tostring(owner) .. ",", 1, true) ~= nil
 end
 local ZONE_KIND = { CaptureZone = "Mine", CaptureZone3 = "City", CaptureZone4 = "Oil", CaptureZone5 = "Mine" }   -- else Other
 local GIVES = { RareMetals = "Rare metal", Oil = "Oil" }   -- else Mine (iron, coal, uranium)
@@ -4766,7 +4766,7 @@ local function isStop(msg)
 end
 
 local function isAlly(e)
-  return e.owner ~= nil and ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. ","):find("," .. tostring(e.owner) .. ",", 1, true) ~= nil
+  return e.owner ~= nil and ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","):find("," .. tostring(e.owner) .. ",", 1, true) ~= nil
 end
 local function markCandidates()
   local cam = workspace.CurrentCamera.CFrame.Position
@@ -5191,6 +5191,7 @@ end
 
 local function scan()
   local allies = idSet("AlliedUserIds")
+  for id in pairs(idSet("CoopLinks")) do allies[id] = true end   -- co-op partners
   local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
   local camera = workspace.CurrentCamera
   local eye = (root and root.Position) or (camera and camera.CFrame.Position) or Vector3.zero

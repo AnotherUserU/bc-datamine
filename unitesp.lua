@@ -123,6 +123,7 @@ end
 
 local function scan()
   local allies = idSet("AlliedUserIds")
+  for id in pairs(idSet("CoopLinks")) do allies[id] = true end   -- co-op partners
   local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
   local camera = workspace.CurrentCamera
   local eye = (root and root.Position) or (camera and camera.CFrame.Position) or Vector3.zero
