@@ -3660,7 +3660,7 @@ do
     C.helis[z.key], V.dirty = n > 0 and n or nil, true
   end
   s = p:section("Helis for each zone", { when = function() local _, n = counts() return n > 0 end,
-    help = function() return ("Each heli drops 2 units. Automatic sends 1, and 1 more to a mine that is slow. With fewer helipads (%d now) they fly again."):format((counts())) end })
+    help = function() return ("Each heli drops 2 units. 2 helis or more leave together and land around the edge (city, airport, nuclear, industrial: in the middle). A group is never bigger than your helipads (%d now). Automatic sends 1."):format((counts())) end })
   s:list({ items = function()
     local rows = {}
     for _, z in ipairs(S.zones) do if ticked(z.key) then
@@ -3725,6 +3725,8 @@ local K = {
   CLAIM = 20,            -- radius tanah yang diklaim satu squad (FrontLine.Capture.squadRadius)
   UNSEEN = 120,          -- pasukan baru turun tapi belum termuat di layarmu: jangan kirim Osprey lagi selama ini
   BACKUP = 60, MINE_SQUADS = 4,   -- tambang belum terebut setelah 60 detik: kirim Osprey kedua (total 4 unit)
+  GATHER = 120,          -- a group leaves with whoever is ready when nobody joined for this long
+  EDGE = 10,             -- landing at the edge: this far inside the border
   REFRESH = 60,          -- muat ulang zona jauh supaya statusnya baru
   LOG = "bc_osprey_log.txt", ZONE_FILE = "bc_osprey_zones.json",
   -- places to look first (old zones, map airfields); never flown to unless a zone is really there
@@ -3904,6 +3906,7 @@ local function friendly(owner)
   return owner ~= nil and string.find("," .. tostring(attr(lp, "AlliedUserIds") or "") .. "," .. tostring(attr(lp, "CoopLinks") or "") .. ",", "," .. tostring(owner) .. ",", 1, true) ~= nil
 end
 local ZONE_KIND = { CaptureZone = "Mine", CaptureZone3 = "City", CaptureZone4 = "Oil", CaptureZone5 = "Mine" }   -- else Other
+local MIDDLE = { CaptureZone2 = true, CaptureZone3 = true, CaptureZone6 = true, CaptureZone7 = true }   -- airport, city, industrial, nuclear: land in the middle, everywhere else at the edge
 local GIVES = { RareMetals = "Rare metal", Oil = "Oil" }   -- else Mine (iron, coal, uranium)
 -- mines / oil fields: place and owner are always sent to every client, no streaming needed
 local function sites()
@@ -3933,7 +3936,7 @@ local function zones()
   end
   for key, m in pairs(memory) do if not overMine(m) then
     local pos, kind = Vector3.new(m.x, m.y, m.z), ZoneTypes.Get(m.name)
-    list[#list + 1] = { kind = ZONE_KIND[m.name] or "Other", key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz,
+    list[#list + 1] = { kind = ZONE_KIND[m.name] or "Other", key = key, pos = pos, cf = CFrame.new(pos) * CFrame.Angles(0, m.yaw or 0, 0), sx = m.sx, sz = m.sz, middle = MIDDLE[m.name],
       title = kind and kind.title:sub(1, 1) .. kind.title:sub(2):lower() or m.name, state = m.state, done = m.state == "Captured" and friendly(m.owner), owner = m.owner, by = m.by }
   end end
   table.sort(list, function(a, b) if a.title ~= b.title then return a.title < b.title end return a.pos.Z < b.pos.Z end)
@@ -4294,12 +4297,10 @@ pcall(function()
   end))
 end)
 local recruiting = false
-local function recruit(pad, squadId, want)   -- until `want` units are ready; one helipad at a time
-  while recruiting and current() and V.run do task.wait(0.5) end
+local function recruit(pad, squadId, want)   -- until `want` units are ready
   if stock(squadId) >= want or not V.run then return end
   local item, barracks = SquadCatalog.Get(squadId), own("Barracks")[1]
   if not barracks then return fail(pad, "Barracks is empty and no Barracks building is loaded") end
-  recruiting = true
   local problem
   while current() and V.run and stock(squadId) < want and not problem do
     local short = want - stock(squadId)
@@ -4324,7 +4325,6 @@ local function recruit(pad, squadId, want)   -- until `want` units are ready; on
       end
     end
   end
-  recruiting = false
   if problem then fail(pad, "Recruiting: " .. problem) end
 end
 local function boardAll(pad, h, squadId)
@@ -4338,17 +4338,35 @@ local function boardAll(pad, h, squadId)
   end
   log(("helipad %d: %d x %s naik, sisa di barak %d"):format(pad.n, aboard(h), squadId, stock(squadId)))
 end
+local function load(pad, h, squadId)   -- one helipad at a time, or they take each other's troops and fly half empty
+  while recruiting and current() and V.run do task.wait(0.5) end
+  if not (current() and V.run) then return end
+  recruiting = true
+  local ok, err = pcall(function()
+    local short = K.SEATS - aboard(h)
+    if stock(squadId) < short then recruit(pad, squadId, short) end
+    if stock(squadId) > 0 then boardAll(pad, h, squadId) end
+  end)
+  recruiting = false
+  if not ok then fail(pad, "Loading: " .. tostring(err)) end
+end
 local dropSpot = {}
+local function landing(pad, z)   -- where this Osprey lands
+  if not z.middle then   -- at the edge, evenly around it; the first one on the side it comes from
+    local from = z.from or pad.pos
+    local a = math.atan2(from.Z - z.pos.Z, from.X - z.pos.X) + ((z.spot or 1) - 1) / (z.group or 1) * 2 * math.pi
+    return z.pos + Vector3.new(math.cos(a) * math.max(z.sx / 2 - K.EDGE, 0), 0, math.sin(a) * math.max(z.sz / 2 - K.EDGE, 0))
+  end
+  if not helisFor(z.key) then return z.pos end
+  dropSpot[z.key] = (dropSpot[z.key] or -1) + 1   -- several at once: each lands on its own spot around the middle
+  local a, r = dropSpot[z.key] * 2.4, math.min(z.sx, z.sz, 160) * (dropSpot[z.key] % 6 == 0 and 0 or 0.22)
+  return z.pos + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
+end
 local function deliver(pad, h, z)
   log(("helipad %d: terbang ke %s dengan %d unit%s"):format(pad.n, z.label, aboard(h), z.backup and " (Osprey kedua)" or ""))
   note[pad.key] = "On the way to " .. z.label
   local t0, asked = os.clock(), 0
-  local target = z.pos
-  if helisFor(z.key) then   -- several at once: each lands on its own spot around the middle
-    dropSpot[z.key] = (dropSpot[z.key] or -1) + 1
-    local a, r = dropSpot[z.key] * 2.4, math.min(z.sx, z.sz, 160) * (dropSpot[z.key] % 6 == 0 and 0 or 0.22)
-    target = z.pos + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
-  end
+  local target, sent = landing(pad, z), os.clock()
   heliOrder("Unload", h, target)
   local function current_h()   -- the model is replaced when it streams out and in again
     local _, now = wing(pad)
@@ -4357,6 +4375,10 @@ local function deliver(pad, h, z)
   end
   local out = waitFor(K.FLY_WAIT, function()
     local now = current_h()
+    if now and aboard(now) > 0 and attr(now, "HeliMode") == "Parked" and os.clock() - sent > 6 then   -- the order was missed
+      sent = os.clock()
+      heliOrder("Unload", now, target)
+    end
     local p = now and posOf(now)
     if p and Vector3.new(p.X - z.pos.X, 0, p.Z - z.pos.Z).Magnitude < 60 then
       promised[z.key], note[pad.key] = "drop", "Dropping troops at " .. z.label
@@ -4409,7 +4431,57 @@ local function nearestZone(pad)   -- a mine waiting for its second Osprey goes f
   end
   return best
 end
+-- ===== a zone with 2 or more helis: they wait for each other on the helipads and leave together =====
+local wave            -- the group that is gathering now: { key, pads, want, at, go = zone, dead }
+local away, unusable = {}, {}   -- by helipad: its Osprey is flying; how often it could not get an Osprey in a row
+local function crew()   -- helipads that can take part
+  local n, out = 0, false
+  for _, p in ipairs(S.pads) do
+    local id = C.pads[p.key]
+    if id and id ~= "off" and (unusable[p.key] or 0) < 3 then
+      n += 1
+      out = out or away[p.key] == true
+    end
+  end
+  return n, out
+end
+local function depart(w)   -- everybody there (or nobody new for K.GATHER seconds, with nobody still flying home)? then go
+  local z
+  for _, x in ipairs(needed()) do if x.key == w.key then z = x end end
+  if not z then w.dead, wave = true, nil return end
+  local n, out = crew()
+  local missing = helisFor(z.key) and helisFor(z.key) - math.ceil(unitsComing(z, #squadsAt(z, mySquads())) / K.SEATS) or 1
+  w.want = math.max(math.min(missing, n), 1)
+  if out then w.at = os.clock() end
+  if #w.pads < w.want and os.clock() - w.at < K.GATHER then return end
+  w.go, wave = z, nil
+  promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + #w.pads
+  log(("rombongan %d dari %d Osprey berangkat bersama ke %s"):format(#w.pads, w.want, z.label))
+end
+local function join(pad, z)   -- returns the zone (already counted as under way) or nil: look again
+  wave = wave or { key = z.key, label = z.label, pads = {}, want = 0 }
+  local w = wave
+  table.insert(w.pads, pad)
+  w.at = os.clock()
+  local spot, looked = #w.pads, os.clock()
+  depart(w)
+  while not w.go and not w.dead do
+    if not (current() and V.run) then
+      w.dead = true
+      if wave == w then wave = nil end
+      break
+    end
+    note[pad.key] = ("Waiting for the group to %s (%d of %d ready)"):format(w.label, #w.pads, w.want)
+    task.wait(0.25)
+    if spot == 1 and not w.go and not w.dead and os.clock() - looked >= 2 then looked = os.clock() depart(w) end
+  end
+  if not w.go then return nil end
+  local mine = table.clone(w.go)
+  mine.spot, mine.group, mine.from = spot, #w.pads, w.pads[1].pos
+  return mine
+end
 local function work(pad, squadId)
+  unusable[pad.key] = (unusable[pad.key] or 0) + 1
   local rec, h = wing(pad)
   if not rec and not h then
     if (tonumber(attr(lp, "MV22BTotal")) or 0) < 1 then return fail(pad, "No Osprey in stock: " .. orderWeapon("MV22B", 1)) end
@@ -4422,23 +4494,23 @@ local function work(pad, squadId)
   if not h then return fail(pad, "Its Osprey is not loaded here yet") end
   local kind = tostring(attr(h, "HeliKind") or (rec and rec.kind))
   if kind ~= "MV22B" then return fail(pad, "Occupied by another aircraft (" .. kind .. ")") end
+  unusable[pad.key] = nil
   if aboard(h) < K.SEATS and attr(h, "HeliMode") == "Parked" then
     if aboard(h) == 0 and not nearestZone(pad) then note[pad.key] = "Ready: every chosen zone is handled" return end
-    local short = K.SEATS - aboard(h)
-    if stock(squadId) < short then
-      local ok, err = pcall(recruit, pad, squadId, short)
-      if not ok then recruiting = false fail(pad, "Recruiting: " .. tostring(err)) end
-    end
-    if stock(squadId) > 0 then boardAll(pad, h, squadId) end
+    load(pad, h, squadId)
   end
   if aboard(h) == 0 then
-    if attr(h, "HeliMode") ~= "Parked" then goHome(pad, h) end
+    if attr(h, "HeliMode") ~= "Parked" then away[pad.key] = true goHome(pad, h) end
     return
   end
   if not V.run then return end
   local z = nearestZone(pad)
   if not z then note[pad.key] = "Troops aboard, waiting: every chosen zone is handled" return end
-  promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + 1
+  if (helisFor(z.key) or 1) > 1 then
+    z = join(pad, z)
+    if not z then return end
+  else promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + 1 end
+  away[pad.key] = true
   local ok, err = pcall(deliver, pad, h, z)
   if not z.landed then inflight[z.key] = (inflight[z.key] or 1) - 1 end
   if inflight[z.key] <= 0 then inflight[z.key], promised[z.key] = nil, nil else promised[z.key] = "way" end
@@ -4467,6 +4539,7 @@ local function zoneStatus(z, squadsInside, pitsUsed)
     return ("Clear for %d:%02d of %d:00"):format(t // 60, t % 60, K.CLEAN / 60)
   end
   if gaveUp[z.key] then return "Given up: " .. gaveUp[z.key] end
+  if V.run and wave and wave.key == z.key then return ("Group gathering, %d of %d helis ready"):format(#wave.pads, wave.want) end
   if promised[z.key] == "drop" then return "Dropping troops" end
   if promised[z.key] then return "Heli is on the way" end
   local who = z.by and z.by ~= "" and z.by or "another player"
@@ -4543,7 +4616,7 @@ local function tick()
       task.spawn(function()
         local ok, err = pcall(work, pad, id)
         if not ok then fail(pad, "ERROR: " .. tostring(err)) end
-        busy[pad.key] = nil
+        busy[pad.key], away[pad.key] = nil, nil
       end)
     end
     pad.note, pad.busy = note[pad.key] or "Waiting", busy[pad.key] == true
