@@ -483,6 +483,32 @@ local UI = (function()
     pcall(function() game:GetService("RunService"):Set3dRenderingEnabled(not G.BC_LIGHT) end)
     if setfpscap then pcall(setfpscap, G.BC_LIGHT and 10 or 60) end
   end
+  -- ----- fast graphics (G.BC_FAST, saved): the game's own lowest graphics level + the lowest Roblox render level -----
+  if G.BC_FAST == nil then
+    local ok, t = pcall(readfile, "bc_ui_fast.txt")
+    G.BC_FAST = ok and t == "1"
+  end
+  function U.setFast(on)
+    G.BC_FAST = on
+    pcall(writefile, "bc_ui_fast.txt", on and "1" or "0")
+  end
+  local function applyFast()
+    if (G.BC_FAST_WAS ~= nil) == G.BC_FAST then return end
+    local me = game:GetService("Players").LocalPlayer
+    local okR, render = pcall(function() return settings().Rendering end)
+    if G.BC_FAST then
+      local was = {}   -- to put everything back when it is switched off
+      G.BC_FAST_WAS = was
+      pcall(function() was.level, was.manual = me:GetAttribute("GraphicsQualityLevel"), me:GetAttribute("GraphicsQualityManual") end)
+      if okR then pcall(function() was.render = render.QualityLevel render.QualityLevel = Enum.QualityLevel.Level01 end) end
+      pcall(function() me:SetAttribute("GraphicsQualityManual", true) me:SetAttribute("GraphicsQualityLevel", 1) end)
+    else
+      local was = G.BC_FAST_WAS
+      G.BC_FAST_WAS = nil
+      if okR and was.render then pcall(function() render.QualityLevel = was.render end) end
+      pcall(function() me:SetAttribute("GraphicsQualityLevel", was.level or 5) me:SetAttribute("GraphicsQualityManual", was.manual) end)
+    end
+  end
 
   -- ----- window: header, sections, then the open part (tabs, scrolling page, footer with the one main action) -----
   -- o: name, title, order, x, y (0-1 of the screen), h, conns, current(), keyFile, blocked, sections = { { key, text } }, resume
@@ -798,6 +824,7 @@ local UI = (function()
         end
         while o.current() and gui.Parent do
           pcall(applyLight)
+          pcall(applyFast)
           for k, fn in pairs(g.start) do   -- opened for the first time (or all of them after a rejoin)
             if not g.started[k] and (k == g.section and g.visible or o.resume) then
               g.started[k] = true
@@ -1027,13 +1054,6 @@ local function stopAll()
   pcall(function() gui:Destroy() end)
 end
 G.BC_RENCANA = { stop = stopAll, show = function() win.visible = not win.visible end, shown = function() return win.visible end }
--- diagnosa pemadam & polisi ikut jalan (read only, log bc_dispatch_log.txt; auto-reload sesudah rejoin)
-if not G.BC_DISPATCHPROBE then
-  task.spawn(function()
-    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/AnotherUserU/bc-datamine/main/dispatchprobe.lua"))() end)
-  end)
-end
-
 -- ===== pekerja: semua modul game dan pekerjaan di sini (tombol hanya menyetel st.cmd) =====
 local lp = game:GetService("Players").LocalPlayer
 -- city status into the log every 60 s: what the game's Happiness / Services windows show
