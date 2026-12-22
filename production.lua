@@ -831,7 +831,7 @@ end)()
 local group = UI.group({ name = "BCProduction", title = "Production", order = 62, x = 0.38, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_production.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] == true,
   sections = { { "order", "Order weapons" }, { "factories", "Factories" } },
-  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Resume stopped factories", "", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } } } })
+  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } } } })
 function group.start.order()
 local UI = { at = group.ui("order") }
 -- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
@@ -968,7 +968,7 @@ local K = {
   STATE_FILE = "bc_order_state.json",
   LOG_FILE = "bc_order_log.txt",
   FACTORIES = { LargeMilitaryFactory = true, MilitaryFactory = true, ["Shipyard Drydock"] = true },
-  CATEGORIES = { "Firearms", "Vehicles", "Artillery", "Drones", "Missiles", "Interceptors", "Naval" },
+  CATEGORIES = { "Firearms", "Vehicles", "Artillery", "Drones", "Missiles", "Interceptors", "Naval", "Helicopters" },   -- the game keeps jets and planes under Helicopters
   QUEUE_MAX = 50,          -- batas game per pabrik
   CHUNK = 50,              -- jumlah per permintaan: game sendiri mengirim QueueMany sampai antrean 50 penuh
   IN_FLIGHT = 8,           -- permintaan yang boleh menunggu jawaban sekaligus
@@ -1256,7 +1256,8 @@ local function refreshView(snap)
   V.stats = ("%d factories, %s in the queues"):format(snap.total, commas(queuedAll))
   for _, s in ipairs(V.shown) do
     local o = Orders.Get(s.id)
-    if o then V.rows[s.id] = { have = E.stock(o), queued = snap.queued[s.id] or 0, blocked = E.why(o, snap.factories) ~= nil } end
+    if o then V.rows[s.id] = { have = E.stock(o), queued = snap.queued[s.id] or 0, blocked = E.why(o, snap.factories) ~= nil,
+      cost = o.category == "Helicopters" and Orders.MoneyCostFor(lp, o) or nil } end
   end
 end
 local function workLoop()
@@ -1309,11 +1310,12 @@ win = UI.window({ name = "BCOrder", title = "Auto Order", order = 62, x = 0.35, 
   end } } })
 do
   local cat = "Drones"
+  local function catName(c) return c == "Helicopters" and "Aircraft" or c end
   local function targetField(s, w, when)
-    s:field({ label = w.name, find = w.category, go = function() cat = w.category end, width = 104, placeholder = "Target", follow = true, when = when, help = function()
+    s:field({ label = w.name, find = w.category == "Helicopters" and "aircraft jet plane helicopter pesawat heli" or w.category, go = function() cat = w.category end, width = 104, placeholder = "Target", follow = true, when = when, help = function()
       local d = V.rows[w.id]
       if not d then return "Loading" end
-      return ("%s in stock, %s queued%s"):format(commas(d.have), commas(d.queued), d.blocked and ". Cannot be made now" or "")
+      return ("%s%s in stock, %s queued%s"):format(d.cost and "$" .. commas(d.cost) .. " each, " or "", commas(d.have), commas(d.queued), d.blocked and ". Cannot be made now" or "")
     end, get = function() local t = state.targets[w.id] or 0 return t > 0 and commas(t) or "" end, set = function(text)
       local n = parseCount(text)
       if not n then
@@ -1328,9 +1330,9 @@ do
   end
   local p = win.page("weapons")
   local opts = {}
-  for i, name in ipairs(K.CATEGORIES) do opts[i] = { name, name } end
+  for i, name in ipairs(K.CATEGORIES) do opts[i] = { name, catName(name) } end
   p:choice({ options = opts, cols = 4, get = function() return cat end, pick = function(k) cat = k end })
-  local s = p:section(function() return cat end, { help = "Type how many you want to own. Stock and queue both count." })
+  local s = p:section(function() return catName(cat) end, { help = "Type how many you want to own. Stock and queue both count." })
   for _, w in ipairs(V.shown) do targetField(s, w, function() return cat == w.category end) end
   p = win.page("targets")
   s = p:section("Weapons with a target", { help = "Clear a box to stop ordering that weapon." })
@@ -1415,7 +1417,7 @@ local picked = {}        -- order id -> true
 
 local UI = UI.at
 -- ===== panel =====
-V.count, V.nameOf = 0, tostring        -- V.count = stopped factories that can be resumed
+V.count, V.nameOf = 0, tostring        -- V.count = your factories that make nothing
 local win
 win = UI.window({ name = "BCStopOrder", title = "Factories", order = 69, x = 0.4, y = 0.1, w = 440, h = 620, conns = conns, current = current, keyFile = "bc_key_stoporder.txt",
   sub = function()
@@ -1444,8 +1446,8 @@ do
     if not any then for _, g in ipairs(groups) do picked[g.id] = true end end
   end } }, { when = function() return #groups > 0 end })
   s = p:section("Start again")
-  s:action({ label = "Resume stopped factories", help = function() return V.count > 0 and V.count .. " factories were stopped here" or "None were stopped from this panel" end,
-    text = "Resume", kind = function() return V.count > 0 and "primary" or "off" end, click = function() V.restart = true end })
+  s:action({ label = "Start all factories", find = "resume idle", help = function() return V.count > 0 and (V.count == 1 and "1 factory is idle" or V.count .. " factories are idle") or "None of your factories is idle" end,
+    text = "Start", kind = function() return V.count > 0 and "primary" or "off" end, click = function() V.restart = true end })
   s = p:section("Upgrade")
   s:action({ label = "Upgrade all industry", help = "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", width = 112,
     text = function() return V.upBusy and "Stop" or "Upgrade" end, kind = function() return V.upBusy and "danger" or "plain" end, click = function() if V.upBusy then V.upStop = true else V.upgrade = true end end })
@@ -1543,6 +1545,22 @@ local function loadNames(ids)
   end)
 end
 
+-- which products a kind of building can make: kinds[template] = { [id] = true, first = id }. Own thread, it requires a game module.
+local kinds = {}
+task.spawn(function()
+  local ok, Orders = pcall(function() return require(RS:WaitForChild("FactoryOrders", 10)) end)
+  if not ok or type(Orders) ~= "table" or type(Orders.GetOrderedItems) ~= "function" then return end
+  local new = {}
+  for _, o in ipairs(Orders.GetOrderedItems()) do
+    for t in pairs(o.factories or {}) do
+      new[t] = new[t] or {}
+      new[t][o.id] = true
+      if not o.fleet then new[t].first = new[t].first or o.id end
+    end
+  end
+  kinds, V.rescan = new, true
+end)
+
 local function scan()
   local by = {}
   for _, m in ipairs(Mine.list()) do
@@ -1584,33 +1602,60 @@ local function saveStopped()
 end
 local function stoppedCount() local n = 0 for _ in pairs(stopped) do n = n + 1 end return n end
 
-local function restartAll()
-  local sent, gone = 0, 0
-  for _, m in ipairs(Mine.list()) do
-    if not current() then return end
-    local key = m:GetAttribute("PlacementOwnerUserId") == lp.UserId and posKey(m)
-    local id = key and stopped[key]
-    if id then
-      if (m:GetAttribute("ActiveFactoryOrder") or "") == "" then
-        pcall(Action.FireServer, Action, "SetOrder", m, id)
-        sent = sent + 1
-        V.msg = ("Starting %d factories..."):format(sent)
-        task.wait(K.SEND_GAP)
-      end
+-- what an idle factory should make: what was stopped here, else what most of your factories of that kind make, else the
+-- first product of that kind that is not a vehicle for the fleet
+local function orderFor(m)
+  local mine = stopped[posKey(m) or ""]
+  if mine then return mine end
+  local t, count, best = m:GetAttribute("RoadTemplateName"), {}, nil
+  local can = kinds[t]
+  if not can then return nil end
+  for _, o in ipairs(Mine.list(t)) do
+    local id = o:GetAttribute("ActiveFactoryOrder")
+    if id and can[id] then
+      count[id] = (count[id] or 0) + 1
+      if not best or count[id] > count[best] then best = id end
     end
   end
-  task.wait(1)
-  local left = {}
+  return best or can.first
+end
+local function idleFactories()
+  local list = {}
   for _, m in ipairs(Mine.list()) do
-    local key = m:GetAttribute("PlacementOwnerUserId") == lp.UserId and posKey(m)
-    if key and stopped[key] and (m:GetAttribute("ActiveFactoryOrder") or "") == "" then left[key] = stopped[key] end
+    if m.Parent and (kinds[m:GetAttribute("RoadTemplateName")] or stopped[posKey(m) or ""]) and (m:GetAttribute("ActiveFactoryOrder") or "") == ""
+      and m:GetAttribute("UnderConstruction") ~= true and m:GetAttribute("Destroyed") ~= true then list[#list + 1] = m end
   end
-  for key in pairs(stopped) do if not left[key] then gone = gone + 1 end end
-  stopped = left
+  return list
+end
+
+-- every idle factory, up to 3 rounds: the server drops some when many come at once
+local function restartAll()
+  local first = idleFactories()
+  local left = first
+  for round = 1, 3 do
+    for i, m in ipairs(left) do
+      if not current() then return end
+      local id = orderFor(m)
+      if id then
+        V.msg = ("Starting %d of %d factories%s"):format(i, #left, round > 1 and ", try " .. round or "")
+        pcall(Action.FireServer, Action, "SetOrder", m, id)
+        task.wait(K.SEND_GAP * round)
+      end
+    end
+    task.wait(1.5)
+    left = idleFactories()
+    if #left == 0 then break end
+  end
+  local keep = {}
+  for _, m in ipairs(left) do local key = posKey(m) if key and stopped[key] then keep[key] = stopped[key] end end
+  stopped = keep
   saveStopped()
-  local n = stoppedCount()
-  V.msg = n == 0 and ("Done: %d factories run again."):format(gone)
-    or ("%d run again, %d did not (not enough material or money?). Press Resume to try again."):format(gone, n)
+  if #left == 0 then V.msg = ("Done: %d factories started, none is idle."):format(#first) return end
+  local by, names2 = {}, {}
+  for _, m in ipairs(left) do local t = m:GetAttribute("RoadTemplateName") or "?" by[t] = (by[t] or 0) + 1 end
+  for t, n in pairs(by) do names2[#names2 + 1] = n .. " " .. t end
+  table.sort(names2)
+  V.msg = ("%d started, %d stay idle, the game refuses them: %s"):format(math.max(#first - #left, 0), #left, table.concat(names2, ", "))
 end
 
 -- UPGRADE SEMUA (own thread: it requires game modules and never touches the panel; the panel shows V.msg)
@@ -1802,13 +1847,13 @@ task.spawn(function()
       end
       if V.restart then
         V.restart = false
-        if stoppedCount() > 0 then restartAll() end
+        restartAll()
         V.rescan = true
       end
-      V.count = stoppedCount()
       if V.rescan or os.clock() - lastScan > K.SCAN_EVERY then
         V.rescan, lastScan = false, os.clock()
         scan()
+        V.count = #idleFactories()
         if V.msg == "Looking at your factories..." then V.msg = "" end
       end
     end)

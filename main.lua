@@ -965,7 +965,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_PRODUCTION", "BCProduction", "order", "targets", "Longest queue per factory", "1 to 50", "Production  >  Order weapons  >  Targets" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Being produced", "Tick what should stop.", "Production  >  Factories" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Start again", "", "Production  >  Factories" },
-  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Resume stopped factories", "", "Production  >  Factories" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Start all factories", "resume idle", "Production  >  Factories" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Upgrade", "", "Production  >  Factories" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "Production  >  Factories" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "Production  >  Factories" },
