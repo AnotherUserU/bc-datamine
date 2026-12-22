@@ -1006,6 +1006,8 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_CITY", "BCCity", "blueprint", "main", "Activity", "", "City  >  Blueprint" },
   { "BC_TRADE", "BCTrade", "main", "ship", "Send all my ships to", "auto ship to kirim kapal pelabuhan player One click sets every trade agreement and keeps it that way, also after a rejoin. Players pay 30% more than the nations.", "Trade  >  Ship to" },
   { "BC_TRADE", "BCTrade", "main", "ship", "Your agreements", "", "Trade  >  Ship to" },
+  { "BC_TRADE", "BCTrade", "main", "buy", "Buy at any price", "semua harga any price berapa pun On: lowest and highest price are ignored", "Trade  >  Buy cheap" },
+  { "BC_TRADE", "BCTrade", "main", "buy", "Lowest price", "In percent. Cheaper listings are left alone", "Trade  >  Buy cheap" },
   { "BC_TRADE", "BCTrade", "main", "buy", "Limits", "", "Trade  >  Buy cheap" },
   { "BC_TRADE", "BCTrade", "main", "buy", "Spend at most", "", "Trade  >  Buy cheap" },
   { "BC_TRADE", "BCTrade", "main", "buy", "Bought goods are for your own buildings only, the game does not let you sell them again. You need a working port, and at most 5 deliveries run at once.", "", "Trade  >  Buy cheap" },

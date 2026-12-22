@@ -831,7 +831,7 @@ end)()
 local group = UI.group({ name = "BCTrade", title = "Trade", order = 66, x = 0.56, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_trade.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["trade.lua"] == true,
   sections = nil,
-  index = { main = { { "Send all my ships to", "auto ship to kirim kapal pelabuhan player One click sets every trade agreement and keeps it that way, also after a rejoin. Players pay 30% more than the nations.", "ship", "Ship to" }, { "Your agreements", "", "ship", "Ship to" }, { "Limits", "", "buy", "Buy cheap" }, { "Spend at most", "", "buy", "Buy cheap" }, { "Bought goods are for your own buildings only, the game does not let you sell them again. You need a working port, and at most 5 deliveries run at once.", "", "buy", "Buy cheap" }, { "On the way", "", "buy", "Buy cheap" }, { "Limits", "", "sell", "Sell" }, { "Keep in stock", "Units of every chosen item that are never sold", "sell", "Sell" } } } })
+  index = { main = { { "Send all my ships to", "auto ship to kirim kapal pelabuhan player One click sets every trade agreement and keeps it that way, also after a rejoin. Players pay 30% more than the nations.", "ship", "Ship to" }, { "Your agreements", "", "ship", "Ship to" }, { "Buy at any price", "semua harga any price berapa pun On: lowest and highest price are ignored", "buy", "Buy cheap" }, { "Lowest price", "In percent. Cheaper listings are left alone", "buy", "Buy cheap" }, { "Limits", "", "buy", "Buy cheap" }, { "Spend at most", "", "buy", "Buy cheap" }, { "Bought goods are for your own buildings only, the game does not let you sell them again. You need a working port, and at most 5 deliveries run at once.", "", "buy", "Buy cheap" }, { "On the way", "", "buy", "Buy cheap" }, { "Limits", "", "sell", "Sell" }, { "Keep in stock", "Units of every chosen item that are never sold", "sell", "Sell" } } } })
 function group.start.main()
 local UI = { at = group.ui("main") }
 -- Build and Conquer: TRADE. Ship to a player, buy cheap listings on the market, sell on the market. INTERNAL (Potassium).
@@ -854,12 +854,14 @@ local function current() return alive and G.BCTradePartRun == RUN_ID end
 
 local K = {
   FILE = "bc_trade_choice.json", LOG = "bc_trade_log.txt",
-  VIEW_GAP = 0.6,      -- the game allows 2 looks a second
-  ORDERS_EVERY = 10, STOCK_EVERY = 12, ANSWER = 40,
+  VIEW_GAP = 0.5,      -- the game allows 2 looks a second
+  RETRY = 2,           -- s before a listing is tried again when the market was only busy
+  ORDERS_EVERY = 10, STOCK_EVERY = 12, ANSWER = 40, BUY_ANSWER = 15,
   SELL_GAP = 2, SLOT_GAP = 1, SLOT_IDLE = 10,
 }
 -- choices (saved). ship: nil = leave it alone, 0 = computer nations, "near" = nearest player, number = that player
-local C = { ship = nil, shipName = "", buy = {}, sell = {}, budget = 1000000, keep = 500, selling = false }
+-- buy[good] = highest percent; low = lowest percent; any = every price is fine, both are ignored
+local C = { ship = nil, shipName = "", buy = {}, sell = {}, any = false, low = 60, budget = 1000000, keep = 500, selling = false }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.FILE))
   if d.ship == "near" or type(d.ship) == "number" then C.ship, C.shipName = d.ship, tostring(d.shipName or "") end
@@ -867,7 +869,8 @@ pcall(function()
     for id, p in pairs(type(d[k]) == "table" and d[k] or {}) do if tonumber(p) then C[k][id] = math.clamp(math.floor(p), 60, 150) end end
   end
   C.budget, C.keep = math.max(tonumber(d.budget) or C.budget, 0), math.max(tonumber(d.keep) or C.keep, 0)
-  C.selling = d.selling == true
+  C.selling, C.any = d.selling == true, d.any == true
+  C.low = math.clamp(math.floor(tonumber(d.low) or 60), 60, 150)
 end)
 -- S: written by the workers, read by the panel. V: written by clicks and the panel
 local S = { goods = {}, players = nil, slots = {}, routes = 0, orders = nil, spent = 0, bought = 0, listed = 0, msg = "", shipMsg = "", threats = {} }
@@ -951,13 +954,16 @@ do
   -- one page for buying and one for selling: chosen items with their price on top, all other items below
   local function items(page, kind, words)
     local a = page:section(words.chosen, { when = function() return next(C[kind]) ~= nil end, help = words.help })
+    if words.extra then words.extra(a) end
     a:list({ items = function()
       local rows = {}
       for _, g in ipairs(S.goods) do
         local at = C[kind][g.id]
         if at then
           local function step(d) return function() C[kind][g.id] = math.clamp(at + d, S.max.low, S.max.high) save() end end
-          rows[#rows + 1] = { title = g.name, check = true, click = function() C[kind][g.id] = nil save() end, sub = words.row(g), side = at .. "%",
+          local free = kind == "buy" and C.any   -- any price: nothing to set
+          rows[#rows + 1] = free and { title = g.name, check = true, click = function() C[kind][g.id] = nil save() end, sub = words.row(g), side = "Any price" }
+            or { title = g.name, check = true, click = function() C[kind][g.id] = nil save() end, sub = words.row(g), side = (kind == "buy" and "max " or "") .. at .. "%",
             button = "+", buttonKind = at >= S.max.high and "off" or "plain", onButton = step(5), button2 = "-", button2Kind = at <= S.max.low and "off" or "plain", onButton2 = step(-5) }
         end
       end
@@ -982,7 +988,15 @@ do
 
   -- buy cheap
   p = win.page("buy")
-  local BUY = { chosen = "Buy when the price is at most", help = "100% is today's normal price, 60% is the lowest a seller can ask.", pick = "Choose what to buy", find = "market snipe beli murah",
+  local BUY = { chosen = "What to buy", help = function() return C.any and "Every listing is bought, the cheapest first." or "100% is today's normal price. Sellers can ask 60% to 150%." end,
+    extra = function(a)
+      a:toggle({ label = "Buy at any price", find = "semua harga any price berapa pun", help = "On: lowest and highest price are ignored", get = function() return C.any end, click = function() C.any = not C.any save() end })
+      a:field({ label = "Lowest price", help = "In percent. Cheaper listings are left alone", width = 70, when = function() return not C.any end, get = function() return C.low end, set = function(t)
+        local n = tonumber((t:gsub("%%", "")))
+        if n then C.low = math.clamp(math.floor(n), 60, 150) save() end
+        return C.low
+      end })
+    end, pick = "Choose what to buy", find = "market snipe beli murah",
     row = cheapest, first = function(g) return g.low ~= nil end }
   items(p, "buy", BUY)
   s = p:section("Limits", { when = function() return next((C[win.tab] or {})) ~= nil end })
@@ -1109,6 +1123,7 @@ task.spawn(function()
   local view, act, state = remote("MarketRemotes", "View"), remote("MarketRemotes", "Do"), remote("MarketRemotes", "State")
   if not (view and act and state) then S.msg = "This server has no market" return end
   local inv = RS:WaitForChild("ResourceInventoryRemotes", 30):WaitForChild("GetInventory", 10)
+  local firstSeen = {}   -- listing id -> when it was first seen here, to log how fast it was bought
   local byId, pending, skip, viewAt, ordersAt, stockAt, sellAt = {}, nil, {}, 0, -1e9, -1e9, 0
   local function today() return M.Day(workspace:GetServerTimeNow()) end
   for _, g in ipairs(M.Goods) do
@@ -1117,28 +1132,39 @@ task.spawn(function()
     S.goods[#S.goods + 1] = row
   end
   S.max = { buys = M.MaxPurchases, sells = M.MaxListings, low = M.PriceLow, high = M.PriceHigh }
+  -- the game takes 4 market orders at once, then 1 a second; more are dropped without an answer
+  local tokens, tokenAt = 4, os.clock()
+  local function send(...)
+    tokens -= 1
+    pcall(act.FireServer, act, ...)
+  end
+  local function maySend()
+    tokens, tokenAt = math.min(tokens + (os.clock() - tokenAt) * 0.95, 4), os.clock()
+    return tokens >= 1
+  end
   local function percentOf(g, r) return math.floor(r.p / r.q / g.unit * 100 + 0.5) end
   local function open(kind) return S.orders and S.orders[kind] or {} end
   local function tryBuy(g)   -- called the moment the listings arrive: the cheapest one at or under the limit
     local limit = V.buying and C.buy[g.id]
-    if not limit or pending or not S.orders or #open("purchases") >= M.MaxPurchases then return end
+    if not limit or pending or not g.rows or not S.orders or not maySend() or #open("purchases") >= M.MaxPurchases then return end
     local best, bestAt
     for _, r in ipairs(g.rows) do
       local at = percentOf(g, r)
-      if not r.own and not skip[r.id] and at <= limit and r.p <= C.budget - S.spent and r.e > workspace:GetServerTimeNow() + M.LastCall
+      if not r.own and (skip[r.id] or 0) <= os.clock() and (C.any or at <= limit and at >= C.low) and r.p <= C.budget - S.spent and r.e > workspace:GetServerTimeNow() + M.LastCall
         and (not best or at < bestAt or at == bestAt and r.q > best.q) then best, bestAt = r, at end
     end
     if not best then return end
-    pending = { kind = "buy", id = best.id, price = best.p, at = os.clock(), text = ("%s %s for $%s (%d%%)"):format(commas(best.q), g.name, commas(best.p), bestAt) }
+    pending = { kind = "buy", id = best.id, price = best.p, at = os.clock(), seen = firstSeen[best.id], text = ("%s %s for $%s (%d%%)"):format(commas(best.q), g.name, commas(best.p), bestAt) }
     S.msg = "Buying " .. pending.text
-    pcall(act.FireServer, act, "buy", best.id, best.p)
+    send("buy", best.id, best.p)
   end
   listen(state, function(d)
     if d.kind == "goods" and byId[d.good] then
       local g, now, low = byId[d.good], workspace:GetServerTimeNow(), nil
       g.unit = M.UnitPrice(g.good, today())
-      g.rows, g.seen = type(d.rows) == "table" and d.rows or {}, true
+      g.rows, g.seen, g.at = type(d.rows) == "table" and d.rows or {}, true, os.clock()
       for _, r in ipairs(g.rows) do
+        firstSeen[r.id] = firstSeen[r.id] or os.clock()
         if not r.own and r.e > now + M.LastCall then local at = percentOf(g, r) low = math.min(low or at, at) end
       end
       g.low = low
@@ -1150,13 +1176,24 @@ task.spawn(function()
         pending, stockAt = nil, -1e9
         if d.ok then
           if p.kind == "buy" then S.spent, S.bought = S.spent + p.price, S.bought + 1 elseif p.kind == "list" then S.listed += 1 end
+          if p.kind == "buy" then log(("speed: asked %.2f s after it showed up, answer after %.2f s"):format(p.at - (p.seen or p.at), os.clock() - p.at)) end
           S.msg = (p.kind == "buy" and "Bought " or p.kind == "list" and "Listed " or "Taken back: ") .. p.text
         else
-          skip[p.id] = true
+          local why = tostring(d.text):lower()   -- "busy", "saving": the listing is still there, try it again soon
+          local soon = why:find("busy", 1, true) or why:find("saving", 1, true) or why:find("again", 1, true) or why:find("moment", 1, true)
+          skip[p.id] = soon and os.clock() + K.RETRY or math.huge
           S.msg = tostring(d.text or "The market refused") .. ": " .. p.text
           if p.kind == "list" then sellAt = os.clock() + 20 end
         end
         log(S.msg)
+        if p.kind == "buy" then   -- the next one at once, from the listings already here
+          for _, g in ipairs(S.goods) do
+            if g.rows then
+              for i = #g.rows, 1, -1 do if d.ok and g.rows[i].id == p.id then table.remove(g.rows, i) end end
+              tryBuy(g)
+            end
+          end
+        end
       end
     end
   end)
@@ -1176,7 +1213,7 @@ task.spawn(function()
             pending = { kind = "list", id = "list" .. g.id, at = os.clock(), text = ("%s %s at %d%% for $%s"):format(commas(units), g.name, percent, commas(price)) }
             g.have -= units
             S.msg = "Listing " .. pending.text
-            pcall(act.FireServer, act, "list", g.id, units, percent, price)
+            send("list", g.id, units, percent, price)
             return
           end
         end
@@ -1187,13 +1224,13 @@ task.spawn(function()
   while current() do
     local now = os.clock()
     local open_ = V.shown and V.tab ~= "ship"
-    if pending and now - pending.at > K.ANSWER then
-      skip[pending.id] = true
+    if pending and now - pending.at > (pending.kind == "buy" and K.BUY_ANSWER or K.ANSWER) then
+      skip[pending.id] = math.huge
       S.msg = "No answer from the market: " .. pending.text
       pending = nil
     end
     if V.buying or C.selling or open_ then
-      if now - ordersAt > K.ORDERS_EVERY then ordersAt = now pcall(view.FireServer, view, "orders", nil)
+      if now - ordersAt > (V.buying and S.orders and K.ORDERS_EVERY * 3 or K.ORDERS_EVERY) then ordersAt = now pcall(view.FireServer, view, "orders", nil)
       elseif now - viewAt >= K.VIEW_GAP then   -- while buying only the chosen goods are looked at, so each comes round faster
         local list = {}
         for _, g in ipairs(S.goods) do if not V.buying or C.buy[g.id] then list[#list + 1] = g end end
@@ -1209,15 +1246,16 @@ task.spawn(function()
           if ok and type(t) == "table" then for _, g in ipairs(S.goods) do g.have = tonumber(t[g.resource .. "ForSale"]) or 0 end end
         end)
       end
-      if V.withdraw and not pending then
+      if V.buying and not pending then for _, g in ipairs(S.goods) do if g.rows and now - (g.at or 0) < 3 then tryBuy(g) end end end
+      if V.withdraw and not pending and maySend() then
         local id = V.withdraw
         V.withdraw = nil
         pending = { kind = "withdraw", id = id, at = now, text = "listing" }
-        pcall(act.FireServer, act, "withdraw", id)
-      elseif C.selling and not pending and now - sellAt > K.SELL_GAP then sellAt = now trySell() end
+        send("withdraw", id)
+      elseif C.selling and not pending and maySend() and now - sellAt > K.SELL_GAP then sellAt = now trySell() end
       if V.buying and S.spent >= C.budget then V.buying, S.msg = false, "The budget is spent, buying stopped" end
     end
-    task.wait(0.1)
+    task.wait(V.buying and 0.03 or 0.1)
   end
 end)
 
