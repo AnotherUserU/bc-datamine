@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
   sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" } },
-  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "One line is one wave, fired from top to bottom.", "plan", "Plan" }, { "Waves", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between waves", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Start again from the first wave until you stop", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Players", "Untick the players you do not want to see.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } } } })
+  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Players", "Untick the players you do not want to see.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -983,7 +983,7 @@ local K = {
   DEFAULT_GAP = 3,         -- detik antar-gelombang
   KEY_FIRE = Enum.KeyCode.PageDown,      -- SERANG / BERHENTI
   KEY_NEXT_ENEMY = Enum.KeyCode.PageUp,  -- musuh berikutnya di daftar (langsung dimuat)
-  FOCUS_WAVES = 2,         -- "focus": the first waves of the plan only shoot at the chosen kind, again and again
+  FOCUS_WAVES = 2,         -- "focus": the first waves (1 wave = the whole plan once) only shoot at the chosen kind, again and again
   REBUILD_LEFT = 15,       -- a destroyed one is a target again when its rebuild needs at most this many seconds
   MARK_MAX = 3,            -- rudal maks per bangunan kalau tombol MAKS/BANGUNAN ON
   ICBM_HITS = 3,           -- rudal pertama ke tiap silo ICBM musuh sebelum sasaran lain
@@ -1358,7 +1358,7 @@ local function waitReady(index, wave, used)
       note(("G%d: tunggu reload %.0f dtk habis, tembak %d/%d yang siap"):format(index, limit, ready, need))
       return
     end
-    st.status = ("Wave %d waits for reload: %d/%d ready (%.0f s at most)"):format(index, ready, need, left)
+    st.status = ("Line %d waits for reload: %d/%d ready (%.0f s at most)"):format(index, ready, need, left)
     enemyGone()
     task.wait(0.25)
   end
@@ -1482,6 +1482,15 @@ function st.ofKind(t, mode)   -- does this target belong to the chosen filter?
   if mode == "aa" then return t.rank <= 2 elseif mode == "misil" then return t.rank == 3 end
   return mode == "gudang" and K.DEPOT[t.model:GetAttribute("RoadTemplateName")] == true
 end
+local portCache = {}
+function st.isAirport(t)   -- civil airport, military airfield, helipad
+  local name = tostring(t.model:GetAttribute("RoadTemplateName"))
+  if portCache[name] == nil then
+    local item = catalogItem(name)
+    portCache[name] = name == "Helipad" or item ~= nil and (item.subcategory == "Airport" or item.subcategory == "Airfield")
+  end
+  return portCache[name]
+end
 local function enemyTargets(uid, ruins)   -- ruins: also give what is destroyed now
   local list = {}
   for _, b in ipairs(Placed:GetChildren()) do
@@ -1582,27 +1591,27 @@ local function makeAim(wave)
       for _, t in ipairs(list) do if t.model:GetAttribute("RoadTemplateName") == "MissileSilo" then silos[#silos + 1] = t end end
       if #silos > 0 then phase = ("ICBM dulu (%d silo x%d) | "):format(#silos, K.ICBM_HITS) .. phase end
       phase = phase .. (" | tanda ke-%d%s"):format(st.pass, maxPass < math.huge and ("/" .. maxPass) or "")
-      -- focus: waves 1-2 shoot the chosen kind only, round and round; what is nearly rebuilt counts as standing (the missile
-      -- lands after that). From wave 3 on a building that comes back is hit first (at most MARK_MAX per rebuild), then one by one.
+      -- focus (one wave = the whole plan once): waves 1-2 shoot the chosen kind only, round and round. What is nearly rebuilt
+      -- counts as standing (the missile lands after that). None left, and from wave 3 on: airport, air defence, launchers and
+      -- most expensive in turn, one missile per building.
       local focus, turnF = {}, 0
-      if st.focus and st.FOCUS[mode] then
-        for _, t in ipairs(all) do if st.ofKind(t, mode) then focus[#focus + 1] = t end end
-        byCost(focus)
-        if wave and wave <= K.FOCUS_WAVES then phase = ("FOKUS %d | "):format(#focus) .. phase end
+      if st.focus and st.FOCUS[mode] and wave then
+        local port = {}
+        for _, t in ipairs(list) do if st.isAirport(t) then port[#port + 1] = t end end
+        slots = { byCost(port), ad, la, byCost(table.clone(list)) }
+        phase = ("CAMPUR airport %d, AA %d, misil %d, termahal"):format(#port, #ad, #la)
+        if wave <= K.FOCUS_WAVES then
+          for _, t in ipairs(all) do if st.ofKind(t, mode) then focus[#focus + 1] = t end end
+          byCost(focus)
+          phase = ("wave %d FOKUS %s %d, lalu "):format(wave, mode, #focus) .. phase
+        end
       end
-      st.backHits = st.backHits or setmetatable({}, { __mode = "k" })
       local function focused()
-        local spam = wave ~= nil and wave <= K.FOCUS_WAVES
         for _ = 1, #focus do
           turnF = turnF % #focus + 1
           local t = focus[turnF]
           local left = st.rebuiltIn(t.model)
-          if left and left <= K.REBUILD_LEFT then
-            local ready = math.floor(workspace:GetServerTimeNow() + left + 0.5)
-            local b = st.backHits[t.model]
-            if not b or math.abs(b.ready - ready) > 5 then b = { ready = ready, n = 0 } st.backHits[t.model], st.hits[t.model] = b, nil end
-            if spam or b.n < K.MARK_MAX then b.n = b.n + 1 return t.pos end
-          elseif spam and st.standing(t.model) then return t.pos end
+          if st.standing(t.model) or left and left <= K.REBUILD_LEFT then return t.pos end
         end
       end
       return function()
@@ -2204,7 +2213,7 @@ local function precheck(waves)
 end
 
 local function runPlan(waves, gap)
-  local round = 0
+  local round, done = 0, 0               -- done: whole waves that really fired something
   st.stopReason = nil
   flog(("=== SERANG %s, %d baris: %s"):format(tostring(st.enemyName or st.enemyUid or "titik peta"), #waves,
     table.concat((function() local t = {} for _, w in ipairs(waves) do t[#t + 1] = w.text end return t end)(), " / ")))
@@ -2217,11 +2226,11 @@ local function runPlan(waves, gap)
     for i, wave in ipairs(waves) do
       enemyGone()
       if not (current() and running) then break end
-      st.status = ("Round %d, wave %d/%d: %s"):format(round, i, #waves, wave.text)
+      st.status = ("Wave %d, line %d/%d: %s"):format(done + 1, i, #waves, wave.text)
       waitReady(i, wave, used)
       if not (current() and running) then break end
       st.waveNo = i
-      local aim, _, phase = makeAim(i)   -- daftar sasaran disegarkan tiap gelombang (bangunan hancur dilewati)
+      local aim, _, phase = makeAim(done + 1)   -- daftar sasaran disegarkan tiap gelombang (bangunan hancur dilewati)
       if phase then note(("G%d sasaran: %s"):format(i, phase)) end
       local sent
       sent, carry = fireWave(i, wave, aim, used, carry, i == #waves)
@@ -2234,8 +2243,9 @@ local function runPlan(waves, gap)
       if sent > 0 and (i < #waves or st.loop) then task.wait(gap) end
     end
     if current() and running then fired = fired + fireTail() end   -- tanpa baris hyper / gagal sesudahnya
+    if fired > 0 then done = done + 1 end
     if st.loop and fired == 0 and current() and running then
-      st.status = ("Round %d: everything is reloading, %d s..."):format(round, K.IDLE_WAIT)
+      st.status = ("Wave %d: everything is reloading, %d s..."):format(done + 1, K.IDLE_WAIT)
       task.wait(K.IDLE_WAIT)
     end
   until not (st.loop and current() and running)
@@ -3284,7 +3294,7 @@ do
   s:choice({ options = opts, cols = 2, get = function() return st.aimMode or "auto" end, pick = function(k) st.aimMode, st.aimDirty = k, true end,
     help = function() for _, a in ipairs(AIM) do if a[1] == (st.aimMode or "auto") then return a[3] end end end })
   s:toggle({ label = "Focus the first 2 waves", find = "spam fokus warehouse gudang", when = function() return st.FOCUS[st.aimMode or "auto"] == true end,
-    help = "Waves 1 and 2 keep hitting only these. From wave 3 on, one missile per building",
+    help = "A wave is the whole plan once. Waves 1 and 2 hit only these, then all kinds in turn",
     get = function() return st.focus end, click = function() st.focus = not st.focus pcall(writefile, "bc_attack_focus.txt", st.focus and "1" or "0") end })
   s:action({ label = "Hit one spot instead", help = function() return st.picking and "Click the map or the world now" or "Aim everything at a point you click" end,
     text = function() return st.picking and "Cancel" or "Pick spot" end, click = function()
@@ -3295,16 +3305,16 @@ do
   p:section("Activity", { when = function() return #st.log > 0 end }):note({ code = true, color = "soft", text = function() return table.concat(st.log, "\n") end, max = 220 })
 
   p = win.page("plan")
-  s = p:section("Attack plan", { help = "One line is one wave, fired from top to bottom." })
-  s:field({ label = "Waves", lines = 9, get = function() return st.planText end, set = function(t) st.planText = t pcall(writefile, K.PLAN_FILE, t) end,
+  s = p:section("Attack plan", { help = "All lines from top to bottom are one wave." })
+  s:field({ label = "Lines", lines = 9, get = function() return st.planText end, set = function(t) st.planText = t pcall(writefile, K.PLAN_FILE, t) end,
     help = "Example: 99 shahed136   or   semua mrbm + semua srbm" })
   s:note({ size = 13, color = "meta", text = "Words you can use: shahed136, shahed236, karrar, srbm, mrbm, heavymrbm, glcm, cluster, hyper, icbm. \"semua\" = all of them, \"sisa\" = what was left over from the line before." })
   s = p:section("Timing")
-  s:field({ label = "Pause between waves", help = "In seconds", width = 80, get = function() return st.gapText end, set = function(t)
+  s:field({ label = "Pause between lines", help = "In seconds", width = 80, get = function() return st.gapText end, set = function(t)
     if not tonumber(t) then return st.gapText end
     st.gapText = t
   end })
-  s:toggle({ label = "Repeat the plan", help = "Start again from the first wave until you stop", get = function() return st.loop end, click = function() st.loop = not st.loop end })
+  s:toggle({ label = "Repeat the plan", help = "Wave after wave until you stop. Off: only one wave", get = function() return st.loop end, click = function() st.loop = not st.loop end })
   s:toggle({ label = "Spread the hits", help = ("At most %d missiles per building, then the next one"):format(K.MARK_MAX), get = function() return st.markOn end, click = function() st.markOn = not st.markOn end })
 
   p = win.page("auto")
