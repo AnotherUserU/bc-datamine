@@ -877,6 +877,66 @@ local lp = Players.LocalPlayer
 local MissileRemotes = RS:WaitForChild("MissileRemotes")
 local Volley = MissileRemotes:WaitForChild("LaunchMissileVolley")
 local Placed = workspace:WaitForChild("PlacedRoads")
+local Mine = (function()   -- your own buildings: one list for all BC windows (G.BC_MINE). The server has 30,000 buildings; reading them all
+  -- again and again was the main reason for lag. Read once, then kept up to date by events; read again every 30 minutes.
+  local env = (getgenv and getgenv()) or _G
+  local R = env.BC_MINE
+  if type(R) == "table" and R.v == 1 then return R end
+  R = { v = 1, of = {}, by = {}, lists = {}, count = 0, ready = false }
+  env.BC_MINE = R
+  local me = game:GetService("Players").LocalPlayer.UserId
+  local fresh = {}
+  local function add(m)   -- false = the game has not told whose it is yet
+    if R.of[m] then return true end
+    local owner = m:GetAttribute("PlacementOwnerUserId")
+    if owner ~= me then return owner ~= nil end
+    local t = m:GetAttribute("RoadTemplateName") or ""
+    R.by[t] = R.by[t] or {}
+    R.by[t][m], R.of[m], R.count = true, t, R.count + 1
+    R.lists[t], R.all = nil, nil
+    return true
+  end
+  local function drop(m)
+    local t = R.of[m]
+    if not t then return end
+    R.by[t][m], R.of[m], R.count = nil, nil, R.count - 1
+    R.lists[t], R.all = nil, nil
+  end
+  function R.list(t)   -- your buildings of one template, or all of them
+    local list = t and R.lists[t] or not t and R.all
+    if list then return list end
+    list = {}
+    for m in pairs(t and (R.by[t] or {}) or R.of) do list[#list + 1] = m end
+    if t then R.lists[t] = list else R.all = list end
+    return list
+  end
+  task.spawn(function()
+    local placed = workspace:WaitForChild("PlacedRoads", 60)
+    if not placed then return end
+    placed.ChildAdded:Connect(function(m) fresh[#fresh + 1] = { m, os.clock(), 0 } end)
+    placed.ChildRemoved:Connect(drop)
+    local fullAt = -math.huge
+    while env.BC_MINE == R do
+      if os.clock() - fullAt > 1800 then
+        fullAt = os.clock()
+        for i, m in ipairs(placed:GetChildren()) do
+          add(m)
+          if i % 1000 == 0 then task.wait() end   -- spread over many frames
+        end
+        for m in pairs(table.clone(R.of)) do if not m.Parent then drop(m) end end
+        R.ready = true
+      end
+      local now, todo, keep = os.clock(), fresh, {}
+      fresh = keep
+      for _, e in ipairs(todo) do
+        if now - e[2] < 1 then keep[#keep + 1] = e   -- attributes need a moment
+        elseif e[1].Parent and not add(e[1]) and e[3] < 3 then keep[#keep + 1] = { e[1], now + 2, e[3] + 1 } end
+      end
+      task.wait(0.5)
+    end
+  end)
+  return R
+end)()
 
 local K = {
   PLAN_FILE = "bc_attack_plan.txt",
@@ -1192,10 +1252,10 @@ local function isMyLauncher(l)
   return l:IsA("Model") and l:GetAttribute("PlacementOwnerUserId") == lp.UserId and LAUNCHABLE[l:GetAttribute("RoadTemplateName")] == true
 end
 local function myLaunchers()
-  if os.clock() - myLaunchAt > 20 then
+  if os.clock() - myLaunchAt > 5 then
     myLaunchAt = os.clock()
     local list = {}
-    for _, l in ipairs(Placed:GetChildren()) do if isMyLauncher(l) then list[l] = true end end
+    for t in pairs(LAUNCHABLE) do for _, l in ipairs(Mine.list(t)) do if l:IsA("Model") then list[l] = true end end end
     myLaunch = list
   end
   return myLaunch
@@ -2118,13 +2178,20 @@ end
 -- Sama dengan tombol Rebuild di game (BuildingRepairRemotes.RepairBuilding). Biaya ditanggung seperti biasa;
 -- kalau uang kurang, server menolak dan alasannya tampil di panel.
 local repairAsked = {}
+function st.fighting()   -- at war, or shot at in the last minutes; servers without the war rules always count
+  local now = os.clock()
+  local hot = not st.warsMode() or lp:GetAttribute("CombatLogWarning") == true or tostring(lp:GetAttribute("WarEnemyUserIds") or "") ~= ""
+  for _, w in ipairs(st.wars or {}) do hot = hot or w.state == "Active" end
+  if hot then st.foughtAt = now end
+  return st.foughtAt ~= nil and now - st.foughtAt < 180   -- three more minutes for what was hit last
+end
 local function autoRepairOnce()
   local remotes = RS:FindFirstChild("BuildingRepairRemotes")
   -- RepairAll = tombol "Repair All" game: semua bangunan sendiri yang hancur sekaligus (biaya seperti biasa)
   local all = remotes and remotes:FindFirstChild("RepairAll")
   if all then
     local broken = 0
-    for _, b in ipairs(Placed:GetChildren()) do
+    for _, b in ipairs(Mine.list()) do
       if b:GetAttribute("PlacementOwnerUserId") == lp.UserId and b:GetAttribute("Destroyed") == true and b:GetAttribute("UnderRepair") ~= true then
         broken = broken + 1
       end
@@ -2137,7 +2204,7 @@ local function autoRepairOnce()
   local repair = remotes and remotes:FindFirstChild("RepairBuilding")
   if not repair then return end
   local now, asked = os.clock(), 0
-  for _, b in ipairs(Placed:GetChildren()) do
+  for _, b in ipairs(Mine.list()) do
     local t = b:IsA("Model") and b:GetAttribute("RoadTemplateName")
     if t and (LAUNCHER_TEMPLATES[t] or AD_TEMPLATES[t]) and b:GetAttribute("PlacementOwnerUserId") == lp.UserId
       and b:GetAttribute("Destroyed") == true and b:GetAttribute("UnderRepair") ~= true
@@ -2159,7 +2226,7 @@ do
 end
 task.spawn(function()
   while current() do
-    if st.repair then pcall(autoRepairOnce) end
+    if st.repair and st.fighting() then pcall(autoRepairOnce) end
     task.wait(K.REPAIR_EVERY)
   end
 end)
@@ -2546,7 +2613,9 @@ G.BC_STRIKE = strike
 -- See the middle from anywhere: when the missile camera goes far away the game tells the server where it looks
 -- (RemoteViewFocus) and the server sends the units there. This sends the same message without moving the camera, one
 -- spot after the other. Switch: G.BC_MIDVIEW (also on the Map & ESP page).
-K.VIEW_HOLD = 3
+K.VIEW_HOLD, K.VIEW_REST = 3, 120
+-- While you aim, attack or capture it goes round without a break. Otherwise one round, then a rest: loading far land costs FPS.
+function st.viewBusy() return st.unitsShown or running or G.BC_CAPTURING or G.BC_LOOK ~= nil end
 local function cameraAway()   -- the game is sending its own focus now, keep out of its way
   local cam, root = workspace.CurrentCamera, lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
   return cam ~= nil and root ~= nil and Vector2.new(cam.CFrame.Position.X - root.Position.X, cam.CFrame.Position.Z - root.Position.Z).Magnitude > 500
@@ -2566,6 +2635,12 @@ task.spawn(function()
       if spot == #K.MID_SPOTS and not look then
         flog(("LIHAT TENGAH: satu putaran selesai, paling banyak %d unit musuh, sekarang %d"):format(best, #st.units))
         best = 0
+        if not st.viewBusy() and not cameraAway() then   -- the missile camera keeps its own focus
+          pcall(remote.FireServer, remote, nil)
+          holding = false
+          local rest = os.clock()
+          while current() and G.BC_MIDVIEW and not st.viewBusy() and os.clock() - rest < K.VIEW_REST do task.wait(0.5) end
+        end
       end
     else
       if holding and not cameraAway() then pcall(remote.FireServer, remote, nil) end
@@ -2859,11 +2934,9 @@ local function countWeapons()
   if os.clock() - weaponCountAt < 3 then return weaponCount end
   weaponCountAt = os.clock()
   local c = {}
-  for _, l in ipairs(Placed:GetChildren()) do
-    if l:GetAttribute("PlacementOwnerUserId") == lp.UserId then
-      local key = KEY_OF[l:GetAttribute("RoadTemplateName") or ""]
-      if key then c[key] = (c[key] or 0) + 1 end
-    end
+  for t, key in pairs(KEY_OF) do
+    local n = #Mine.list(t)
+    if n > 0 then c[key] = (c[key] or 0) + n end
   end
   local ships = workspace:FindFirstChild("Ships")
   for _, ship in ipairs(ships and ships:GetChildren() or {}) do
@@ -3162,7 +3235,7 @@ do
   s = p:section("Defence")
   s:toggle({ label = "Strike back", help = function() return st.replyUid and "Answering an attack now" or "Attack the first player who fires at you, with your plan" end,
     get = function() return st.autoReply end, click = function() st.autoReply = not st.autoReply st.replyUid, st.replyPending = nil, nil end })
-  s:toggle({ label = "Repair buildings", help = function() return st.repairMsg ~= "" and st.repairMsg or "Repairs everything that was hit, every 10 seconds" end,
+  s:toggle({ label = "Repair buildings", help = function() return st.repairMsg ~= "" and st.repairMsg or "During a war: repairs everything that was hit, every 10 seconds" end,
     get = function() return st.repair end, click = function() st.repair = not st.repair end })
   s:toggle({ label = "Sink enemy ships", help = "Fires anti-ship missiles at ships in range", get = function() return st.antiShip end,
     click = function() st.antiShip, st.shipDirty = not st.antiShip, true end })
@@ -3675,10 +3748,70 @@ local function heliOrder(action, h, target)
 end
 
 -- ===== helipads =====
+local Mine = (function()   -- your own buildings: one list for all BC windows (G.BC_MINE). The server has 30,000 buildings; reading them all
+  -- again and again was the main reason for lag. Read once, then kept up to date by events; read again every 30 minutes.
+  local env = (getgenv and getgenv()) or _G
+  local R = env.BC_MINE
+  if type(R) == "table" and R.v == 1 then return R end
+  R = { v = 1, of = {}, by = {}, lists = {}, count = 0, ready = false }
+  env.BC_MINE = R
+  local me = game:GetService("Players").LocalPlayer.UserId
+  local fresh = {}
+  local function add(m)   -- false = the game has not told whose it is yet
+    if R.of[m] then return true end
+    local owner = m:GetAttribute("PlacementOwnerUserId")
+    if owner ~= me then return owner ~= nil end
+    local t = m:GetAttribute("RoadTemplateName") or ""
+    R.by[t] = R.by[t] or {}
+    R.by[t][m], R.of[m], R.count = true, t, R.count + 1
+    R.lists[t], R.all = nil, nil
+    return true
+  end
+  local function drop(m)
+    local t = R.of[m]
+    if not t then return end
+    R.by[t][m], R.of[m], R.count = nil, nil, R.count - 1
+    R.lists[t], R.all = nil, nil
+  end
+  function R.list(t)   -- your buildings of one template, or all of them
+    local list = t and R.lists[t] or not t and R.all
+    if list then return list end
+    list = {}
+    for m in pairs(t and (R.by[t] or {}) or R.of) do list[#list + 1] = m end
+    if t then R.lists[t] = list else R.all = list end
+    return list
+  end
+  task.spawn(function()
+    local placed = workspace:WaitForChild("PlacedRoads", 60)
+    if not placed then return end
+    placed.ChildAdded:Connect(function(m) fresh[#fresh + 1] = { m, os.clock(), 0 } end)
+    placed.ChildRemoved:Connect(drop)
+    local fullAt = -math.huge
+    while env.BC_MINE == R do
+      if os.clock() - fullAt > 1800 then
+        fullAt = os.clock()
+        for i, m in ipairs(placed:GetChildren()) do
+          add(m)
+          if i % 1000 == 0 then task.wait() end   -- spread over many frames
+        end
+        for m in pairs(table.clone(R.of)) do if not m.Parent then drop(m) end end
+        R.ready = true
+      end
+      local now, todo, keep = os.clock(), fresh, {}
+      fresh = keep
+      for _, e in ipairs(todo) do
+        if now - e[2] < 1 then keep[#keep + 1] = e   -- attributes need a moment
+        elseif e[1].Parent and not add(e[1]) and e[3] < 3 then keep[#keep + 1] = { e[1], now + 2, e[3] + 1 } end
+      end
+      task.wait(0.5)
+    end
+  end)
+  return R
+end)()
 local function helipads()
-  local list, folder = {}, workspace:FindFirstChild("PlacedRoads")
-  for _, m in ipairs(folder and folder:GetChildren() or {}) do
-    if attr(m, "RoadTemplateName") == "Helipad" and attr(m, "PlacementOwnerUserId") == lp.UserId and attr(m, "Destroyed") ~= true then
+  local list = {}
+  for _, m in ipairs(Mine.list("Helipad")) do
+    if attr(m, "Destroyed") ~= true then
       local p = posOf(m)
       if p then list[#list + 1] = { model = m, pos = p, key = ("%d,%d"):format(math.floor(p.X + 0.5), math.floor(p.Z + 0.5)) } end
     end
@@ -4095,11 +4228,9 @@ end
 local FACTORIES = { LargeMilitaryFactory = true, MilitaryFactory = true }
 local orderedAt, orderId = {}, 1879048192
 local function own(template)   -- own finished buildings of a kind
-  local list, folder = {}, workspace:FindFirstChild("PlacedRoads")
-  for _, m in ipairs(folder and folder:GetChildren() or {}) do
-    local t = attr(m, "RoadTemplateName")
-    if (t == template or (template == nil and FACTORIES[t])) and attr(m, "PlacementOwnerUserId") == lp.UserId
-      and attr(m, "UnderConstruction") ~= true and attr(m, "Destroyed") ~= true then list[#list + 1] = m end
+  local list = {}
+  for t in pairs(template and { [template] = true } or FACTORIES) do
+    for _, m in ipairs(Mine.list(t)) do if attr(m, "UnderConstruction") ~= true and attr(m, "Destroyed") ~= true then list[#list + 1] = m end end
   end
   return list
 end
@@ -4323,6 +4454,7 @@ local function zoneStatus(z, squadsInside, pitsUsed)
   return "Not captured"
 end
 local function tick()
+  G.BC_CAPTURING = V.run   -- the attack section keeps the middle loaded while helis fly
   local started = V.run and not wasRun
   if V.run ~= wasRun then
     wasRun = V.run
@@ -4405,6 +4537,7 @@ task.spawn(function()
     if not ok then log("ERROR: " .. tostring(err)) S.line = "Error: " .. tostring(err) end
     task.wait(K.TICK)
   end
+  G.BC_CAPTURING = nil
   log("auto capture Osprey berhenti")
 end)
 
@@ -4643,6 +4776,19 @@ local function dropEntry(m)
   entries[m] = nil
 end
 
+local newOnes = {}   -- buildings that just appeared: only these are looked at, a full scan runs at the start, on Scan and every 30 minutes
+local function takeNew()
+  local now, todo, keep = os.clock(), newOnes, {}
+  newOnes = keep
+  for _, e in ipairs(todo) do
+    local m = e[1]
+    if now - e[2] < 1 then keep[#keep + 1] = e
+    elseif m.Parent and not entries[m] then
+      local x = buildingEntry(m)
+      if x then makeLabel(x) entries[m] = x elseif not firstPart(m) and e[3] < 3 then keep[#keep + 1] = { m, now + 2, e[3] + 1 } end
+    end
+  end
+end
 local function scan()
   local seen = {}
   local placed = workspace:FindFirstChild("PlacedRoads")
@@ -4764,7 +4910,7 @@ local function watchFolder(name)
   task.spawn(function()
     local f = workspace:WaitForChild(name, 30)
     if not f or not alive then return end
-    connect(f.ChildAdded, function() esp.dirty = true end)
+    connect(f.ChildAdded, function(m) if name == "PlacedRoads" then newOnes[#newOnes + 1] = { m, os.clock(), 0 } else esp.shipsDirty = true end end)
     connect(f.ChildRemoved, function(m) dropEntry(m) end)
     esp.dirty = true
   end)
@@ -5505,7 +5651,15 @@ task.spawn(function()
   local lastScan, lastStream = 0, os.clock()
   while running() do
     local now = os.clock()
-    if esp.dirty and now - lastScan >= K.RESCAN_DEBOUNCE then
+    if #newOnes > 0 and now - (esp.newAt or 0) >= 1 then esp.newAt = now pcall(takeNew) end
+    if esp.shipsDirty and now - (esp.shipAt or 0) >= 3 then   -- ships are few: all of them
+      esp.shipsDirty, esp.shipAt = false, now
+      local ships = workspace:FindFirstChild("Ships")
+      for _, m in ipairs(ships and ships:GetChildren() or {}) do
+        if not entries[m] and firstPart(m) then local e = shipEntry(m) if e then makeLabel(e) entries[m] = e end else esp.shipsDirty = esp.shipsDirty or not entries[m] end
+      end
+    end
+    if esp.dirty and now - lastScan >= K.RESCAN_DEBOUNCE or now - lastScan > 1800 then
       esp.dirty, lastScan = false, now
       local ok, err = pcall(scan)
       if not ok then esp.status = "Scan ERR: " .. tostring(err) end
@@ -5514,7 +5668,7 @@ task.spawn(function()
       lastStream = now
       task.spawn(function() streamAll() esp.dirty = true end)
     end
-    pcall(updateLabels)
+    if esp.show or esp.shownLabels then esp.shownLabels = esp.show pcall(updateLabels) end   -- one last time after switching off
     task.wait(K.ESP_EVERY)
   end
   stop()

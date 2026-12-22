@@ -21,7 +21,7 @@ local UI = (function()
   local UISvc = game:GetService("UserInputService")
   -- one look for every panel: neutral black, hairlines instead of cards, white for the main action and for what is on
   U.colors = { bg = rgb(17, 17, 17), panel = rgb(28, 28, 28), raised = rgb(46, 46, 46), line = rgb(42, 42, 42), edge = rgb(84, 84, 84),
-    text = rgb(245, 245, 245), soft = rgb(192, 192, 192), meta = rgb(150, 150, 150), mine = rgb(63, 192, 122), enemy = rgb(229, 96, 88), free = rgb(124, 124, 124),
+    text = rgb(245, 245, 245), soft = rgb(192, 192, 192), meta = rgb(150, 150, 150), mine = rgb(63, 192, 122), enemy = rgb(229, 96, 88), free = rgb(124, 124, 124), ally = rgb(88, 156, 240),
     bad = rgb(255, 138, 128), danger = rgb(255, 160, 152), dangerBg = rgb(62, 28, 27) }
   local function font(name, other)
     local ok, f = pcall(function() return Enum.Font[name] end)
@@ -883,6 +883,66 @@ local Http = game:GetService("HttpService")
 local UIS = game:GetService("UserInputService")
 local lp = Players.LocalPlayer
 local Placed = workspace:WaitForChild("PlacedRoads")
+local Mine = (function()   -- your own buildings: one list for all BC windows (G.BC_MINE). The server has 30,000 buildings; reading them all
+  -- again and again was the main reason for lag. Read once, then kept up to date by events; read again every 30 minutes.
+  local env = (getgenv and getgenv()) or _G
+  local R = env.BC_MINE
+  if type(R) == "table" and R.v == 1 then return R end
+  R = { v = 1, of = {}, by = {}, lists = {}, count = 0, ready = false }
+  env.BC_MINE = R
+  local me = game:GetService("Players").LocalPlayer.UserId
+  local fresh = {}
+  local function add(m)   -- false = the game has not told whose it is yet
+    if R.of[m] then return true end
+    local owner = m:GetAttribute("PlacementOwnerUserId")
+    if owner ~= me then return owner ~= nil end
+    local t = m:GetAttribute("RoadTemplateName") or ""
+    R.by[t] = R.by[t] or {}
+    R.by[t][m], R.of[m], R.count = true, t, R.count + 1
+    R.lists[t], R.all = nil, nil
+    return true
+  end
+  local function drop(m)
+    local t = R.of[m]
+    if not t then return end
+    R.by[t][m], R.of[m], R.count = nil, nil, R.count - 1
+    R.lists[t], R.all = nil, nil
+  end
+  function R.list(t)   -- your buildings of one template, or all of them
+    local list = t and R.lists[t] or not t and R.all
+    if list then return list end
+    list = {}
+    for m in pairs(t and (R.by[t] or {}) or R.of) do list[#list + 1] = m end
+    if t then R.lists[t] = list else R.all = list end
+    return list
+  end
+  task.spawn(function()
+    local placed = workspace:WaitForChild("PlacedRoads", 60)
+    if not placed then return end
+    placed.ChildAdded:Connect(function(m) fresh[#fresh + 1] = { m, os.clock(), 0 } end)
+    placed.ChildRemoved:Connect(drop)
+    local fullAt = -math.huge
+    while env.BC_MINE == R do
+      if os.clock() - fullAt > 1800 then
+        fullAt = os.clock()
+        for i, m in ipairs(placed:GetChildren()) do
+          add(m)
+          if i % 1000 == 0 then task.wait() end   -- spread over many frames
+        end
+        for m in pairs(table.clone(R.of)) do if not m.Parent then drop(m) end end
+        R.ready = true
+      end
+      local now, todo, keep = os.clock(), fresh, {}
+      fresh = keep
+      for _, e in ipairs(todo) do
+        if now - e[2] < 1 then keep[#keep + 1] = e   -- attributes need a moment
+        elseif e[1].Parent and not add(e[1]) and e[3] < 3 then keep[#keep + 1] = { e[1], now + 2, e[3] + 1 } end
+      end
+      task.wait(0.5)
+    end
+  end)
+  return R
+end)()
 local function need(parent, name)
   LOAD.step("mencari " .. name)
   return assert(parent:WaitForChild(name, 15), name .. " tidak ada di game (game di-update?)")
@@ -965,14 +1025,9 @@ end
 
 local E = { pending = {}, acked = {}, unsure = {}, refused = {}, nextId = 0 }
 function E.factories()
-  -- kota punya belasan ribu model: daftar pabrik cukup dibaca ulang tiap 3 detik
   if E.list and os.clock() - E.listAt < 3 then return E.list end
   local list = {}
-  for _, m in ipairs(Placed:GetChildren()) do
-    if K.FACTORIES[m:GetAttribute("RoadTemplateName")] and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
-      list[#list + 1] = m
-    end
-  end
+  for t in pairs(K.FACTORIES) do for _, m in ipairs(Mine.list(t)) do list[#list + 1] = m end end
   E.list, E.listAt = list, os.clock()
   return list
 end
@@ -1348,7 +1403,7 @@ local lp = game:GetService("Players").LocalPlayer
 local K = {
   SEND_GAP = 0.12,     -- detik antar-pabrik saat menghentikan
   CONFIRM = 5,         -- detik untuk klik kedua STOP SEMUA
-  SCAN_EVERY = 3,      -- detik antar-scan daftar
+  SCAN_EVERY = 10,     -- detik antar-scan daftar
   ROWS = 9,            -- baris produk yang terlihat
 }
 local alive, conns = true, {}
@@ -1412,6 +1467,66 @@ end }
 win.run()
 -- ===== game (after the panel) =====
 local Placed = workspace:WaitForChild("PlacedRoads")
+local Mine = (function()   -- your own buildings: one list for all BC windows (G.BC_MINE). The server has 30,000 buildings; reading them all
+  -- again and again was the main reason for lag. Read once, then kept up to date by events; read again every 30 minutes.
+  local env = (getgenv and getgenv()) or _G
+  local R = env.BC_MINE
+  if type(R) == "table" and R.v == 1 then return R end
+  R = { v = 1, of = {}, by = {}, lists = {}, count = 0, ready = false }
+  env.BC_MINE = R
+  local me = game:GetService("Players").LocalPlayer.UserId
+  local fresh = {}
+  local function add(m)   -- false = the game has not told whose it is yet
+    if R.of[m] then return true end
+    local owner = m:GetAttribute("PlacementOwnerUserId")
+    if owner ~= me then return owner ~= nil end
+    local t = m:GetAttribute("RoadTemplateName") or ""
+    R.by[t] = R.by[t] or {}
+    R.by[t][m], R.of[m], R.count = true, t, R.count + 1
+    R.lists[t], R.all = nil, nil
+    return true
+  end
+  local function drop(m)
+    local t = R.of[m]
+    if not t then return end
+    R.by[t][m], R.of[m], R.count = nil, nil, R.count - 1
+    R.lists[t], R.all = nil, nil
+  end
+  function R.list(t)   -- your buildings of one template, or all of them
+    local list = t and R.lists[t] or not t and R.all
+    if list then return list end
+    list = {}
+    for m in pairs(t and (R.by[t] or {}) or R.of) do list[#list + 1] = m end
+    if t then R.lists[t] = list else R.all = list end
+    return list
+  end
+  task.spawn(function()
+    local placed = workspace:WaitForChild("PlacedRoads", 60)
+    if not placed then return end
+    placed.ChildAdded:Connect(function(m) fresh[#fresh + 1] = { m, os.clock(), 0 } end)
+    placed.ChildRemoved:Connect(drop)
+    local fullAt = -math.huge
+    while env.BC_MINE == R do
+      if os.clock() - fullAt > 1800 then
+        fullAt = os.clock()
+        for i, m in ipairs(placed:GetChildren()) do
+          add(m)
+          if i % 1000 == 0 then task.wait() end   -- spread over many frames
+        end
+        for m in pairs(table.clone(R.of)) do if not m.Parent then drop(m) end end
+        R.ready = true
+      end
+      local now, todo, keep = os.clock(), fresh, {}
+      fresh = keep
+      for _, e in ipairs(todo) do
+        if now - e[2] < 1 then keep[#keep + 1] = e   -- attributes need a moment
+        elseif e[1].Parent and not add(e[1]) and e[3] < 3 then keep[#keep + 1] = { e[1], now + 2, e[3] + 1 } end
+      end
+      task.wait(0.5)
+    end
+  end)
+  return R
+end)()
 local Action = RS:WaitForChild("FactoryRemotes"):WaitForChild("FactoryAction")
 -- nama produk dari modul game, dibaca di thread sendiri (thread yang memanggil modul game tidak boleh menyentuh panel)
 local names = {}
@@ -1430,7 +1545,7 @@ end
 
 local function scan()
   local by = {}
-  for _, m in ipairs(Placed:GetChildren()) do
+  for _, m in ipairs(Mine.list()) do
     local id = m:GetAttribute("ActiveFactoryOrder")
     if type(id) == "string" and id ~= "" and m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
       by[id] = by[id] or { id = id, name = orderName(id), list = {} }
@@ -1471,7 +1586,7 @@ local function stoppedCount() local n = 0 for _ in pairs(stopped) do n = n + 1 e
 
 local function restartAll()
   local sent, gone = 0, 0
-  for _, m in ipairs(Placed:GetChildren()) do
+  for _, m in ipairs(Mine.list()) do
     if not current() then return end
     local key = m:GetAttribute("PlacementOwnerUserId") == lp.UserId and posKey(m)
     local id = key and stopped[key]
@@ -1486,7 +1601,7 @@ local function restartAll()
   end
   task.wait(1)
   local left = {}
-  for _, m in ipairs(Placed:GetChildren()) do
+  for _, m in ipairs(Mine.list()) do
     local key = m:GetAttribute("PlacementOwnerUserId") == lp.UserId and posKey(m)
     if key and stopped[key] and (m:GetAttribute("ActiveFactoryOrder") or "") == "" then left[key] = stopped[key] end
   end
@@ -1515,7 +1630,7 @@ local function upgradeAll()
     local sent, rounds, stalled = 0, 0, false
     local function levels()
       local n = 0
-      for _, m in ipairs(Placed:GetChildren()) do
+      for _, m in ipairs(Mine.list()) do
         if m:GetAttribute("PlacementOwnerUserId") == lp.UserId then
           n += (tonumber(m:GetAttribute("IndustryUpgradeLevel")) or 0) + (tonumber(m:GetAttribute("MineUpgradeLevel")) or 0)
             + (tonumber(m:GetAttribute("SteelUpgradeLevel")) or 0)
@@ -1528,7 +1643,7 @@ local function upgradeAll()
       rounds = round
       local any = false
       local byMine = {}
-      for _, m in ipairs(Placed:GetChildren()) do
+      for _, m in ipairs(Mine.list()) do
         if V.upStop or not current() then break end
         local t = m:GetAttribute("RoadTemplateName")
         if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId and m:GetAttribute("UnderConstruction") ~= true
@@ -1575,7 +1690,7 @@ end
 local function shopKinds()
   local SU, BC = require(RS:WaitForChild("ShopUpgrades", 5)), require(RS:WaitForChild("BuildCatalog", 5))
   local by, list, total = {}, {}, { n = 0, cost = 0, gain = 0 }
-  for _, m in ipairs(Placed:GetChildren()) do
+  for _, m in ipairs(Mine.list()) do
     local t = m:GetAttribute("RoadTemplateName")
     if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId and m:GetAttribute("UnderConstruction") ~= true and m:GetAttribute("Destroyed") ~= true then
       local item = BC.GetItemByTemplateName(t)

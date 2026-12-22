@@ -21,7 +21,7 @@ local UI = (function()
   local UISvc = game:GetService("UserInputService")
   -- one look for every panel: neutral black, hairlines instead of cards, white for the main action and for what is on
   U.colors = { bg = rgb(17, 17, 17), panel = rgb(28, 28, 28), raised = rgb(46, 46, 46), line = rgb(42, 42, 42), edge = rgb(84, 84, 84),
-    text = rgb(245, 245, 245), soft = rgb(192, 192, 192), meta = rgb(150, 150, 150), mine = rgb(63, 192, 122), enemy = rgb(229, 96, 88), free = rgb(124, 124, 124),
+    text = rgb(245, 245, 245), soft = rgb(192, 192, 192), meta = rgb(150, 150, 150), mine = rgb(63, 192, 122), enemy = rgb(229, 96, 88), free = rgb(124, 124, 124), ally = rgb(88, 156, 240),
     bad = rgb(255, 138, 128), danger = rgb(255, 160, 152), dangerBg = rgb(62, 28, 27) }
   local function font(name, other)
     local ok, f = pcall(function() return Enum.Font[name] end)
@@ -1066,6 +1066,19 @@ local function dropEntry(m)
   entries[m] = nil
 end
 
+local newOnes = {}   -- buildings that just appeared: only these are looked at, a full scan runs at the start, on Scan and every 30 minutes
+local function takeNew()
+  local now, todo, keep = os.clock(), newOnes, {}
+  newOnes = keep
+  for _, e in ipairs(todo) do
+    local m = e[1]
+    if now - e[2] < 1 then keep[#keep + 1] = e
+    elseif m.Parent and not entries[m] then
+      local x = buildingEntry(m)
+      if x then makeLabel(x) entries[m] = x elseif not firstPart(m) and e[3] < 3 then keep[#keep + 1] = { m, now + 2, e[3] + 1 } end
+    end
+  end
+end
 local function scan()
   local seen = {}
   local placed = workspace:FindFirstChild("PlacedRoads")
@@ -1187,7 +1200,7 @@ local function watchFolder(name)
   task.spawn(function()
     local f = workspace:WaitForChild(name, 30)
     if not f or not alive then return end
-    connect(f.ChildAdded, function() esp.dirty = true end)
+    connect(f.ChildAdded, function(m) if name == "PlacedRoads" then newOnes[#newOnes + 1] = { m, os.clock(), 0 } else esp.shipsDirty = true end end)
     connect(f.ChildRemoved, function(m) dropEntry(m) end)
     esp.dirty = true
   end)
