@@ -21,7 +21,7 @@ local UI = (function()
   local UISvc = game:GetService("UserInputService")
   -- one look for every panel: neutral black, hairlines instead of cards, white for the main action and for what is on
   U.colors = { bg = rgb(17, 17, 17), panel = rgb(28, 28, 28), raised = rgb(46, 46, 46), line = rgb(42, 42, 42), edge = rgb(84, 84, 84),
-    text = rgb(245, 245, 245), soft = rgb(192, 192, 192), meta = rgb(150, 150, 150), mine = rgb(63, 192, 122), enemy = rgb(229, 96, 88), free = rgb(124, 124, 124),
+    text = rgb(245, 245, 245), soft = rgb(192, 192, 192), meta = rgb(150, 150, 150), mine = rgb(63, 192, 122), enemy = rgb(229, 96, 88), free = rgb(124, 124, 124), ally = rgb(88, 156, 240),
     bad = rgb(255, 138, 128), danger = rgb(255, 160, 152), dangerBg = rgb(62, 28, 27) }
   local function font(name, other)
     local ok, f = pcall(function() return Enum.Font[name] end)
@@ -3367,8 +3367,8 @@ do
     return n >= MAX_PITS
   end
   local function locked(z) return z.kind == "Rare metal" and not ticked(z.key) and not z.mine and pitFull() end
-  local function owned(z) return z.mine and "mine" or (z.enemy and "enemy" or "free") end
-  local OWNER_COLOR = { mine = "mine", enemy = "enemy", free = "free" }
+  local function owned(z) return z.mine and "mine" or z.ally and "ally" or z.enemy and "enemy" or "free" end
+  local OWNER_COLOR = { mine = "mine", ally = "ally", enemy = "enemy", free = "free" }
   local function ofOwner(z, o) return o == "all" or (o == "chosen" and ticked(z.key)) or owned(z) == o end
   local function shown(z) return (V.kind == "All" or z.kind == V.kind) and ofOwner(z, V.owner) end
   local function toggle(z)
@@ -3453,8 +3453,8 @@ do
   p = win.page("zones")
   -- the map: zones where they really are, north up. Click a dot to choose the zone; diamonds are your Ospreys
   local dots, planes, owners, map, caption = {}, {}, {}, nil, nil
-  local OWNERS = { { "all", "All zones" }, { "mine", "Captured by you", "mine" }, { "enemy", "Held by others", "enemy" }, { "free", "Not captured", "free" }, { "chosen", "Chosen", "text" } }
-  p:custom({ height = function() return 168 end, build = function(root)
+  local OWNERS = { { "all", "All zones" }, { "mine", "Captured by you", "mine" }, { "ally", "Captured by allies", "ally" }, { "enemy", "Held by others", "enemy" }, { "free", "Not captured", "free" }, { "chosen", "Chosen", "text" } }
+  p:custom({ height = function() return 202 end, build = function(root)
     map = UI.box(root, "panel", 8)
     map.ClipsDescendants = true
     caption = UI.label(map, 13, "soft")
@@ -4345,6 +4345,7 @@ local function tick()
   local mine, doneN, onN = mySquads(), 0, 0
   local full = pitsInHand(list, mine) >= MAX_PITS
   for _, z in ipairs(list) do
+    z.ally = (z.owner or 0) ~= 0 and z.owner ~= lp.UserId and friendly(z.owner)   -- allies and co-op partners
     z.mine, z.enemy, z.dist = z.owner == lp.UserId, (z.owner or 0) ~= 0 and not friendly(z.owner), pads[1] and (z.pos - pads[1].pos).Magnitude or 0
     local at = squadsAt(z, mine)
     if wasOwner[z.key] ~= nil and wasOwner[z.key] ~= (z.owner or 0) then
