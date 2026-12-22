@@ -26,7 +26,7 @@ local SCRIPTS = {
   { file = "war.lua", key = "BC_WAR", name = "War", info = "Attack, capture zones, map labels" },
   { file = "production.lua", key = "BC_PRODUCTION", name = "Production", info = "Order weapons, run your factories" },
   { file = "city.lua", key = "BC_CITY", name = "City", info = "City plan and blueprint builder" },
-  { file = "settings.lua", key = "BC_SETTINGS", name = "Settings", info = "Stay online, shuffle, logs" },
+  { file = "settings.lua", key = "BC_SETTINGS", name = "Settings", info = "Stay online, change server, shuffle" },
 }
 local alive, conns = true, {}
 local function current() return alive and G.BCMainRun == RUN_ID end
@@ -206,6 +206,11 @@ local UI = (function()
     end
     return shown > 0 and y + self.pad or 0
   end
+  -- what the search field can find. go() = what else must be switched so that the row is visible
+  function Box:index(e)
+    local list = self.page and self.win.found
+    if list then list[#list + 1] = { label = e.label, help = type(e.help) == "string" and e.help or "", find = e.find or "", page = self.page, title = self.title, go = e.go or self.go, items = e.items } end
+  end
   -- a titled group of rows
   function Box:section(title, o)
     o = o or {}
@@ -214,6 +219,8 @@ local UI = (function()
     note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
     local body = box(root)
     local inner = newBox(body, self.win, 0, 0, true)
+    inner.page, inner.title, inner.go = self.page, title, o.go or self.go
+    if title then self:index({ label = title, help = o.help, find = o.find, go = inner.go }) end
     self:add({ root = root, when = o.when, above = 14, height = function(w)
       local top = title and 21 or 0
       local text = read(o.help) or ""
@@ -513,6 +520,22 @@ local UI = (function()
     return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
   end
 
+  for _, kind in ipairs({ "toggle", "value", "action", "field", "choice" }) do
+    local make = Box[kind]
+    Box[kind] = function(self, o)
+      if o.label then self:index(o) end
+      return make(self, o)
+    end
+  end
+  do
+    local makeList, makeButtons = Box.list, Box.buttons
+    function Box:list(o) self:index({ label = "", items = o.items }) return makeList(self, o) end
+    function Box:buttons(list, o)
+      for _, d in ipairs(list) do if type(d.text) == "string" then self:index({ label = d.text }) end end
+      return makeButtons(self, list, o)
+    end
+  end
+
   -- ----- light mode: one shared switch (G.BC_LIGHT, saved). The 3D world is not drawn and FPS is capped -----
   if G.BC_LIGHT == nil then
     local ok, t = pcall(readfile, "bc_ui_light.txt")
@@ -581,6 +604,68 @@ local UI = (function()
       else key.downAt = nil end
     end))
     table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- search: finds rows in every section and tab of this window. o.index[section] = { { title, words, page, tab name } } for sections
+    -- that were not opened yet; o.search() = more rows (the main menu lists every window)
+    local query = Instance.new("TextBox")
+    query.Name, query.BorderSizePixel, query.ClearTextOnFocus, query.Text, query.PlaceholderText = "Search", 0, false, "", "Search"
+    query.Font, query.TextSize, query.TextXAlignment = REG, 14, Enum.TextXAlignment.Left
+    paint(query, "BackgroundColor3", "panel")
+    paint(query, "TextColor3", "text")
+    paint(query, "PlaceholderColor3", "meta")
+    query.Parent = frame
+    do
+      local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = query
+      local pad = Instance.new("UIPadding") pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10) pad.Parent = query
+    end
+    local wipe = press(frame, "panel", 6, function() g.wipe = true end, o.conns)
+    wipe.Font, wipe.TextSize, wipe.Text = REG, 14, "Clear"
+    paint(wipe, "TextColor3", "soft")
+    local function sectionName(k) for _, s in ipairs(o.sections or {}) do if s[1] == k then return s[2] end end end
+    local function results(text)
+      local words, rows, seen = {}, {}, {}
+      for w in text:lower():gmatch("%S+") do words[#words + 1] = w end
+      local function add(name, more, path, click)
+        local hay = (name .. " " .. more):lower()
+        for _, w in ipairs(words) do if not hay:find(w, 1, true) then return end end
+        if name == "" or seen[name .. path] or #rows >= 40 then return end
+        seen[name .. path] = true
+        rows[#rows + 1] = { title = name, sub = path, click = click }
+      end
+      local function pathOf(...)
+        local t = {}
+        for _, v in ipairs({ ... }) do if v and v ~= "" and v ~= t[#t] then t[#t + 1] = v end end
+        return table.concat(t, "  >  ")
+      end
+      for k, p in pairs(g.parts) do
+        for _, e in ipairs(p.found) do
+          local tabName
+          for _, t in ipairs(p.o.tabs or {}) do if t[1] == e.page then tabName = tostring(read(t[2])):gsub("%s*%(.*%)$", "") end end
+          local path = pathOf(sectionName(k), tabName, type(e.title) == "string" and e.title or "")   -- a title that changes says nothing about this row
+          local function go(name) return function() g.jump, g.wipe = { section = k, page = e.page, title = name }, true end end
+          if e.items then
+            local ok, items = pcall(e.items)
+            for _, it in ipairs(ok and items or {}) do local name = tostring(it.title) add(name, "", path, go(name)) end
+          else local name = tostring(read(e.label)) add(name, e.help .. " " .. e.find .. " " .. path, path, go(name)) end
+        end
+      end
+      for k, list in pairs(o.index or {}) do
+        if not g.parts[k] then
+          for _, e in ipairs(list) do
+            local path = pathOf(sectionName(k), e[4])
+            add(e[1], e[2] .. " " .. path, path, function() g.jump, g.wipe = { section = k, page = e[3], title = e[1] }, true end)
+          end
+        end
+      end
+      for _, e in ipairs(o.search and o.search() or {}) do add(e.title, e.words, e.path, function() g.wipe = true e.click() end) end
+      return rows
+    end
+    local found, foundFor, foundAt = {}, nil, 0
+    local resultScroll = Instance.new("ScrollingFrame")
+    resultScroll.BackgroundTransparency, resultScroll.BorderSizePixel, resultScroll.ScrollBarThickness = 1, 0, 6
+    paint(resultScroll, "ScrollBarImageColor3", "edge")
+    resultScroll.Parent = frame
+    local resultBox = newBox(box(resultScroll), { conns = o.conns }, 0, 10, false)
+    resultBox:list({ items = function() return found end, empty = "Nothing found", emptyHelp = "Try another word, for example attack, city or server" })
     -- sections: big choice under the title
     local chips = {}
     for i, s in ipairs(o.sections or {}) do
@@ -622,7 +707,7 @@ local UI = (function()
     -- one part = one tool inside this window. part.visible: is it the thing on screen now?
     function g.part(key2, po)
       local root = box(frame)
-      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, gui = root, root = root, o = po }, {
+      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, found = {}, gui = root, root = root, o = po }, {
         __index = function(_, k) if k == "visible" then return g.visible and g.section == key2 end end,
         __newindex = function(t, k, v) if k == "visible" then g.visible = v if v then g.section = key2 end else rawset(t, k, v) end end })
       local tabs = {}
@@ -640,6 +725,7 @@ local UI = (function()
         paint(s, "ScrollBarImageColor3", "edge")
         s.Parent = root
         local body = newBox(box(s), win, 0, 10, false)
+        body.page = name
         win.pages[name] = { scroll = s, body = body }
         return body
       end
@@ -688,6 +774,8 @@ local UI = (function()
     function g.ui(key2) return setmetatable({ window = function(po) return g.part(key2, po) end }, { __index = U }) end
 
     function g.refresh()
+      local far = G.BC_JUMP   -- asked for from the main menu
+      if far and far.gui == o.name then g.jump, G.BC_JUMP, g.visible = far, nil, true end
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
       zoom = math.min(G.BC_UI_SIZE, (rw - 12) / 340)
@@ -715,6 +803,23 @@ local UI = (function()
       place(keyBtn, w - 148, 10, 80, 24)
       put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
       local y, n = 56, #chips
+      if g.wipe then g.wipe = nil query:ReleaseFocus() query.Text = "" end
+      local text = query.Text:match("^%s*(.-)%s*$")
+      local searching = text ~= ""
+      place(query, 14, y, w - 28 - (searching and 62 or 0), 28)
+      put(wipe, "Visible", searching)
+      place(wipe, w - 70, y, 56, 28)
+      y += 34
+      local jump = g.jump
+      if jump then
+        g.section = jump.section
+        local p = g.parts[jump.section]
+        if p and p.ready then
+          g.jump = nil
+          if jump.page and p.pages[jump.page] then p.tab = jump.page end
+          for _, e in ipairs(p.found) do if e.go and e.page == jump.page and not e.items and tostring(read(e.label)) == jump.title then pcall(e.go) break end end
+        end
+      end
       for i, c in ipairs(chips) do
         local on = c.key == g.section
         local each = (w - 28 - (n - 1) * 4) / n
@@ -725,6 +830,15 @@ local UI = (function()
         paint(c.b, "TextColor3", on and "text" or "soft")
       end
       if n > 0 then y += 40 end
+      put(resultScroll, "Visible", searching)
+      if searching then
+        if text ~= foundFor or os.clock() - foundAt > 1 then found, foundFor, foundAt = results(text), text, os.clock() end
+        open = nil
+        place(resultScroll, 0, y, w, math.max(h - y, 10))
+        local rh2 = resultBox:layout(w - 28)
+        place(resultBox.root, 14, 6, w - 28, rh2)
+        if cache[resultScroll].canvas ~= rh2 then cache[resultScroll].canvas = rh2 resultScroll.CanvasSize = UDim2.fromOffset(0, rh2 + 20) end
+      end
       for k, p in pairs(g.parts) do
         local on = p == open
         put(p.root, "Visible", on)
@@ -733,7 +847,7 @@ local UI = (function()
           p.draw(w, h - y)
         end
       end
-      put(empty, "Visible", open == nil)
+      put(empty, "Visible", open == nil and not searching)
       put(empty, "Text", g.failed[g.section] and "This part could not start: " .. g.failed[g.section] or "Starting...")
       place(empty, 16, y + 14, w - 32, 200)
       place(grip, w - 22, h - 22, 22, 22)
@@ -782,9 +896,147 @@ local UI = (function()
   return U
 end)()
 -- ===== end of BC UI KIT =====
+local INDEX = {   -- window key, window name, section, page, title, words, path
+  { "BC_WAR", "BCWar", "attack", "attack", "Enemy", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "City targets", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "War", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Status", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Score", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "What do you fight for?", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "How to attack", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Keep attacking", "loop nonstop terus", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Wait between attacks", "Seconds. Short means more hits on the same unit", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Shots at each unit", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "What to hit first", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Hit one spot instead", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "attack", "Activity", "", "War  >  Attack  >  Attack" },
+  { "BC_WAR", "BCWar", "attack", "plan", "Attack plan", "One line is one wave, fired from top to bottom.", "War  >  Attack  >  Plan" },
+  { "BC_WAR", "BCWar", "attack", "plan", "Waves", "", "War  >  Attack  >  Plan" },
+  { "BC_WAR", "BCWar", "attack", "plan", "Timing", "", "War  >  Attack  >  Plan" },
+  { "BC_WAR", "BCWar", "attack", "plan", "Pause between waves", "In seconds", "War  >  Attack  >  Plan" },
+  { "BC_WAR", "BCWar", "attack", "plan", "Repeat the plan", "Start again from the first wave until you stop", "War  >  Attack  >  Plan" },
+  { "BC_WAR", "BCWar", "attack", "plan", "Spread the hits", "", "War  >  Attack  >  Plan" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Defence", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Strike back", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Repair buildings", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Sink enemy ships", "Fires anti-ship missiles at ships in range", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Ship range", "In studs, from your launchers", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "During an attack", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Your warships", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Missile effects on your screen", "Less to draw means a smoother game", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "War", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Surrender when losing", "", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Enemy lead", "In war points", "War  >  Attack  >  Automatic" },
+  { "BC_WAR", "BCWar", "capture", "troops", "Back", "", "War  >  Capture  >  Troops" },
+  { "BC_WAR", "BCWar", "capture", "zones", "Choose these", "", "War  >  Capture  >  Zones" },
+  { "BC_WAR", "BCWar", "capture", "zones", "Clear these", "", "War  >  Capture  >  Zones" },
+  { "BC_WAR", "BCWar", "capture", "helis", "Helis for each zone", "", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "capture", "helis", "6 helis each", "", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "capture", "helis", "All automatic", "", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "capture", "helis", "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "capture", "helis", "Clear the zone first", "mrbm srbm auto capture tembak", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "capture", "helis", "Look for ships after", "Failed drops at an empty zone", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "capture", "helis", "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "War  >  Capture  >  Helis" },
+  { "BC_WAR", "BCWar", "map", "map", "Unit ESP", "", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Building labels", "", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Show labels", "Marks enemy buildings and ships on your screen", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Show my own", "", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Hide destroyed", "", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "What to mark", "Also decides what the missile tab may target.", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Players", "Untick the players you do not want to see.", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Loading", "", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Load far cities", "auto load all city muat semua kota", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "map", "Scan everything now", "", "War  >  Map & ESP  >  Labels" },
+  { "BC_WAR", "BCWar", "map", "missiles", "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "War  >  Map & ESP  >  Mark for missiles" },
+  { "BC_WAR", "BCWar", "map", "missiles", "Enemy base", "", "War  >  Map & ESP  >  Mark for missiles" },
+  { "BC_WAR", "BCWar", "map", "missiles", "Most targets to mark", "Empty = as many as fit", "War  >  Map & ESP  >  Mark for missiles" },
+  { "BC_WAR", "BCWar", "map", "missiles", "Fill every slot", "Marks the same targets again when slots are left", "War  >  Map & ESP  >  Mark for missiles" },
+  { "BC_PRODUCTION", "BCProduction", "order", "targets", "Weapons with a target", "Clear a box to stop ordering that weapon.", "Production  >  Order weapons  >  Targets" },
+  { "BC_PRODUCTION", "BCProduction", "order", "targets", "Factories", "", "Production  >  Order weapons  >  Targets" },
+  { "BC_PRODUCTION", "BCProduction", "order", "targets", "Longest queue per factory", "1 to 50", "Production  >  Order weapons  >  Targets" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Being produced", "Tick what should stop.", "Production  >  Factories" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Start again", "", "Production  >  Factories" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Resume stopped factories", "", "Production  >  Factories" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Upgrade", "", "Production  >  Factories" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "Production  >  Factories" },
+  { "BC_PRODUCTION", "BCProduction", "factories", "main", "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "Production  >  Factories" },
+  { "BC_CITY", "BCCity", "plan", "build", "Stage", "Build them in this order. Finished parts are skipped.", "City  >  City plan  >  Build" },
+  { "BC_CITY", "BCCity", "plan", "build", "Preview", "", "City  >  City plan  >  Build" },
+  { "BC_CITY", "BCCity", "plan", "build", "Show in the world", "", "City  >  City plan  >  Build" },
+  { "BC_CITY", "BCCity", "plan", "build", "Hide", "", "City  >  City plan  >  Build" },
+  { "BC_CITY", "BCCity", "plan", "build", "Show every tree", "Off shows only some trees, which is lighter", "City  >  City plan  >  Build" },
+  { "BC_CITY", "BCCity", "plan", "build", "Move my old buildings first", "Saves money: old ones move to their new spot, the rest is bought", "City  >  City plan  >  Build" },
+  { "BC_CITY", "BCCity", "plan", "fix", "When something did not get built", "", "City  >  City plan  >  Fix" },
+  { "BC_CITY", "BCCity", "plan", "fix", "Mark what is missing", "Red boxes with names on every empty spot of this stage", "City  >  City plan  >  Fix" },
+  { "BC_CITY", "BCCity", "plan", "fix", "Skip the missing ones", "For spots that can never be built. They are not tried again", "City  >  City plan  >  Fix" },
+  { "BC_CITY", "BCCity", "plan", "fix", "Start this stage over", "The next build tries every spot again", "City  >  City plan  >  Fix" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Make room", "The first click only counts. Click again within 20 seconds to do it. It cannot be undone.", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Old roads in the way", "Only roads that block the chosen stage", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Old buildings", "Keeps industry, mines, power and military", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Old solar panels", "Only those outside the plan", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "All trees", "Stage 4 plants them again", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Everything outside the plan", "Also military and ports", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Keep instead", "", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "clean", "Park old industry", "Moves old industry and mines to a free spot for now. Click twice", "City  >  City plan  >  Clean up" },
+  { "BC_CITY", "BCCity", "plan", "tools", "City", "", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "plan", "tools", "Upgrade police and fire", "All stations to the highest level. Upkeep goes up. Click twice", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "plan", "tools", "Coordinates", "", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "plan", "tools", "Copy spots I click", "Click the ground. Spots are saved in bc_rencana_titik.txt", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "plan", "tools", "Activity", "", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "plan", "tools", "Build all", "", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "plan", "tools", "Stop", "", "City  >  City plan  >  Tools" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Progress", "", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Position on your land", "", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Show preview", "", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Rotation", "", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Find the sea", "Turns the city so the harbour side meets the water", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Mirror", "Swaps left and right", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Turn buildings around", "Use this when buildings face away from the sea", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "While it builds", "", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Light mode", "Stops drawing the 3D world so the PC stays cool. Building goes on", "City  >  Blueprint" },
+  { "BC_CITY", "BCCity", "blueprint", "main", "Activity", "", "City  >  Blueprint" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Shuffle candidates", "Shuffles your City Hall candidates until one you ticked shows up, then stops.", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Stop when I get", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "5 star of an ideology", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "So far", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Shuffles", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Political power spent", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Political power left", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Failed", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "City Hall", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Tell me on Discord", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Webhook", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Send a test message", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "History", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "shuffle", "Clear statistics", "", "Settings  >  Shuffle" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Comfort", "", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Stay in the game", "anti afk", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Leave when a faction joins", "auto leave black aurum keluar", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Factions", "Separate names with a comma", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Surrender when attacked", "menyerah declare war perang", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Quiet server", "hop pindah sepi", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Hide buildings", "hide city kota sembunyikan lag", "Settings  >  Comfort" }
+}
 -- ===== panel =====
 local win
 win = UI.window({ name = "BCMain", title = "Build and Conquer", order = 70, x = 0.36, y = 0.12, w = 460, h = 780, conns = conns, current = current, keyFile = "bc_key_main.txt",
+  search = function()   -- every row of every window; a click loads the window if needed and goes there
+    local rows = {}
+    for i, e in ipairs(INDEX) do
+      rows[i] = { title = e[5], words = e[6], path = e[7], click = function()
+        for _, t in ipairs(SCRIPTS) do if t.key == e[1] and not loaded(t) and not t.busy then t.want = "load" end end
+        G.BC_JUMP = { gui = e[2], section = e[3], page = e[4], title = e[5] }
+      end }
+    end
+    return rows
+  end,
   sub = function()
     local n = 0
     for _, s in ipairs(SCRIPTS) do if loaded(s) then n += 1 end end
@@ -825,7 +1077,7 @@ do
   end })
   s = p:section("Look", { help = "For every panel. Drag a panel's lower right corner to resize it." })
   s:choice({ label = "Text size", options = { { 0.88, "Small" }, { 1, "Normal" }, { 1.2, "Large" }, { 1.4, "Largest" } }, get = function() return G.BC_UI_SIZE end, pick = function(k) G.BC_UI_SIZE, V.write = k, true end })
-  s:toggle({ label = "Light mode", help = "Stops drawing the 3D world so the PC stays cool. Everything keeps running", get = function() return G.BC_LIGHT end, click = function() UI.setLight(not G.BC_LIGHT) end })
+  s:toggle({ label = "Light mode", find = "lag fps ringan", help = "Stops drawing the 3D world so the PC stays cool. Everything keeps running", get = function() return G.BC_LIGHT end, click = function() UI.setLight(not G.BC_LIGHT) end })
   local function waiting()
     local n = 0
     for _, t in ipairs(SCRIPTS) do if t.pick and not loaded(t) then n += 1 end end

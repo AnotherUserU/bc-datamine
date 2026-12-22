@@ -137,6 +137,11 @@ local UI = (function()
     end
     return shown > 0 and y + self.pad or 0
   end
+  -- what the search field can find. go() = what else must be switched so that the row is visible
+  function Box:index(e)
+    local list = self.page and self.win.found
+    if list then list[#list + 1] = { label = e.label, help = type(e.help) == "string" and e.help or "", find = e.find or "", page = self.page, title = self.title, go = e.go or self.go, items = e.items } end
+  end
   -- a titled group of rows
   function Box:section(title, o)
     o = o or {}
@@ -145,6 +150,8 @@ local UI = (function()
     note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
     local body = box(root)
     local inner = newBox(body, self.win, 0, 0, true)
+    inner.page, inner.title, inner.go = self.page, title, o.go or self.go
+    if title then self:index({ label = title, help = o.help, find = o.find, go = inner.go }) end
     self:add({ root = root, when = o.when, above = 14, height = function(w)
       local top = title and 21 or 0
       local text = read(o.help) or ""
@@ -444,6 +451,22 @@ local UI = (function()
     return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
   end
 
+  for _, kind in ipairs({ "toggle", "value", "action", "field", "choice" }) do
+    local make = Box[kind]
+    Box[kind] = function(self, o)
+      if o.label then self:index(o) end
+      return make(self, o)
+    end
+  end
+  do
+    local makeList, makeButtons = Box.list, Box.buttons
+    function Box:list(o) self:index({ label = "", items = o.items }) return makeList(self, o) end
+    function Box:buttons(list, o)
+      for _, d in ipairs(list) do if type(d.text) == "string" then self:index({ label = d.text }) end end
+      return makeButtons(self, list, o)
+    end
+  end
+
   -- ----- light mode: one shared switch (G.BC_LIGHT, saved). The 3D world is not drawn and FPS is capped -----
   if G.BC_LIGHT == nil then
     local ok, t = pcall(readfile, "bc_ui_light.txt")
@@ -512,6 +535,68 @@ local UI = (function()
       else key.downAt = nil end
     end))
     table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- search: finds rows in every section and tab of this window. o.index[section] = { { title, words, page, tab name } } for sections
+    -- that were not opened yet; o.search() = more rows (the main menu lists every window)
+    local query = Instance.new("TextBox")
+    query.Name, query.BorderSizePixel, query.ClearTextOnFocus, query.Text, query.PlaceholderText = "Search", 0, false, "", "Search"
+    query.Font, query.TextSize, query.TextXAlignment = REG, 14, Enum.TextXAlignment.Left
+    paint(query, "BackgroundColor3", "panel")
+    paint(query, "TextColor3", "text")
+    paint(query, "PlaceholderColor3", "meta")
+    query.Parent = frame
+    do
+      local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = query
+      local pad = Instance.new("UIPadding") pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10) pad.Parent = query
+    end
+    local wipe = press(frame, "panel", 6, function() g.wipe = true end, o.conns)
+    wipe.Font, wipe.TextSize, wipe.Text = REG, 14, "Clear"
+    paint(wipe, "TextColor3", "soft")
+    local function sectionName(k) for _, s in ipairs(o.sections or {}) do if s[1] == k then return s[2] end end end
+    local function results(text)
+      local words, rows, seen = {}, {}, {}
+      for w in text:lower():gmatch("%S+") do words[#words + 1] = w end
+      local function add(name, more, path, click)
+        local hay = (name .. " " .. more):lower()
+        for _, w in ipairs(words) do if not hay:find(w, 1, true) then return end end
+        if name == "" or seen[name .. path] or #rows >= 40 then return end
+        seen[name .. path] = true
+        rows[#rows + 1] = { title = name, sub = path, click = click }
+      end
+      local function pathOf(...)
+        local t = {}
+        for _, v in ipairs({ ... }) do if v and v ~= "" and v ~= t[#t] then t[#t + 1] = v end end
+        return table.concat(t, "  >  ")
+      end
+      for k, p in pairs(g.parts) do
+        for _, e in ipairs(p.found) do
+          local tabName
+          for _, t in ipairs(p.o.tabs or {}) do if t[1] == e.page then tabName = tostring(read(t[2])):gsub("%s*%(.*%)$", "") end end
+          local path = pathOf(sectionName(k), tabName, type(e.title) == "string" and e.title or "")   -- a title that changes says nothing about this row
+          local function go(name) return function() g.jump, g.wipe = { section = k, page = e.page, title = name }, true end end
+          if e.items then
+            local ok, items = pcall(e.items)
+            for _, it in ipairs(ok and items or {}) do local name = tostring(it.title) add(name, "", path, go(name)) end
+          else local name = tostring(read(e.label)) add(name, e.help .. " " .. e.find .. " " .. path, path, go(name)) end
+        end
+      end
+      for k, list in pairs(o.index or {}) do
+        if not g.parts[k] then
+          for _, e in ipairs(list) do
+            local path = pathOf(sectionName(k), e[4])
+            add(e[1], e[2] .. " " .. path, path, function() g.jump, g.wipe = { section = k, page = e[3], title = e[1] }, true end)
+          end
+        end
+      end
+      for _, e in ipairs(o.search and o.search() or {}) do add(e.title, e.words, e.path, function() g.wipe = true e.click() end) end
+      return rows
+    end
+    local found, foundFor, foundAt = {}, nil, 0
+    local resultScroll = Instance.new("ScrollingFrame")
+    resultScroll.BackgroundTransparency, resultScroll.BorderSizePixel, resultScroll.ScrollBarThickness = 1, 0, 6
+    paint(resultScroll, "ScrollBarImageColor3", "edge")
+    resultScroll.Parent = frame
+    local resultBox = newBox(box(resultScroll), { conns = o.conns }, 0, 10, false)
+    resultBox:list({ items = function() return found end, empty = "Nothing found", emptyHelp = "Try another word, for example attack, city or server" })
     -- sections: big choice under the title
     local chips = {}
     for i, s in ipairs(o.sections or {}) do
@@ -553,7 +638,7 @@ local UI = (function()
     -- one part = one tool inside this window. part.visible: is it the thing on screen now?
     function g.part(key2, po)
       local root = box(frame)
-      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, gui = root, root = root, o = po }, {
+      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, found = {}, gui = root, root = root, o = po }, {
         __index = function(_, k) if k == "visible" then return g.visible and g.section == key2 end end,
         __newindex = function(t, k, v) if k == "visible" then g.visible = v if v then g.section = key2 end else rawset(t, k, v) end end })
       local tabs = {}
@@ -571,6 +656,7 @@ local UI = (function()
         paint(s, "ScrollBarImageColor3", "edge")
         s.Parent = root
         local body = newBox(box(s), win, 0, 10, false)
+        body.page = name
         win.pages[name] = { scroll = s, body = body }
         return body
       end
@@ -619,6 +705,8 @@ local UI = (function()
     function g.ui(key2) return setmetatable({ window = function(po) return g.part(key2, po) end }, { __index = U }) end
 
     function g.refresh()
+      local far = G.BC_JUMP   -- asked for from the main menu
+      if far and far.gui == o.name then g.jump, G.BC_JUMP, g.visible = far, nil, true end
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
       zoom = math.min(G.BC_UI_SIZE, (rw - 12) / 340)
@@ -646,6 +734,23 @@ local UI = (function()
       place(keyBtn, w - 148, 10, 80, 24)
       put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
       local y, n = 56, #chips
+      if g.wipe then g.wipe = nil query:ReleaseFocus() query.Text = "" end
+      local text = query.Text:match("^%s*(.-)%s*$")
+      local searching = text ~= ""
+      place(query, 14, y, w - 28 - (searching and 62 or 0), 28)
+      put(wipe, "Visible", searching)
+      place(wipe, w - 70, y, 56, 28)
+      y += 34
+      local jump = g.jump
+      if jump then
+        g.section = jump.section
+        local p = g.parts[jump.section]
+        if p and p.ready then
+          g.jump = nil
+          if jump.page and p.pages[jump.page] then p.tab = jump.page end
+          for _, e in ipairs(p.found) do if e.go and e.page == jump.page and not e.items and tostring(read(e.label)) == jump.title then pcall(e.go) break end end
+        end
+      end
       for i, c in ipairs(chips) do
         local on = c.key == g.section
         local each = (w - 28 - (n - 1) * 4) / n
@@ -656,6 +761,15 @@ local UI = (function()
         paint(c.b, "TextColor3", on and "text" or "soft")
       end
       if n > 0 then y += 40 end
+      put(resultScroll, "Visible", searching)
+      if searching then
+        if text ~= foundFor or os.clock() - foundAt > 1 then found, foundFor, foundAt = results(text), text, os.clock() end
+        open = nil
+        place(resultScroll, 0, y, w, math.max(h - y, 10))
+        local rh2 = resultBox:layout(w - 28)
+        place(resultBox.root, 14, 6, w - 28, rh2)
+        if cache[resultScroll].canvas ~= rh2 then cache[resultScroll].canvas = rh2 resultScroll.CanvasSize = UDim2.fromOffset(0, rh2 + 20) end
+      end
       for k, p in pairs(g.parts) do
         local on = p == open
         put(p.root, "Visible", on)
@@ -664,7 +778,7 @@ local UI = (function()
           p.draw(w, h - y)
         end
       end
-      put(empty, "Visible", open == nil)
+      put(empty, "Visible", open == nil and not searching)
       put(empty, "Text", g.failed[g.section] and "This part could not start: " .. g.failed[g.section] or "Starting...")
       place(empty, 16, y + 14, w - 32, 200)
       place(grip, w - 22, h - 22, 22, 22)
@@ -715,7 +829,8 @@ end)()
 -- ===== end of BC UI KIT =====
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
-  sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" } } })
+  sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" } },
+  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "One line is one wave, fired from top to bottom.", "plan", "Plan" }, { "Waves", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between waves", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Start again from the first wave until you stop", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Players", "Untick the players you do not want to see.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -2878,9 +2993,11 @@ do
 
   local city = function() return st.mode == "city" end
   local units = function() return st.mode == "units" end
+  local function toUnits() if not running then st.mode = "units" end end
+  local function toCity() if not running then st.mode = "city" end end
   local p = win.page("attack")
   p:choice({ options = { { "city", "Enemy city" }, { "units", "Units in the middle" } }, get = function() return st.mode end, pick = function(k) if not running then st.mode = k end end })
-  local s = p:section("Enemy", { when = city, help = function() return (st.listOpen or not st.sel) and "Click a country. Its city loads by itself." or nil end })
+  local s = p:section("Enemy", { when = city, go = toCity, help = function() return (st.listOpen or not st.sel) and "Click a country. Its city loads by itself." or nil end })
   s:list({ empty = "No other country yet", emptyHelp = "Allies are not listed", items = function()
     local rows = {}
     for _, e in ipairs(st.list) do
@@ -2946,7 +3063,7 @@ do
   -- units on the island
   local dots, map, caption = {}, nil, nil
   local function picked(uid) return st.unitPick[tostring(uid)] == true end
-  p:custom({ when = units, height = function() return 150 end, build = function(root)
+  p:custom({ when = units, go = toUnits, height = function() return 150 end, build = function(root)
     map = UI.box(root, "panel", 8)
     map.ClipsDescendants = true
     caption = UI.label(map, 13, "soft")
@@ -2968,7 +3085,7 @@ do
       end
     end
   end })
-  s = p:section("Whose units", { when = units, help = "Troops and vehicles on the main island. You do not need to declare war. Allies are never listed." })
+  s = p:section("Whose units", { find = "units in the middle tengah pasukan", when = units, go = toUnits, help = "Troops and vehicles on the main island. You do not need to declare war. Allies are never listed." })
   s:list({ empty = "No enemy units found", emptyHelp = function() return st.unitScan and "Still looking" or "Press Search again to look over the whole island" end, items = function()
     local rows = {}
     for _, o in ipairs(st.unitOwners) do
@@ -2984,7 +3101,7 @@ do
     if next(st.unitPick) then st.unitPick = {} else for _, o in ipairs(st.unitOwners) do st.unitPick[tostring(o.uid)] = true end end
   end }, { text = function() return st.unitScan and "Searching..." or "Search again" end, kind = function() return st.unitScan and "off" or "plain" end, click = function() if not running then st.sweepUnits() end end } })
   s:toggle({ label = "See the middle from here", help = "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", get = function() return G.BC_MIDVIEW == true end, click = function() G.BC_MIDVIEW = not G.BC_MIDVIEW end })
-  s = p:section("Weapons to use", { when = units, help = "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper." })
+  s = p:section("Weapons to use", { when = units, go = toUnits, help = "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper." })
   s:list({ items = function()
     local rows = {}
     for _, w in ipairs(st.unitTypes) do
@@ -2997,8 +3114,8 @@ do
     end
     return rows
   end })
-  s = p:section("How to attack", { when = units })
-  s:toggle({ label = "Keep attacking", help = function() return st.unitLoop and "Fires again and again until you press Stop" or "Off: the button attacks one time" end,
+  s = p:section("How to attack", { when = units, go = toUnits })
+  s:toggle({ label = "Keep attacking", find = "loop nonstop terus", help = function() return st.unitLoop and "Fires again and again until you press Stop" or "Off: the button attacks one time" end,
     get = function() return st.unitLoop end, click = function() st.unitLoop = not st.unitLoop end })
   s:field({ label = "Wait between attacks", help = "Seconds. Short means more hits on the same unit", width = 70, when = function() return st.unitLoop end, get = function() return st.unitWait end, set = function(t)
     local n = tonumber(t)
@@ -3014,7 +3131,7 @@ do
     return n == 1 and "1 unit is too close to friendly troops, so it is left alone." or n > 1 and n .. " units are too close to friendly troops, so they are left alone." or ""
   end })
 
-  s = p:section("What to hit first", { when = city })
+  s = p:section("What to hit first", { when = city, go = toCity })
   local opts = {}
   for i, a in ipairs(AIM) do opts[i] = { a[1], a[2] } end
   s:choice({ options = opts, cols = 2, get = function() return st.aimMode or "auto" end, pick = function(k) st.aimMode, st.aimDirty = k, true end,
@@ -3457,7 +3574,7 @@ do
   s:buttons({ { text = "6 helis each", click = function() for _, z in ipairs(S.zones) do if ticked(z.key) then C.helis[z.key] = 6 end end V.dirty = true end },
     { text = "All automatic", click = function() C.helis = {} V.dirty = true end } })
   s = p:section("Before the helis fly", { help = "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait." })
-  s:toggle({ label = "Clear the zone first", help = function() return C.strike and "On, one zone at a time" or "Off: helis fly without looking" end,
+  s:toggle({ label = "Clear the zone first", find = "mrbm srbm auto capture tembak", help = function() return C.strike and "On, one zone at a time" or "Off: helis fly without looking" end,
     get = function() return C.strike end, click = function() C.strike, V.dirty = not C.strike, true end })
   s:field({ label = "Look for ships after", help = "Failed drops at an empty zone", width = 70, when = function() return C.strike end, get = function() return C.tries end, set = function(t)
     local n = tonumber(t)
@@ -4441,7 +4558,7 @@ local CAT = {}
 for _, c in ipairs(CATS) do CAT[c.id] = c end
 K.MINE_COLOR, K.DEAD_COLOR = Color3.fromRGB(80, 220, 80), Color3.fromRGB(150, 150, 150)
 -- show = sakelar utama label ESP (default mati). Kategori tetap dipakai MARK rudal walau label mati.
-local esp = { show = false, mine = false, hideDead = true, stream = true, status = "Ready", scanning = false, dirty = true }
+local esp = { show = false, mine = false, hideDead = true, stream = false, status = "Ready", scanning = false, dirty = true }
 local entries = {}            -- model -> entry
 local playerOn = {}           -- UserId -> false kalau dimatikan
 
@@ -5313,7 +5430,7 @@ do
 
   p = win.page("map")
   s = p:section("Unit ESP")
-  s:toggle({ label = "Show troops, vehicles, helis and ships", help = "Name, owner and distance. Red enemy, blue ally, pink hidden recon", get = function() return esp.units end, click = function() esp.units = not esp.units end })
+  s:toggle({ label = "Show troops, vehicles, helis and ships", find = "unit esp pasukan", help = "Name, owner and distance. Red enemy, blue ally, pink hidden recon", get = function() return esp.units end, click = function() esp.units = not esp.units end })
   s:toggle({ label = "See the middle from here", help = "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", get = function() return G.BC_MIDVIEW == true end, click = function() G.BC_MIDVIEW = not G.BC_MIDVIEW end })
   s = p:section("Building labels")
   s:toggle({ label = "Show labels", help = "Marks enemy buildings and ships on your screen", get = function() return esp.show end, click = function() esp.show = not esp.show end })
@@ -5333,7 +5450,7 @@ do
     return rows
   end })
   s = p:section("Loading")
-  s:toggle({ label = "Load far cities", help = ("Refreshes every city each %d seconds"):format(K.STREAM_EVERY), get = function() return esp.stream end, click = function() esp.stream = not esp.stream end })
+  s:toggle({ label = "Load far cities", find = "auto load all city muat semua kota", help = ("Refreshes every city each %d seconds"):format(K.STREAM_EVERY), get = function() return esp.stream end, click = function() esp.stream = not esp.stream end })
   s:action({ label = "Scan everything now", help = function() return esp.status .. ". Shortcut: -" end, text = "Scan", click = function() fullRescan() end })
 
   p = win.page("missiles")
@@ -5401,7 +5518,7 @@ task.spawn(function()
   stop()
 end)
 
-task.spawn(function() waitUnlock() if running() then fullRescan() end end)
+
 
 end
 G.BC_WAR = { show = function() group.visible = not group.visible end, shown = function() return group.visible end, stop = function()

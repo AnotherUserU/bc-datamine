@@ -137,6 +137,11 @@ local UI = (function()
     end
     return shown > 0 and y + self.pad or 0
   end
+  -- what the search field can find. go() = what else must be switched so that the row is visible
+  function Box:index(e)
+    local list = self.page and self.win.found
+    if list then list[#list + 1] = { label = e.label, help = type(e.help) == "string" and e.help or "", find = e.find or "", page = self.page, title = self.title, go = e.go or self.go, items = e.items } end
+  end
   -- a titled group of rows
   function Box:section(title, o)
     o = o or {}
@@ -145,6 +150,8 @@ local UI = (function()
     note.TextWrapped, note.TextYAlignment = true, Enum.TextYAlignment.Top
     local body = box(root)
     local inner = newBox(body, self.win, 0, 0, true)
+    inner.page, inner.title, inner.go = self.page, title, o.go or self.go
+    if title then self:index({ label = title, help = o.help, find = o.find, go = inner.go }) end
     self:add({ root = root, when = o.when, above = 14, height = function(w)
       local top = title and 21 or 0
       local text = read(o.help) or ""
@@ -444,6 +451,22 @@ local UI = (function()
     return self:add({ root = root, when = o.when, height = o.height, draw = function(w, h) o.draw(root, w, h) end })
   end
 
+  for _, kind in ipairs({ "toggle", "value", "action", "field", "choice" }) do
+    local make = Box[kind]
+    Box[kind] = function(self, o)
+      if o.label then self:index(o) end
+      return make(self, o)
+    end
+  end
+  do
+    local makeList, makeButtons = Box.list, Box.buttons
+    function Box:list(o) self:index({ label = "", items = o.items }) return makeList(self, o) end
+    function Box:buttons(list, o)
+      for _, d in ipairs(list) do if type(d.text) == "string" then self:index({ label = d.text }) end end
+      return makeButtons(self, list, o)
+    end
+  end
+
   -- ----- light mode: one shared switch (G.BC_LIGHT, saved). The 3D world is not drawn and FPS is capped -----
   if G.BC_LIGHT == nil then
     local ok, t = pcall(readfile, "bc_ui_light.txt")
@@ -512,6 +535,68 @@ local UI = (function()
       else key.downAt = nil end
     end))
     table.insert(o.conns, UISvc.WindowFocusReleased:Connect(function() key.downAt = nil end))
+    -- search: finds rows in every section and tab of this window. o.index[section] = { { title, words, page, tab name } } for sections
+    -- that were not opened yet; o.search() = more rows (the main menu lists every window)
+    local query = Instance.new("TextBox")
+    query.Name, query.BorderSizePixel, query.ClearTextOnFocus, query.Text, query.PlaceholderText = "Search", 0, false, "", "Search"
+    query.Font, query.TextSize, query.TextXAlignment = REG, 14, Enum.TextXAlignment.Left
+    paint(query, "BackgroundColor3", "panel")
+    paint(query, "TextColor3", "text")
+    paint(query, "PlaceholderColor3", "meta")
+    query.Parent = frame
+    do
+      local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 6) c.Parent = query
+      local pad = Instance.new("UIPadding") pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10) pad.Parent = query
+    end
+    local wipe = press(frame, "panel", 6, function() g.wipe = true end, o.conns)
+    wipe.Font, wipe.TextSize, wipe.Text = REG, 14, "Clear"
+    paint(wipe, "TextColor3", "soft")
+    local function sectionName(k) for _, s in ipairs(o.sections or {}) do if s[1] == k then return s[2] end end end
+    local function results(text)
+      local words, rows, seen = {}, {}, {}
+      for w in text:lower():gmatch("%S+") do words[#words + 1] = w end
+      local function add(name, more, path, click)
+        local hay = (name .. " " .. more):lower()
+        for _, w in ipairs(words) do if not hay:find(w, 1, true) then return end end
+        if name == "" or seen[name .. path] or #rows >= 40 then return end
+        seen[name .. path] = true
+        rows[#rows + 1] = { title = name, sub = path, click = click }
+      end
+      local function pathOf(...)
+        local t = {}
+        for _, v in ipairs({ ... }) do if v and v ~= "" and v ~= t[#t] then t[#t + 1] = v end end
+        return table.concat(t, "  >  ")
+      end
+      for k, p in pairs(g.parts) do
+        for _, e in ipairs(p.found) do
+          local tabName
+          for _, t in ipairs(p.o.tabs or {}) do if t[1] == e.page then tabName = tostring(read(t[2])):gsub("%s*%(.*%)$", "") end end
+          local path = pathOf(sectionName(k), tabName, type(e.title) == "string" and e.title or "")   -- a title that changes says nothing about this row
+          local function go(name) return function() g.jump, g.wipe = { section = k, page = e.page, title = name }, true end end
+          if e.items then
+            local ok, items = pcall(e.items)
+            for _, it in ipairs(ok and items or {}) do local name = tostring(it.title) add(name, "", path, go(name)) end
+          else local name = tostring(read(e.label)) add(name, e.help .. " " .. e.find .. " " .. path, path, go(name)) end
+        end
+      end
+      for k, list in pairs(o.index or {}) do
+        if not g.parts[k] then
+          for _, e in ipairs(list) do
+            local path = pathOf(sectionName(k), e[4])
+            add(e[1], e[2] .. " " .. path, path, function() g.jump, g.wipe = { section = k, page = e[3], title = e[1] }, true end)
+          end
+        end
+      end
+      for _, e in ipairs(o.search and o.search() or {}) do add(e.title, e.words, e.path, function() g.wipe = true e.click() end) end
+      return rows
+    end
+    local found, foundFor, foundAt = {}, nil, 0
+    local resultScroll = Instance.new("ScrollingFrame")
+    resultScroll.BackgroundTransparency, resultScroll.BorderSizePixel, resultScroll.ScrollBarThickness = 1, 0, 6
+    paint(resultScroll, "ScrollBarImageColor3", "edge")
+    resultScroll.Parent = frame
+    local resultBox = newBox(box(resultScroll), { conns = o.conns }, 0, 10, false)
+    resultBox:list({ items = function() return found end, empty = "Nothing found", emptyHelp = "Try another word, for example attack, city or server" })
     -- sections: big choice under the title
     local chips = {}
     for i, s in ipairs(o.sections or {}) do
@@ -553,7 +638,7 @@ local UI = (function()
     -- one part = one tool inside this window. part.visible: is it the thing on screen now?
     function g.part(key2, po)
       local root = box(frame)
-      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, gui = root, root = root, o = po }, {
+      local win = setmetatable({ conns = po.conns, tab = po.tabs and po.tabs[1][1] or "main", pages = {}, found = {}, gui = root, root = root, o = po }, {
         __index = function(_, k) if k == "visible" then return g.visible and g.section == key2 end end,
         __newindex = function(t, k, v) if k == "visible" then g.visible = v if v then g.section = key2 end else rawset(t, k, v) end end })
       local tabs = {}
@@ -571,6 +656,7 @@ local UI = (function()
         paint(s, "ScrollBarImageColor3", "edge")
         s.Parent = root
         local body = newBox(box(s), win, 0, 10, false)
+        body.page = name
         win.pages[name] = { scroll = s, body = body }
         return body
       end
@@ -619,6 +705,8 @@ local UI = (function()
     function g.ui(key2) return setmetatable({ window = function(po) return g.part(key2, po) end }, { __index = U }) end
 
     function g.refresh()
+      local far = G.BC_JUMP   -- asked for from the main menu
+      if far and far.gui == o.name then g.jump, G.BC_JUMP, g.visible = far, nil, true end
       local room = gui.AbsoluteSize
       local rw, rh = room.X > 100 and room.X or 1280, room.Y > 100 and room.Y or 720
       zoom = math.min(G.BC_UI_SIZE, (rw - 12) / 340)
@@ -646,6 +734,23 @@ local UI = (function()
       place(keyBtn, w - 148, 10, 80, 24)
       put(keyBtn, "Text", key.listening and "Press a key" or os.clock() < key.blockedUntil and "Key in use" or "Key: " .. (key.name == "LeftAlt" and "Alt" or key.name))
       local y, n = 56, #chips
+      if g.wipe then g.wipe = nil query:ReleaseFocus() query.Text = "" end
+      local text = query.Text:match("^%s*(.-)%s*$")
+      local searching = text ~= ""
+      place(query, 14, y, w - 28 - (searching and 62 or 0), 28)
+      put(wipe, "Visible", searching)
+      place(wipe, w - 70, y, 56, 28)
+      y += 34
+      local jump = g.jump
+      if jump then
+        g.section = jump.section
+        local p = g.parts[jump.section]
+        if p and p.ready then
+          g.jump = nil
+          if jump.page and p.pages[jump.page] then p.tab = jump.page end
+          for _, e in ipairs(p.found) do if e.go and e.page == jump.page and not e.items and tostring(read(e.label)) == jump.title then pcall(e.go) break end end
+        end
+      end
       for i, c in ipairs(chips) do
         local on = c.key == g.section
         local each = (w - 28 - (n - 1) * 4) / n
@@ -656,6 +761,15 @@ local UI = (function()
         paint(c.b, "TextColor3", on and "text" or "soft")
       end
       if n > 0 then y += 40 end
+      put(resultScroll, "Visible", searching)
+      if searching then
+        if text ~= foundFor or os.clock() - foundAt > 1 then found, foundFor, foundAt = results(text), text, os.clock() end
+        open = nil
+        place(resultScroll, 0, y, w, math.max(h - y, 10))
+        local rh2 = resultBox:layout(w - 28)
+        place(resultBox.root, 14, 6, w - 28, rh2)
+        if cache[resultScroll].canvas ~= rh2 then cache[resultScroll].canvas = rh2 resultScroll.CanvasSize = UDim2.fromOffset(0, rh2 + 20) end
+      end
       for k, p in pairs(g.parts) do
         local on = p == open
         put(p.root, "Visible", on)
@@ -664,7 +778,7 @@ local UI = (function()
           p.draw(w, h - y)
         end
       end
-      put(empty, "Visible", open == nil)
+      put(empty, "Visible", open == nil and not searching)
       put(empty, "Text", g.failed[g.section] and "This part could not start: " .. g.failed[g.section] or "Starting...")
       place(empty, 16, y + 14, w - 32, 200)
       place(grip, w - 22, h - 22, 22, 22)
@@ -715,7 +829,8 @@ end)()
 -- ===== end of BC UI KIT =====
 local group = UI.group({ name = "BCProduction", title = "Production", order = 62, x = 0.38, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_production.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] == true,
-  sections = { { "order", "Order weapons" }, { "factories", "Factories" } } })
+  sections = { { "order", "Order weapons" }, { "factories", "Factories" } },
+  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Resume stopped factories", "", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } } } })
 function group.start.order()
 local UI = { at = group.ui("order") }
 -- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
@@ -1139,7 +1254,7 @@ win = UI.window({ name = "BCOrder", title = "Auto Order", order = 62, x = 0.35, 
 do
   local cat = "Drones"
   local function targetField(s, w, when)
-    s:field({ label = w.name, width = 104, placeholder = "Target", follow = true, when = when, help = function()
+    s:field({ label = w.name, find = w.category, go = function() cat = w.category end, width = 104, placeholder = "Target", follow = true, when = when, help = function()
       local d = V.rows[w.id]
       if not d then return "Loading" end
       return ("%s in stock, %s queued%s"):format(commas(d.have), commas(d.queued), d.blocked and ". Cannot be made now" or "")
@@ -1278,7 +1393,7 @@ do
   s = p:section("Upgrade")
   s:action({ label = "Upgrade all industry", help = "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", width = 112,
     text = function() return V.upBusy and "Stop" or "Upgrade" end, kind = function() return V.upBusy and "danger" or "plain" end, click = function() if V.upBusy then V.upStop = true else V.upgrade = true end end })
-  s:action({ label = "Upgrade all shops", help = "Shops, offices and other commercial buildings to level 10. The first click only shows the price", width = 112,
+  s:action({ label = "Upgrade all shops", find = "commercial toko kantor building", help = "Shops, offices and other commercial buildings to level 10. The first click only shows the price", width = 112,
     text = function() return V.upBusy and "Stop" or V.shopAt and os.clock() - V.shopAt < 20 and "Pay" or "Upgrade" end, kind = function() return V.upBusy and "danger" or V.shopAt and os.clock() - V.shopAt < 20 and "primary" or "plain" end,
     click = function() if V.upBusy then V.upStop = true else V.shops = true end end })
   win.footer:note({ max = 60, text = function() return V.msg end })
