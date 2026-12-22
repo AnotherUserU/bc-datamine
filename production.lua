@@ -1278,6 +1278,9 @@ do
   s = p:section("Upgrade")
   s:action({ label = "Upgrade all industry", help = "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", width = 112,
     text = function() return V.upBusy and "Stop" or "Upgrade" end, kind = function() return V.upBusy and "danger" or "plain" end, click = function() if V.upBusy then V.upStop = true else V.upgrade = true end end })
+  s:action({ label = "Upgrade all shops", help = "Shops, offices and other commercial buildings to level 10. The first click only shows the price", width = 112,
+    text = function() return V.upBusy and "Stop" or V.shopAt and os.clock() - V.shopAt < 20 and "Pay" or "Upgrade" end, kind = function() return V.upBusy and "danger" or V.shopAt and os.clock() - V.shopAt < 20 and "primary" or "plain" end,
+    click = function() if V.upBusy then V.upStop = true else V.shops = true end end })
   win.footer:note({ max = 60, text = function() return V.msg end })
   win.footer:buttons({ { text = function() local n = pickedCount() return n > 0 and ("Stop chosen (%d)"):format(n) or "Tick something to stop" end,
     kind = function() return pickedCount() > 0 and "danger" or "off" end, click = function() if next(picked) then V.stopPicked = true end end } }, { big = true })
@@ -1444,6 +1447,78 @@ local function upgradeAll()
   V.upBusy, V.upStop = false, false
 end
 
+-- UPGRADE ALL SHOPS (commercial buildings, ShopUpgrades: attribute ShopUpgradeLevel, 10 levels, +6% income each). It costs about
+-- 21 times the price of the building, so the first click only counts, the second within 20 s spends the money.
+-- ShopUpgradeRemotes.UpgradeAll(one shop) = every shop of that kind one level (paced 2.5 s like the game's button). Cheapest kinds first.
+K.SHOP_GAP, K.CONFIRM = 2.6, 20
+local function money(n)
+  local s, k = ("%d"):format(n), nil
+  repeat s, k = s:gsub("^(-?%d+)(%d%d%d)", "%1,%2") until k == 0
+  return "$" .. s
+end
+local function shopKinds()
+  local SU, BC = require(RS:WaitForChild("ShopUpgrades", 5)), require(RS:WaitForChild("BuildCatalog", 5))
+  local by, list, total = {}, {}, { n = 0, cost = 0, gain = 0 }
+  for _, m in ipairs(Placed:GetChildren()) do
+    local t = m:GetAttribute("RoadTemplateName")
+    if t and m:GetAttribute("PlacementOwnerUserId") == lp.UserId and m:GetAttribute("UnderConstruction") ~= true and m:GetAttribute("Destroyed") ~= true then
+      local item = BC.GetItemByTemplateName(t)
+      if item and SU.IsUpgradeable(item) then
+        local level = SU.Level(m)
+        if level < SU.MaxLevel then
+          local g = by[t]
+          if not g then g = { name = item.displayName or t, price = item.cost or 0, list = {} } by[t] = g list[#list + 1] = g end
+          g.list[#g.list + 1] = m
+          total.n += 1
+          total.gain += SU.Income(item, SU.MaxLevel) - SU.Income(item, level)
+          for l = level, SU.MaxLevel - 1 do total.cost += SU.Cost(item, l) or 0 end
+        end
+      end
+    end
+  end
+  table.sort(list, function(a, b) return a.price < b.price end)
+  return list, total, SU
+end
+local function upgradeShops()
+  V.upBusy, V.upStop = true, false
+  local ok, err = pcall(function()
+    local kinds, total, SU = shopKinds()
+    if total.n == 0 then V.shopAt, V.msg = nil, "Every shop is already at the highest level." return end
+    if not V.shopAt or os.clock() - V.shopAt > K.CONFIRM then
+      V.shopAt = os.clock()
+      V.msg = ("%d shops to level %d cost %s and add %s a payday. Click again to pay."):format(total.n, SU.MaxLevel, money(total.cost), money(total.gain))
+      return
+    end
+    V.shopAt = nil
+    local all = RS:WaitForChild("ShopUpgradeRemotes", 5):WaitForChild("UpgradeAll", 5)
+    local gained = 0
+    for i, g in ipairs(kinds) do
+      local misses = 0
+      while current() and not V.upStop do
+        local before, open = 0, nil
+        for _, m in ipairs(g.list) do
+          local l = SU.Level(m)
+          before += l
+          if m.Parent and l < SU.MaxLevel then open = open or m end
+        end
+        if not open then break end
+        V.msg = ("Upgrading shops, kind %d of %d: %s"):format(i, #kinds, g.name)
+        pcall(all.FireServer, all, open)
+        task.wait(K.SHOP_GAP)
+        local now = 0
+        for _, m in ipairs(g.list) do now += SU.Level(m) end
+        gained += math.max(now - before, 0)
+        misses = now > before and 0 or misses + 1
+        if misses >= 3 then V.msg = ("Stopped at %s: nothing goes up, probably not enough money. %d levels gained."):format(g.name, gained) return end
+      end
+      if V.upStop or not current() then V.msg = ("Upgrade stopped, %d levels gained."):format(gained) return end
+    end
+    V.msg = ("All shops are at the highest level, %d levels gained."):format(gained)
+  end)
+  if not ok then V.msg = "Upgrade error: " .. tostring(err) end
+  V.upBusy, V.upStop = false, false
+end
+
 -- hentikan semua pabrik di grup yang diminta; dicek lagi dari atribut sesudahnya
 local function stopGroups(list)
   local sent, total = 0, 0
@@ -1489,6 +1564,10 @@ task.spawn(function()
       if V.upgrade then
         V.upgrade = false
         if not V.upBusy then task.spawn(upgradeAll) end
+      end
+      if V.shops then
+        V.shops = false
+        if not V.upBusy then task.spawn(upgradeShops) end
       end
       if V.restart then
         V.restart = false
