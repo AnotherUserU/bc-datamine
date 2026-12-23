@@ -4641,7 +4641,7 @@ local function work(pad, squadId)
   away[pad.key] = true
   local ok, err = pcall(deliver, pad, h, z)
   if not z.landed then inflight[z.key] = (inflight[z.key] or 1) - 1 end
-  if inflight[z.key] <= 0 then inflight[z.key], promised[z.key] = nil, nil else promised[z.key] = "way" end
+  if (inflight[z.key] or 0) <= 0 then inflight[z.key], promised[z.key] = nil, nil else promised[z.key] = "way" end
   if not ok then log("ERROR antar: " .. tostring(err)) end
   local _, now = wing(pad)
   if now and aboard(now) == 0 then goHome(pad, now) end
