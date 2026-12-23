@@ -1,7 +1,7 @@
 -- Build and Conquer: Production. INTERNAL (Potassium). Built by tools/bc/ui/v3/apply.py from the single tools; edit those, not this file.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
-for _, k in ipairs({ "BC_PRODUCTION", "BC_ORDER", "BC_STOPORDER" }) do
+for _, k in ipairs({ "BC_PRODUCTION", "BC_ORDER", "BC_STOPORDER", "BC_AIR" }) do
   if G[k] then pcall(G[k].stop) G[k] = nil end
 end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
@@ -857,8 +857,8 @@ end)()
 -- ===== end of BC UI KIT =====
 local group = UI.group({ name = "BCProduction", title = "Production", order = 62, x = 0.38, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_production.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] == true,
-  sections = { { "order", "Order weapons" }, { "factories", "Factories" } },
-  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } } } })
+  sections = { { "order", "Order weapons" }, { "factories", "Factories" }, { "air", "Airfields" } },
+  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its equipment", "loadout peralatan bom amraam jdam harm alcm Also goes on those already there. Loading takes 3 seconds a round.", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
 function group.start.order()
 local UI = { at = group.ui("order") }
 -- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
@@ -1890,8 +1890,495 @@ task.spawn(function()
 end)
 
 end
+function group.start.air()
+local UI = { at = group.ui("air") }
+-- Build and Conquer: AIRCRAFT. Fills the empty places of jet aprons, hangars, airports and helipads with a mix the player chooses: so many
+-- of each kind, every kind with its own equipment. Only used inside the Production window. Same requests as the game's own windows:
+--   HeliRemotes.Base (base, "Buy", spot, kind)  puts one from your stock on an empty place (3 requests a second at most)
+--   (base, "Loadout", spot, "<station><code>...")  parked jets only; (base, "Pallets", spot, "11")  C-130J / A400M; (base, "Scrap", spot)
+-- What stands where: the AirWing attribute of the base, read with the game's HeliKinds.Decode.
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
+local G = (getgenv and getgenv()) or _G
+if G.BC_AIR then pcall(G.BC_AIR.stop) G.BC_AIR = nil end
+local alive, conns = true, {}
+local function current() return alive end
+local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
+local RS, Http = game:GetService("ReplicatedStorage"), game:GetService("HttpService")
+local lp = game:GetService("Players").LocalPlayer
+local K = { GAP = 0.4, ANSWER = 6, LOG = "bc_air_log.txt", FILE = "bc_air_plan.json", CONFIRM = 20 }
+local GROUPS = {   -- key, title, building templates
+  { "apron", "Jet aprons", { "MilitaryApron" } }, { "hangar", "Military hangars", { "SmallHangarMilitary", "MilitaryHangarLarge" } },
+  { "airport", "Civil airport", { "TerminalSmall", "SmallHangarCivilian", "LargeHangarCivilian" } }, { "pad", "Helipads", { "Helipad" } } }
+-- equipment by purpose: every station takes the first one of the list that fits there. The first entry is what it is about
+local ROLES = {
+  { "bomb", "Bomber", { "JDAM", "AMRAAM", "Sidewinder", "GunPod" } }, { "heavy", "Heavy bombs", { "GBU31", "JDAM", "AMRAAM", "Sidewinder", "GunPod" } },
+  { "air", "Air to air", { "AMRAAM", "Sidewinder", "GunPod" } }, { "glide", "Glide bombs, from far away", { "GlideBomb", "AMRAAM", "Sidewinder", "GunPod" } },
+  { "alcm", "Cruise missiles (ALCM)", { "ALCM", "JDAM" } }, { "cruise", "Cruise missiles (Tomahawk)", { "Cruise", "AMRAAM", "Sidewinder", "JDAM", "GunPod" } },
+  { "harm", "Against air defence radar", { "HARM", "AMRAAM", "Sidewinder", "JDAM", "GunPod" } } }
+-- S: written by the worker, read by the panel. V: written by clicks
+local S = { ready = false, groups = {}, kinds = {}, gear = {}, status = "", busy = false }
+-- V.want[kind] = { n = how many should stand there in the end, or "rest" = every place that is left, gear = key of the equipment } (saved)
+local V = { where = { apron = true, hangar = true }, want = {}, kind = nil, replace = false, start = false, stop = false, armed = nil }
+pcall(function()
+  local d = Http:JSONDecode(readfile(K.FILE))
+  for id, w in pairs(d.want) do if w.n == "rest" or tonumber(w.n) then V.want[id] = { n = w.n, gear = tostring(w.gear or "keep") } end end
+  V.where = { apron = d.where.apron == true, hangar = d.where.hangar == true, airport = d.where.airport == true, pad = d.where.pad == true }
+end)
+local function log(t)
+  local line = os.date("%m-%d %H:%M:%S ") .. t .. "\n"
+  if not pcall(appendfile, K.LOG, line) then pcall(writefile, K.LOG, line) end
+end
+local UI = UI.at
+-- ===== panel =====
+local win
+do
+  local function kind() for _, k in ipairs(S.kinds) do if k.id == V.kind then return k end end end
+  local function changed() V.change, V.dirty, V.armed = (V.change or 0) + 1, true, nil end
+  local function setCount(n)   -- how many of the chosen aircraft; 0 = not part of the plan
+    if S.busy or not V.kind then return end
+    local old = V.want[V.kind]
+    V.want[V.kind] = n ~= 0 and { n = n, gear = old and old.gear or "keep" } or nil
+    changed()
+  end
+  local function geared() for _, w in pairs(V.want) do if w.gear ~= "keep" then return true end end return false end
+  win = UI.window({ name = "BCAir", title = "Airfields", order = 63, conns = conns, current = current, keyFile = "bc_key_air.txt",
+    sub = function()
+      if S.busy then return "Working on your bases" end
+      local n = 0
+      for _ in pairs(V.want) do n += 1 end
+      return n == 0 and "Nothing planned yet" or n == 1 and "1 kind of aircraft planned" or n .. " kinds of aircraft planned"
+    end,
+    tick = function()
+      V.shown = win.visible
+      if V.armed and os.clock() - V.armed > K.CONFIRM then V.armed = nil end
+    end })
+  local p = win.page()
+  local function listing() return kind() == nil end
+  local s = p:section("Where", { when = listing, find = "jet apron hangar helipad airport pesawat bandara", help = "Only finished buildings count." })
+  for _, g in ipairs(GROUPS) do
+    s:toggle({ label = g[2], help = function()
+      local n = S.groups[g[1]]
+      if not n then return "Loading" end
+      if n.bases == 0 then return "You have none" end
+      return ("%d built, %d of %d places in use"):format(n.bases, n.used, n.places) .. (g[1] == "pad" and ". Osprey Capture needs empty pads" or "")
+    end, get = function() return V.where[g[1]] == true end, click = function() if not S.busy then V.where[g[1]] = not V.where[g[1]] changed() end end })
+  end
+  s = p:section("Which aircraft", { when = listing, find = "bomber fighter jet b-52 f-35 f-15 f-16 a-10", help = "Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock." })
+  s:list({ empty = "Nothing yet", emptyHelp = function() return S.ready and "Research or order an aircraft first" or "Loading" end, items = function()
+    local rows = {}
+    for _, k in ipairs(S.kinds) do
+      local w = V.want[k.id]
+      rows[#rows + 1] = { title = k.name, dim = not w and k.stock == 0 and k.same == 0, side = w and (w.n == "rest" and "Fills the rest" or w.n .. " wanted") or "",
+        sub = ("%d in stock, %d placed"):format(k.stock, k.same) .. (w and k.place > 0 and (", %d to place"):format(k.place) or "")
+          .. (w and k.missing > 0 and (", %d not possible: %s"):format(k.missing, k.why or "") or "") .. (k.known and "" or ", not researched"),
+        click = function() V.kind = k.id V.change = (V.change or 0) + 1 end }
+    end
+    return rows
+  end })
+  s = p:section(function() local k = kind() return k and k.name or "" end, { when = function() return not listing() end, help = function()
+    local k = kind()
+    return k and ("%d in stock, %d placed"):format(k.stock, k.same) .. (k.place > 0 and (", %d to place"):format(k.place) or "") .. (k.missing > 0 and (", %d not possible: %s"):format(k.missing, k.why or "") or "") or ""
+  end })
+  s:buttons({ { text = "Back to all aircraft", click = function() V.kind = nil end } })
+  s:field({ label = "How many", help = "In total, those already there count", width = 90, placeholder = "0", follow = true, get = function()
+    local w = V.want[V.kind]
+    return w and (w.n == "rest" and "rest" or w.n) or ""
+  end, set = function(t)
+    local n = tonumber((t:gsub("%D", "")))
+    setCount(n and math.min(math.floor(n), 999) or 0)
+    local w = V.want[V.kind]
+    return w and w.n or ""
+  end })
+  s:buttons({ { text = "One more", click = function()
+    local w, k = V.want[V.kind], kind()
+    setCount((w and tonumber(w.n) or k and k.same or 0) + 1)
+  end }, { text = "Fill the rest", click = function() setCount("rest") end }, { text = "None", click = function() setCount(0) end } })
+  s = p:section("Its equipment", { find = "loadout peralatan bom amraam jdam harm alcm", when = function() return not listing() and V.want[V.kind] ~= nil end, help = "Also goes on those already there. Loading takes 3 seconds a round." })
+  s:list({ items = function()
+    local rows, w = {}, V.want[V.kind]
+    for _, g in ipairs(S.gear) do rows[#rows + 1] = { title = g.name, sub = g.sub, check = w ~= nil and w.gear == g.key, click = function() if w and not S.busy then w.gear = g.key changed() end end } end
+    return rows
+  end })
+  s = p:section(nil, { when = function() return listing() and next(V.want) ~= nil end })
+  s:toggle({ label = "Replace aircraft outside the plan", help = "When no place is empty. They are scrapped for half their price", get = function() return V.replace end, click = function() if not S.busy then V.replace = not V.replace changed() end end })
+  win.footer:note({ max = 70, text = function()
+    if V.armed then return ("This scraps %d aircraft and cannot be undone. Click again to do it."):format(S.scrap or 0) end
+    return S.status ~= "" and S.status or "Choose where, then how many of each aircraft."
+  end })
+  win.footer:buttons({ { text = function()
+    if S.busy then return V.stop and "Stopping..." or "Stop" end
+    if next(V.want) == nil then return kind() and "Set how many first" or "Choose an aircraft first" end
+    if V.armed then return ("Scrap %d and go on"):format(S.scrap or 0) end
+    if (S.place or 0) > 0 then return ("Place %d aircraft"):format(S.place) .. (geared() and " and equip" or "") end
+    return geared() and "Equip them" or "Nothing to place"
+  end, kind = function()
+    if S.busy or V.armed then return "danger" end
+    return next(V.want) ~= nil and ((S.place or 0) > 0 or geared()) and "primary" or "off"
+  end, click = function()
+    if S.busy then V.stop = true return end
+    if next(V.want) == nil or (S.place or 0) == 0 and not geared() then return end
+    if (S.scrap or 0) > 0 and not V.armed then V.armed = os.clock() return end
+    V.armed, V.start = nil, true
+  end } }, { big = true })
+end
+win.run()
+G.BC_AIR = { stop = function()
+  alive = false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+end }
+
+-- ===== worker: everything of the game happens in this thread =====
+local Mine = (function()   -- your own buildings: one list for all BC windows (G.BC_MINE). The server has 30,000 buildings; reading them all
+  -- again and again was the main reason for lag. Read once, then kept up to date by events; read again every 30 minutes.
+  local env = (getgenv and getgenv()) or _G
+  local R = env.BC_MINE
+  if type(R) == "table" and R.v == 1 then return R end
+  R = { v = 1, of = {}, by = {}, lists = {}, count = 0, ready = false }
+  env.BC_MINE = R
+  local me = game:GetService("Players").LocalPlayer.UserId
+  local fresh = {}
+  local function add(m)   -- false = the game has not told whose it is yet
+    if R.of[m] then return true end
+    local owner = m:GetAttribute("PlacementOwnerUserId")
+    if owner ~= me then return owner ~= nil end
+    local t = m:GetAttribute("RoadTemplateName") or ""
+    R.by[t] = R.by[t] or {}
+    R.by[t][m], R.of[m], R.count = true, t, R.count + 1
+    R.lists[t], R.all = nil, nil
+    return true
+  end
+  local function drop(m)
+    local t = R.of[m]
+    if not t then return end
+    R.by[t][m], R.of[m], R.count = nil, nil, R.count - 1
+    R.lists[t], R.all = nil, nil
+  end
+  function R.list(t)   -- your buildings of one template, or all of them
+    local list = t and R.lists[t] or not t and R.all
+    if list then return list end
+    list = {}
+    for m in pairs(t and (R.by[t] or {}) or R.of) do list[#list + 1] = m end
+    if t then R.lists[t] = list else R.all = list end
+    return list
+  end
+  task.spawn(function()
+    local placed = workspace:WaitForChild("PlacedRoads", 60)
+    if not placed then return end
+    placed.ChildAdded:Connect(function(m) fresh[#fresh + 1] = { m, os.clock(), 0 } end)
+    placed.ChildRemoved:Connect(drop)
+    local fullAt = -math.huge
+    while env.BC_MINE == R do
+      if os.clock() - fullAt > 1800 then
+        fullAt = os.clock()
+        for i, m in ipairs(placed:GetChildren()) do
+          add(m)
+          if i % 1000 == 0 then task.wait() end   -- spread over many frames
+        end
+        for m in pairs(table.clone(R.of)) do if not m.Parent then drop(m) end end
+        R.ready = true
+      end
+      local now, todo, keep = os.clock(), fresh, {}
+      fresh = keep
+      for _, e in ipairs(todo) do
+        if now - e[2] < 1 then keep[#keep + 1] = e   -- attributes need a moment
+        elseif e[1].Parent and not add(e[1]) and e[3] < 3 then keep[#keep + 1] = { e[1], now + 2, e[3] + 1 } end
+      end
+      task.wait(0.5)
+    end
+  end)
+  return R
+end)()
+task.spawn(function()
+  local HeliKinds, Jets, Orders, Pallets, Base
+  local answer = { at = -1, ok = true, text = "" }
+  local okLoad, err = pcall(function()
+    HeliKinds, Jets = require(RS:WaitForChild("HeliKinds", 20)), require(RS:WaitForChild("JetWeapons", 20))
+    Orders, Pallets = require(RS:WaitForChild("WeaponOrders", 20)), require(RS:WaitForChild("PalletStrike", 20))
+    local remotes = RS:WaitForChild("HeliRemotes", 20)
+    Base = remotes:WaitForChild("Base", 20)
+    table.insert(conns, remotes:WaitForChild("Result", 20).OnClientEvent:Connect(function(ok, text) answer = { at = os.clock(), ok = ok ~= false, text = tostring(text or "") } end))
+  end)
+  if not okLoad then S.status = "Could not read the game's lists: " .. tostring(err) return end
+  local function stock(id)
+    local o = Orders.Get(id)
+    return o and tonumber(lp:GetAttribute(o.totalAttribute or id .. "Total")) or 0
+  end
+  local function wing(base, spec)   -- place -> { kind, id }; kind = true: something is there that cannot be read
+    local text, out = tostring(base:GetAttribute("AirWing") or ""), {}
+    for i, r in pairs(HeliKinds.Decode(text, spec).spots) do out[i] = { kind = HeliKinds.Find(r.kind) or true, id = r.id } end
+    for part in (text:match("^([^|]*)") or ""):gmatch("[^,]+") do
+      local i = tonumber(part:match("^(%d+):"))
+      if i and not out[i] then out[i] = { kind = true } end
+    end
+    return out
+  end
+  local function bases(where)
+    local list = {}
+    for _, g in ipairs(GROUPS) do
+      if where == nil or where[g[1]] then
+        for _, t in ipairs(g[3]) do
+          for _, m in ipairs(Mine.list(t)) do
+            local spec, name = HeliKinds.BaseSpec(m)
+            if spec and m.Parent and m:GetAttribute("Destroyed") ~= true and m:GetAttribute("UnderConstruction") ~= true then
+              list[#list + 1] = { m = m, spec = spec, name = name, group = g[1], wing = wing(m, spec) }
+            end
+          end
+        end
+      end
+    end
+    return list
+  end
+  -- shares the places out: who needs the most special place comes first (B-52: an apron of its own; C-130J, A400M: an end of the apron),
+  -- then fixed numbers, "rest" takes turns. jobs = { base, spec, spot, kind, scrap = id or nil }
+  local function assign(list)
+    local jobs, by, taken = {}, {}, {}
+    for _, k in ipairs(HeliKinds.List) do by[k.id] = { kind = k, same = {}, place = 0, scrap = 0, left = stock(k.id) } end
+    for _, b in ipairs(list) do
+      taken[b] = {}
+      for i, w in pairs(b.wing) do
+        taken[b][i] = w.kind
+        if w.kind ~= true then table.insert(by[w.kind.id].same, { base = b.m, spec = b.spec, spot = i, id = w.id }) end
+      end
+    end
+    local function free(k)
+      for _, b in ipairs(list) do
+        for i = 1, b.spec.spots do
+          if taken[b][i] == nil and (b.spec.pivotSpots == nil or b.spec.pivotSpots[i]) and HeliKinds.FitsSpot(k, b.name, i)
+            and HeliKinds.SpotClear(b.spec, i, k, function(n) return taken[b][n] end) then return b, i end
+        end
+      end
+    end
+    local function other(k)   -- a place of an aircraft that is not part of the plan
+      if k.wide or k.huge then return end
+      for _, b in ipairs(list) do
+        for i, w in pairs(b.wing) do
+          if taken[b][i] == w.kind and w.kind ~= true and V.want[w.kind.id] == nil and HeliKinds.FitsSpot(k, b.name, i) then return b, i, w.id end
+        end
+      end
+    end
+    local function put(k)
+      local e = by[k.id]
+      if e.left <= 0 then e.why = "not in stock" return false end
+      local b, i, id = free(k)
+      if not b and V.replace then b, i, id = other(k) end
+      if not b then e.why = k.huge and "needs a jet apron without other aircraft" or k.wide and "needs the end of a jet apron" or "no empty place" return false end
+      taken[b][i] = id and true or k
+      if id then e.scrap += 1 end
+      e.left, e.place = e.left - 1, e.place + 1
+      jobs[#jobs + 1] = { base = b.m, spec = b.spec, spot = i, kind = k, scrap = id }
+      return true
+    end
+    local fixed, rest = {}, {}
+    for n, k in ipairs(HeliKinds.List) do
+      local w = V.want[k.id]
+      if w then table.insert(w.n == "rest" and rest or fixed, { k = k, n = n, first = k.huge and 1 or k.wide and 2 or k.long and 3 or 4 }) end
+    end
+    local function order(a, b) if a.first ~= b.first then return a.first < b.first end return a.n < b.n end
+    table.sort(fixed, order)
+    table.sort(rest, order)
+    for _, f in ipairs(fixed) do
+      local e = by[f.k.id]
+      local need = math.max((tonumber(V.want[f.k.id].n) or 0) - #e.same, 0)
+      while need > 0 and put(f.k) do need -= 1 end
+      e.missing = need
+    end
+    local going = true
+    while going do
+      going = false
+      for _, f in ipairs(rest) do if put(f.k) then going = true end end
+    end
+    return jobs, by
+  end
+  local function describe(gear)   -- "9 JDAM, 4 AMRAAM"
+    local n, order = {}, {}
+    for _, st in ipairs(Jets.StationList(gear)) do
+      local name = Jets.Munitions[gear[st]].short
+      if not n[name] then n[name] = 0 order[#order + 1] = name end
+      n[name] += Jets.RoundsAt(gear[st], st)
+    end
+    for i, name in ipairs(order) do order[i] = name == Jets.Munitions.GunPod.short and "gun" or n[name] .. " " .. name end
+    return table.concat(order, ", ")
+  end
+  local function gearOf(kind)   -- what can be chosen for this aircraft
+    local out = { { key = "keep", name = "Leave it as it is", sub = "New ones get the game's standard equipment" } }
+    local carrier = Pallets.Carrier(kind.id)
+    if carrier then
+      out[#out + 1] = { key = "pallet", name = "Full of ALCMs", sub = carrier.pallets * Pallets.PerPallet .. " ALCM", action = Pallets.BaseAction, text = string.rep("1", carrier.pallets) }
+      out[#out + 1] = { key = "cargo", name = "No missiles", sub = "Free for troops and vehicles", action = Pallets.BaseAction, text = string.rep("0", carrier.pallets) }
+    elseif HeliKinds.HasLoadout(kind) then
+      local frame = Jets.Airframe(kind.id)
+      local seen = {}
+      local function add(key, name, text)
+        local gear = Jets.Decode(text)
+        if gear and Jets.FitsAirframe(gear, kind.id) and not seen[text] then
+          seen[text] = true
+          out[#out + 1] = { key = key, name = name, sub = describe(gear), action = "Loadout", text = text }
+        end
+      end
+      add("standard", "Standard", Jets.Encode(Jets.Decode(frame.default)))
+      for _, r in ipairs(ROLES) do
+        local gear, main = {}, false
+        for _, st in ipairs(frame.stations) do
+          for _, w in ipairs(r[3]) do if Jets.Offers(w, st) then gear[st], main = w, main or w == r[3][1] break end end
+        end
+        if main then add(r[1], r[2], Jets.Encode(gear)) end
+      end
+      pcall(function()   -- saved in the game's own Loadout window
+        local d = Http:JSONDecode(lp:GetAttribute("SavedLoadouts"))
+        for i, l in ipairs(d[kind.id].l) do add("saved" .. i, "Saved: " .. tostring(l[1]), l[2]) end
+      end)
+    end
+    return out
+  end
+  local function models()   -- id -> aircraft in the world
+    local by, folder = {}, workspace:FindFirstChild(HeliKinds.FolderName)
+    for _, h in ipairs(folder and folder:GetChildren() or {}) do
+      if h:GetAttribute("OwnerUserId") == lp.UserId and h:GetAttribute("Destroyed") ~= true then by[h:GetAttribute("HeliId") or ""] = h end
+    end
+    return by
+  end
+  local nextAt = 0
+  local function send(...)
+    if nextAt > os.clock() then task.wait(nextAt - os.clock()) end
+    nextAt = os.clock() + K.GAP
+    Base:FireServer(...)
+  end
+  local function waitFor(test)   -- true, or false and what the game said
+    local t0 = os.clock()
+    while current() and os.clock() - t0 < K.ANSWER do
+      if test() then return true end
+      if answer.at >= t0 and not answer.ok then return false, answer.text end
+      task.wait(0.1)
+    end
+    return test(), "no answer from the game"
+  end
+
+  local function look()   -- numbers for the panel
+    local all = bases(nil)
+    local groups, chosen = {}, {}
+    for _, g in ipairs(GROUPS) do groups[g[1]] = { bases = 0, places = 0, used = 0 } end
+    for _, b in ipairs(all) do
+      local g = groups[b.group]
+      g.bases += 1
+      local huge = 0
+      for _ in pairs(b.spec.hugeSpots or {}) do huge += 1 end
+      g.places += b.spec.spots - huge
+      for _ in pairs(b.wing) do g.used += 1 end
+      if V.where[b.group] then chosen[#chosen + 1] = b end
+    end
+    local jobs, by = assign(chosen)
+    local kinds, scrap = {}, 0
+    for _, k in ipairs(HeliKinds.List) do
+      local e, have, known = by[k.id], stock(k.id), lp:GetAttribute("Research_" .. k.id) == true
+      scrap += e.scrap
+      if known or have > 0 or #e.same > 0 or V.want[k.id] then
+        kinds[#kinds + 1] = { id = k.id, name = k.name, short = k.short, stock = have, known = known, same = #e.same, place = e.place, missing = e.missing or 0, why = e.why }
+      end
+    end
+    S.place, S.scrap = #jobs, scrap
+    S.groups, S.kinds, S.gear = groups, kinds, V.kind and HeliKinds.Find(V.kind) and gearOf(HeliKinds.Find(V.kind)) or {}
+    S.ready = Mine.ready
+  end
+
+  local function equip(kind, gear)   -- everything of this kind in the chosen places; returns done, flying, not yet
+    local _, by = assign(bases(V.where))
+    local list = by[kind.id].same
+    local function count()
+      local world, todo, set, flying = models(), {}, 0, 0
+      for _, x in ipairs(list) do
+        local h = world[x.id]
+        if h and h:GetAttribute(gear.action == "Loadout" and "JetLoadout" or Pallets.WantSlotsAttribute) == gear.text then set += 1
+        elseif h and h:GetAttribute("HeliMode") ~= "Parked" then flying += 1
+        else todo[#todo + 1] = x end
+      end
+      return todo, set, flying
+    end
+    for _ = 1, 2 do
+      local todo = count()
+      for i, x in ipairs(todo) do
+        if V.stop or not current() then break end
+        S.status = ("Equipping %s, %d of %d"):format(kind.name, i, #todo)
+        send(x.base, gear.action, x.spot, gear.text)
+      end
+      if #todo == 0 or V.stop then break end
+      task.wait(2)
+    end
+    local todo, set, flying = count()
+    return set, flying, #todo
+  end
+  local function apply()
+    local jobs = assign(bases(V.where))
+    local placed, scrapped, failed, row, why = 0, 0, 0, {}, nil
+    local plan = {}
+    for id, w in pairs(V.want) do plan[#plan + 1] = id .. "=" .. tostring(w.n) .. "/" .. w.gear end
+    log(("MULAI %d pesawat, ganti %s, rencana %s"):format(#jobs, tostring(V.replace), table.concat(plan, " ")))
+    for i, x in ipairs(jobs) do
+      if V.stop or not current() then break end
+      local id, ok, text = x.kind.id, true, nil
+      if (row[id] or 0) < 3 then   -- three refusals in a row: no use in going on with this kind
+        S.status = ("Placing %s, %d of %d"):format(x.kind.name, i, #jobs)
+        local function there() return wing(x.base, x.spec)[x.spot] end
+        if x.scrap then   -- only one that stands on its place; the game pays half its price
+          local h, now = models()[x.scrap], there()
+          if h and now and now.id == x.scrap and h:GetAttribute("HeliMode") == "Parked" and stock(id) > 0 then
+            send(x.base, "Scrap", x.spot, nil)
+            ok, text = waitFor(function() return there() == nil end)
+            if ok then scrapped += 1 end
+          else ok, text = false, "the old one is flying" end
+        end
+        if ok then
+          send(x.base, "Buy", x.spot, id)
+          ok, text = waitFor(function() local w = there() return w ~= nil and w.kind == x.kind end)
+        end
+        if ok then placed, row[id] = placed + 1, 0
+        else
+          failed, row[id], why = failed + 1, (row[id] or 0) + 1, text
+          log(("GAGAL %s tempat %d: %s"):format(id, x.spot, tostring(text)))
+        end
+      end
+    end
+    local set, flying, missing, geared = 0, 0, 0, false
+    if placed > 0 then task.wait(1) end
+    for id, w in pairs(table.clone(V.want)) do
+      local kind = HeliKinds.Find(id)
+      for _, g in ipairs(kind and gearOf(kind) or {}) do
+        if g.key == w.gear and g.text and not V.stop and current() then
+          local a, b, c = equip(kind, g)
+          set, flying, missing, geared = set + a, flying + b, missing + c, true
+          log(("PERALATAN %s %s: %d terpasang, %d terbang, %d belum"):format(id, g.text, a, b, c))
+        end
+      end
+    end
+    local t = { V.stop and "Stopped." or "Done.", ("%d placed"):format(placed) .. (scrapped > 0 and (", %d scrapped"):format(scrapped) or "") .. "." }
+    if geared then t[#t + 1] = ("%d equipped."):format(set) end
+    if flying > 0 then t[#t + 1] = ("%d are flying, apply again when they are back."):format(flying) end
+    if missing > 0 then t[#t + 1] = ("%d did not take the equipment yet."):format(missing) end
+    if failed > 0 then t[#t + 1] = ("%d refused: %s"):format(failed, tostring(why)) end
+    S.status = table.concat(t, " ")
+    log(S.status)
+  end
+
+  local lookAt, seen = -math.huge, nil
+  while current() do
+    if V.start then
+      V.start, V.stop, S.busy = false, false, true
+      local ok, e = pcall(apply)
+      if not ok then S.status = "Error: " .. tostring(e) log(S.status) end
+      S.busy, lookAt = false, -math.huge
+    end
+    if V.dirty then V.dirty = false pcall(function() writefile(K.FILE, Http:JSONEncode({ want = V.want, where = V.where })) end) end
+    if V.shown and not S.busy and (os.clock() - lookAt > 3 or V.change ~= seen) then
+      lookAt, seen = os.clock(), V.change
+      local ok, e = pcall(look)
+      if not ok then S.status = "Error: " .. tostring(e) end
+    end
+    task.wait(0.2)
+  end
+end)
+
+end
 G.BC_PRODUCTION = { show = function() group.visible = not group.visible end, shown = function() return group.visible end, stop = function()
-  for _, k in ipairs({ "BC_ORDER", "BC_STOPORDER" }) do if G[k] then pcall(G[k].stop) G[k] = nil end end
+  for _, k in ipairs({ "BC_ORDER", "BC_STOPORDER", "BC_AIR" }) do if G[k] then pcall(G[k].stop) G[k] = nil end end
   alive = false
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   pcall(function() group.gui:Destroy() end)
