@@ -1,7 +1,7 @@
 -- Build and Conquer: War. INTERNAL (Potassium). Built by tools/bc/ui/v3/apply.py from the single tools; edit those, not this file.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
-for _, k in ipairs({ "BC_WAR", "BC_ATTACK", "BC_OSPREY", "BC_HUB" }) do
+for _, k in ipairs({ "BC_WAR", "BC_ATTACK", "BC_OSPREY", "BC_HUB", "BC_INTEL" }) do
   if G[k] then pcall(G[k].stop) G[k] = nil end
 end
 local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
@@ -857,8 +857,8 @@ end)()
 -- ===== end of BC UI KIT =====
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
-  sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" } },
-  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } } } })
+  sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" }, { "intel", "Intel" } },
+  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } }, intel = { { "What everyone owns", "intel stok stock espionage musuh interceptor Live, no espionage needed. Click a country for the full list.", "main", "" }, { "Allies", "", "main", "" }, { "Back", "", "main", "" }, { "Attack this country", "", "main", "" } } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -3190,6 +3190,11 @@ do
     closed = function() if st.stopAll then st.stopAll() end end,
     tick = function()
       st.list = enemies()
+      if G.BC_WANT_ENEMY and not running and not st.scanning then   -- chosen in Intel
+        local uid = G.BC_WANT_ENEMY
+        G.BC_WANT_ENEMY, st.mode = nil, "city"
+        chooseEnemy(uid)
+      end
       st.unitsShown = win.visible and win.tab == "attack" and st.mode == "units"
       st.wantTargets = win.visible and win.tab == "attack" and st.mode == "city"
       if st.armed and not running and not st.scanning and st.mode == "city" and st.enemyUid and st.warsMode() then
@@ -5956,8 +5961,149 @@ end)
 
 
 end
+function group.start.intel()
+local UI = { at = group.ui("intel") }
+-- Build and Conquer: INTEL. What every player on this server owns. READ ONLY: the server sends these numbers to everyone
+-- (attributes <Weapon>Total and Squad_<id> of the player), nothing is asked for or sent. Only used inside the War window.
+if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
+local G = (getgenv and getgenv()) or _G
+if G.BC_INTEL then pcall(G.BC_INTEL.stop) G.BC_INTEL = nil end
+local alive, conns = true, {}
+local function current() return alive end
+local GUI_PARENT = (gethui and gethui()) or game:GetService("CoreGui")
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local lp = Players.LocalPlayer
+local GROUPS = {   -- key, title, categories of the game
+  { "shield", "Interceptors", { Interceptors = true } }, { "missile", "Missiles", { Missiles = true } }, { "drone", "Drones", { Drones = true } },
+  { "air", "Aircraft", { Helicopters = true } }, { "ship", "Ships", { Naval = true } }, { "land", "Vehicles and artillery", { Vehicles = true, Artillery = true } },
+  { "troop", "Troops", {} }, { "gun", "Small arms", { Firearms = true } } }
+local SMALL = { StingerMissile = true }   -- stops drones and cruise missiles only: listed, but not counted as defence against missiles
+-- S.items = { { name, attr, group, small } } from the game's own lists; S.players = what the panel shows, best target first
+local S = { items = nil, err = nil, players = {}, me = nil }
+local V = { pick = nil, sort = "easy" }
+
+local function read(p)   -- one player's numbers
+  local r = { id = p.UserId, user = p.Name, n = {}, sum = { shield = 0, missile = 0, drone = 0, air = 0, ship = 0, land = 0, troop = 0, gun = 0 } }
+  local country = tostring(p:GetAttribute("CountryName") or "")
+  r.name = country ~= "" and country or p.DisplayName
+  for i, it in ipairs(S.items) do
+    local n = tonumber(p:GetAttribute(it.attr)) or 0
+    r.n[i] = n
+    if not it.small then r.sum[it.group] += n end
+  end
+  local stats = p:FindFirstChild("leaderstats")
+  local money = stats and stats:FindFirstChild("Money")
+  r.money = money and tonumber(money.Value) or nil
+  return r
+end
+local function rate(r, me)   -- interceptors against everything I could fire
+  if r.sum.shield == 0 then return "Open", 0 end
+  local x = r.sum.shield / math.max(me.sum.missile + me.sum.drone, 1)
+  return x < 0.25 and "Easy" or x < 1 and "Fair" or "Hard", x
+end
+local function refresh()   -- panel thread, every 2 seconds while the page is open
+  if not S.items then return end
+  local friends = "," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","
+  local me, list = read(lp), {}
+  for _, p in ipairs(Players:GetPlayers()) do
+    if p ~= lp then
+      local r = read(p)
+      r.friend = friends:find("," .. p.UserId .. ",", 1, true) ~= nil
+      r.rate = rate(r, me)
+      list[#list + 1] = r
+    end
+  end
+  local function key(r) return V.sort == "threat" and -(r.sum.missile + r.sum.drone) or V.sort == "rich" and -(r.money or 0) or r.sum.shield end
+  table.sort(list, function(a, b) local x, y = key(a), key(b) if x ~= y then return x < y end return a.name < b.name end)
+  S.me, S.players = me, list
+end
+local UI = UI.at
+-- ===== panel =====
+local win
+do
+  local function commas(n)
+    return (tostring(math.floor(n + 0.5)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", ""))
+  end
+  local function short(n) return n >= 1e9 and ("%.1fB"):format(n / 1e9) or n >= 1e6 and ("%.1fM"):format(n / 1e6) or n >= 1e4 and ("%.0fk"):format(n / 1e3) or commas(n) end
+  local function chosen() for _, r in ipairs(S.players) do if r.id == V.pick then return r end end end
+  local function listing() return chosen() == nil end
+  win = UI.window({ name = "BCIntel", title = "Intel", order = 61, conns = conns, current = current, keyFile = "bc_key_intel.txt",
+    sub = function() return S.err and "Could not read the game's lists" or ("%d players on this server"):format(#S.players) end,
+    tick = function()
+      if not win.visible or V.at and os.clock() - V.at < 2 and V.sorted == V.sort then return end
+      V.at, V.sorted = os.clock(), V.sort
+      refresh()
+    end })
+  local p = win.page()
+  -- everybody
+  local s = p:section("What everyone owns", { find = "intel stok stock espionage musuh interceptor", when = listing, help = "Live, no espionage needed. Click a country for the full list." })
+  s:choice({ options = { { "easy", "Weakest first" }, { "threat", "Most missiles" }, { "rich", "Richest" } }, get = function() return V.sort end, pick = function(k) V.sort = k end })
+  local function rows(friend)
+    local out = {}
+    for _, r in ipairs(S.players) do
+      if r.friend == friend then
+        out[#out + 1] = { title = r.name, side = friend and "@" .. r.user or r.rate, click = function() V.pick = r.id end,
+          sub = V.sort == "rich" and ("@%s.  $%s"):format(r.user, short(r.money or 0)) or ("%s interceptors, %s missiles, %s drones"):format(short(r.sum.shield), short(r.sum.missile), short(r.sum.drone)) }
+      end
+    end
+    return out
+  end
+  s:list({ empty = "Nobody else is here", emptyHelp = function() return S.items == nil and not S.err and "Reading the lists" or "" end, items = function() return rows(false) end })
+  s:note({ when = function() return S.me ~= nil end, text = function()
+    return ("Open: no interceptors. Easy, Fair, Hard: their interceptors against your %s missiles and drones. Guns and Stingers do not count."):format(short(S.me.sum.missile + S.me.sum.drone))
+  end })
+  p:section("Allies", { when = function() return listing() and #rows(true) > 0 end }):list({ items = function() return rows(true) end })
+  -- one country
+  s = p:section(function() local r = chosen() return r and r.name or "" end, { when = function() return not listing() end, help = function()
+    local r = chosen()
+    return r and ("@%s%s. Next to each number: what you have."):format(r.user, r.money and ", $" .. short(r.money) or "") or ""
+  end })
+  s:buttons({ { text = "Back", click = function() V.pick = nil end },
+    { text = "Attack this country", when = function() local r = chosen() return r ~= nil and not r.friend end, click = function()   -- only chooses it there, nothing is fired
+      G.BC_WANT_ENEMY = V.pick
+      G.BC_JUMP = { gui = "BCWar", section = "attack", page = "attack", title = "Enemy" }
+    end } })
+  for _, g in ipairs(GROUPS) do
+    local function items()
+      local r, out = chosen(), {}
+      if not (r and S.me and S.items) then return out end
+      for i, it in ipairs(S.items) do
+        if it.group == g[1] and r.n[i] > 0 then out[#out + 1] = { title = it.name, side = ("%s   you %s"):format(commas(r.n[i]), commas(S.me.n[i])) } end
+      end
+      return out
+    end
+    p:section(g[2], { when = function() return not listing() and (g[1] == "shield" or g[1] == "missile" or #items() > 0) end, help = function()
+      local r = chosen()
+      return r and ("%s in total, you %s"):format(commas(r.sum[g[1]]), commas(S.me.sum[g[1]])) or ""
+    end }):list({ empty = "None", items = items })
+  end
+end
+win.run()
+G.BC_INTEL = { stop = function()
+  alive = false
+  for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+end }
+task.spawn(function()   -- the game's lists: its modules are only touched in this thread
+  local ok, err = pcall(function()
+    local Orders, Squads = require(RS:WaitForChild("WeaponOrders", 20)), require(RS:WaitForChild("SquadCatalog", 20))
+    local items = {}
+    for _, o in ipairs(Orders.GetOrderedItems()) do
+      for _, g in ipairs(GROUPS) do
+        if g[3][o.category or "Firearms"] and (o.totalAttribute or o.outputAttribute) then
+          items[#items + 1] = { name = o.displayName or o.id, attr = o.totalAttribute or o.id .. "Total", group = g[1], small = SMALL[o.id] }
+        end
+      end
+    end
+    for _, q in ipairs(Squads.GetOrderedItems()) do items[#items + 1] = { name = q.displayName or q.id, attr = "Squad_" .. q.id, group = "troop" } end
+    S.items = items
+  end)
+  if not ok then S.err = tostring(err) end
+end)
+
+end
 G.BC_WAR = { show = function() group.visible = not group.visible end, shown = function() return group.visible end, stop = function()
-  for _, k in ipairs({ "BC_ATTACK", "BC_OSPREY", "BC_HUB" }) do if G[k] then pcall(G[k].stop) G[k] = nil end end
+  for _, k in ipairs({ "BC_ATTACK", "BC_OSPREY", "BC_HUB", "BC_INTEL" }) do if G[k] then pcall(G[k].stop) G[k] = nil end end
   alive = false
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   pcall(function() group.gui:Destroy() end)
