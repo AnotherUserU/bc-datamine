@@ -5983,6 +5983,8 @@ local SMALL = { StingerMissile = true }   -- stops drones and cruise missiles on
 local S = { items = nil, err = nil, players = {}, me = nil }
 local V = { pick = nil, sort = "easy" }
 
+local SUMS = { WeaponTotal = true, SquadTotal = true, SquadDeployedTotal = true }   -- only add up the others
+local function words(k) return (k:gsub("Total$", ""):gsub("Stored$", ""):gsub("(%l)(%u)", "%1 %2"):gsub("(%a)(%d)", "%1 %2")) end
 local function read(p)   -- one player's numbers
   local r = { id = p.UserId, user = p.Name, n = {}, sum = { shield = 0, missile = 0, drone = 0, air = 0, ship = 0, land = 0, troop = 0, gun = 0 } }
   local country = tostring(p:GetAttribute("CountryName") or "")
@@ -5992,7 +5994,17 @@ local function read(p)   -- one player's numbers
     r.n[i] = n
     if not it.small then r.sum[it.group] += n end
   end
+  r.other, r.city = {}, {}   -- name -> number
+  for k, v in pairs(p:GetAttributes()) do   -- whatever the game's lists do not name
+    if tonumber(v) and not S.known[k] and not SUMS[k] then
+      if k:find("Total$") then r.other[words(k)] = tonumber(v) elseif k:find("Stored$") then r.city[words(k)] = tonumber(v) end
+    end
+  end
   local stats = p:FindFirstChild("leaderstats")
+  for _, c in ipairs(stats and stats:GetChildren() or {}) do
+    local n = c:IsA("ValueBase") and tonumber(c.Value)
+    if n then r.city[words(c.Name)] = n end
+  end
   local money = stats and stats:FindFirstChild("Money")
   r.money = money and tonumber(money.Value) or nil
   return r
@@ -6014,7 +6026,7 @@ local function refresh()   -- panel thread, every 2 seconds while the page is op
       list[#list + 1] = r
     end
   end
-  local function key(r) return V.sort == "threat" and -(r.sum.missile + r.sum.drone) or V.sort == "rich" and -(r.money or 0) or r.sum.shield end
+  local function key(r) return V.sort == "threat" and -(r.sum.missile + r.sum.drone) or V.sort == "air" and -r.sum.air or V.sort == "rich" and -(r.money or 0) or r.sum.shield end
   table.sort(list, function(a, b) local x, y = key(a), key(b) if x ~= y then return x < y end return a.name < b.name end)
   S.me, S.players = me, list
 end
@@ -6038,13 +6050,13 @@ do
   local p = win.page()
   -- everybody
   local s = p:section("What everyone owns", { find = "intel stok stock espionage musuh interceptor", when = listing, help = "Live, no espionage needed. Click a country for the full list." })
-  s:choice({ options = { { "easy", "Weakest first" }, { "threat", "Most missiles" }, { "rich", "Richest" } }, get = function() return V.sort end, pick = function(k) V.sort = k end })
+  s:choice({ options = { { "easy", "Weakest first" }, { "threat", "Most missiles" }, { "air", "Most aircraft" }, { "rich", "Richest" } }, cols = 2, get = function() return V.sort end, pick = function(k) V.sort = k end })
   local function rows(friend)
     local out = {}
     for _, r in ipairs(S.players) do
       if r.friend == friend then
         out[#out + 1] = { title = r.name, side = friend and "@" .. r.user or r.rate, click = function() V.pick = r.id end,
-          sub = V.sort == "rich" and ("@%s.  $%s"):format(r.user, short(r.money or 0)) or ("%s interceptors, %s missiles, %s drones"):format(short(r.sum.shield), short(r.sum.missile), short(r.sum.drone)) }
+          sub = V.sort == "rich" and ("@%s.  $%s"):format(r.user, short(r.money or 0)) or ("%s interceptors, %s missiles, %s drones, %s aircraft"):format(short(r.sum.shield), short(r.sum.missile), short(r.sum.drone), short(r.sum.air)) }
       end
     end
     return out
@@ -6078,6 +6090,16 @@ do
       return r and ("%s in total, you %s"):format(commas(r.sum[g[1]]), commas(S.me.sum[g[1]])) or ""
     end }):list({ empty = "None", items = items })
   end
+  for _, g in ipairs({ { "other", "Other stock" }, { "city", "City and resources" } }) do
+    local function items()
+      local r, out = chosen(), {}
+      if not (r and S.me) then return out end
+      for name, n in pairs(r[g[1]]) do if n > 0 then out[#out + 1] = { title = name, side = ("%s   you %s"):format(n >= 1e7 and short(n) or commas(n), S.me[g[1]][name] and short(S.me[g[1]][name]) or "0") } end end
+      table.sort(out, function(a, b) return a.title < b.title end)
+      return out
+    end
+    p:section(g[2], { when = function() return not listing() and #items() > 0 end }):list({ items = items })
+  end
 end
 win.run()
 G.BC_INTEL = { stop = function()
@@ -6096,6 +6118,8 @@ task.spawn(function()   -- the game's lists: its modules are only touched in thi
       end
     end
     for _, q in ipairs(Squads.GetOrderedItems()) do items[#items + 1] = { name = q.displayName or q.id, attr = "Squad_" .. q.id, group = "troop" } end
+    S.known = {}
+    for _, it in ipairs(items) do S.known[it.attr] = true end
     S.items = items
   end)
   if not ok then S.err = tostring(err) end
