@@ -1948,7 +1948,11 @@ do
     V.want[V.kind] = n ~= 0 and { n = n, gear = old and old.gear or "keep", text = old and old.text } or nil
     changed()
   end
-  local function geared() for _, w in pairs(V.want) do if w.gear ~= "keep" then return true end end return false end
+  local function geared() return (S.equip or 0) > 0 end   -- somebody on its place still has other weapons
+  local function weapons(k)   -- "95 have these weapons, loaded 60%"
+    if not k.geared then return "" end
+    return ("%d of %d have these weapons"):format(k.geared, k.same) .. (k.load and (k.load < 100 and (", loaded %d%%"):format(k.load) or ", fully loaded") or "")
+  end
   win = UI.window({ name = "BCAir", title = "Airfields", order = 63, conns = conns, current = current, keyFile = "bc_key_air.txt",
     sub = function()
       if S.busy then return "Working on your bases" end
@@ -1987,7 +1991,7 @@ do
   end })
   s = p:section(function() local k = kind() return k and k.name or "" end, { when = function() return not listing() and slot() == nil end, help = function()
     local k = kind()
-    return k and ("%d in stock, %d placed"):format(k.stock, k.same) .. (k.place > 0 and (", %d to place"):format(k.place) or "") .. (k.missing > 0 and (", %d not possible: %s"):format(k.missing, k.why or "") or "") or ""
+    return k and ("%d in stock, %d placed"):format(k.stock, k.same) .. (k.place > 0 and (", %d to place"):format(k.place) or "") .. (k.missing > 0 and (", %d not possible: %s"):format(k.missing, k.why or "") or "") .. (k.geared and ".\n" .. weapons(k) or "") or ""
   end })
   s:buttons({ { text = "Back to all aircraft", click = function() V.kind, V.slot = nil, nil end } })
   s:field({ label = "How many", help = "In total, those already there count", width = 90, placeholder = "0", follow = true, get = function()
@@ -2011,15 +2015,79 @@ do
       changed()
     end
   end
+  -- the aircraft from above, nose up: a numbered dot for every place, the same number left and right. Click one to choose its weapon
+  local SHAPES = { A10 = { span = 0.86, chord = 40, tip = 26, sweep = 0 }, B52 = { span = 0.96, chord = 38, tip = 14, sweep = 62 }, F35B = { span = 0.74, chord = 74, tip = 18, sweep = 34 } }
+  local JET = { span = 0.8, chord = 72, tip = 18, sweep = 40 }
+  local STRIPS, strips, tail, dots, body, nose, note1 = 14, {}, {}, {}, nil, nil, nil
+  p:custom({ when = function() return planned() and #S.slots > 0 end, height = function() return 208 end, build = function(root)
+    for i = 1, STRIPS * 2 do strips[i] = UI.box(root, "raised") end
+    for i = 1, 12 do tail[i] = UI.box(root, "raised") end
+    body, nose = UI.box(root, "raised", 14), UI.box(root, "raised", 9)
+    note1 = UI.label(root, 13, "soft", false, "Center")
+  end, draw = function(root, w, h)
+    local shape, mid = SHAPES[V.kind] or JET, math.floor(w / 2)
+    local half, top, wing = math.floor(w * shape.span / 2), 6, 62   -- wing = where its front edge meets the body
+    UI.place(nose, mid - 9, top, 18, 40)
+    UI.place(body, mid - 21, top + 22, 42, 146)
+    local step = (half - 18) / STRIPS
+    local function edge(r) return wing + shape.sweep * r, shape.chord + (shape.tip - shape.chord) * r end   -- r: 0 at the body, 1 at the tip
+    for i = 1, STRIPS do
+      local y, c = edge((i - 0.5) / STRIPS)
+      local x0, x1 = math.floor(18 + (i - 1) * step), math.floor(18 + i * step)
+      UI.place(strips[i], mid + x0, math.floor(y), x1 - x0, math.floor(c))
+      UI.place(strips[STRIPS + i], mid - x1, math.floor(y), x1 - x0, math.floor(c))
+    end
+    for i = 1, 6 do
+      local y, c, x = 146 + i * 2, 26 - i * 2, 14 + i * 7
+      UI.place(tail[i], mid + x, y, 7, c)
+      UI.place(tail[6 + i], mid - x - 7, y, 7, c)
+    end
+    local wings, n = 0, 0
+    for _, g in ipairs(S.slots) do if g.side == "wing" then wings += 1 end end
+    local function dot(i, x, y)
+      n += 1
+      local d = dots[n]
+      if not d then
+        d = {}
+        d.b = UI.press(root, "text", 10, function() if d.i and not S.busy then V.slot = d.i end end, conns)
+        d.b.TextSize, d.b.ZIndex = 13, 3
+        dots[n] = d
+      end
+      d.i = i
+      local open, full = V.slot == i, S.slots[i].now ~= false
+      local bright = open or V.slot == nil and full
+      UI.put(d.b, "Visible", true)
+      UI.put(d.b, "Text", tostring(i))
+      UI.place(d.b, math.floor(x) - 10, math.floor(y) - 10, 20, 20)
+      UI.paint(d.b, "BackgroundColor3", bright and "text" or "edge")
+      UI.paint(d.b, "TextColor3", bright and "bg" or "text")
+    end
+    for i, g in ipairs(S.slots) do
+      if g.side == "wing" then
+        local r = wings == 1 and 0.5 or 0.94 - (g.rank - 1) * 0.84 / (wings - 1)
+        local y, c = edge(r)
+        local x = 22 + r * (half - 24)
+        y += c / 2 + (wings > 4 and (g.rank % 2 == 0 and 11 or -11) or 0)   -- many places: in two rows so that they do not touch
+        dot(i, mid + x, y)
+        dot(i, mid - x, y)
+      elseif g.side == "bay" then
+        dot(i, mid + 11, 92 + g.rank * 24)
+        dot(i, mid - 11, 92 + g.rank * 24)
+      else dot(i, mid, 78) end
+    end
+    for i = n + 1, #dots do UI.put(dots[i].b, "Visible", false) end
+    UI.place(note1, 0, h - 24, w, 18)
+    UI.put(note1, "Text", V.slot and "White: the place you are choosing for" or "White: something hangs there.  Grey: empty")
+  end })
   s = p:section("Its weapons", { find = "loadout peralatan senjata bom amraam jdam harm alcm custom", when = function() return planned() and #S.slots > 0 and slot() == nil end,
-    help = "Click a place to choose what hangs there. Left and right always get the same." })
+    help = "Click a dot or a line to choose what hangs there. Left and right always get the same." })
   s:list({ items = function()
     local rows, keep = {}, V.want[V.kind] and V.want[V.kind].gear == "keep"
-    for i, g in ipairs(S.slots) do rows[i] = { title = g.name, side = g.load, dim = keep, click = function() if not S.busy then V.slot = i end end } end
+    for i, g in ipairs(S.slots) do rows[i] = { title = i .. ".  " .. g.name, side = g.load, dim = keep, click = function() if not S.busy then V.slot = i end end } end
     return rows
   end })
   -- one place: everything that fits there
-  s = p:section(function() local g = slot() local k = kind() return g and k and k.name .. ":  " .. g.name or "" end, { when = function() return planned() and slot() ~= nil end, help = "What should hang there?" })
+  s = p:section(function() local g = slot() local k = kind() return g and k and k.name .. ":  " .. V.slot .. ".  " .. g.name or "" end, { when = function() return planned() and slot() ~= nil end, help = "What should hang there?" })
   s:list({ items = function()
     local rows, g = {}, slot()
     if not g then return rows end
@@ -2042,6 +2110,9 @@ do
   s:toggle({ label = "Replace aircraft outside the plan", help = "When no place is empty. They are scrapped for half their price", get = function() return V.replace end, click = function() if not S.busy then V.replace = not V.replace changed() end end })
   win.footer:note({ max = 70, text = function()
     if V.armed then return ("This scraps %d aircraft and cannot be undone. Click again to do it."):format(S.scrap or 0) end
+    if not S.busy and (S.place or 0) == 0 and not geared() then   -- done: say how the loading goes
+      for _, k in ipairs(S.kinds) do if k.load and k.load < 100 then return ("The bases are loading the weapons, %s %d%%. Changed places start empty, 3 seconds a round."):format(k.name, k.load) end end
+    end
     return S.status ~= "" and S.status or "Choose where, then how many of each aircraft."
   end })
   win.footer:buttons({ { text = function()
@@ -2049,7 +2120,9 @@ do
     if next(V.want) == nil then return kind() and "Set how many first" or "Choose an aircraft first" end
     if V.armed then return ("Scrap %d and go on"):format(S.scrap or 0) end
     if (S.place or 0) > 0 then return ("Place %d aircraft"):format(S.place) .. (geared() and " and equip" or "") end
-    return geared() and "Equip them" or "Nothing to place"
+    if geared() then return ("Equip %d aircraft"):format(S.equip) end
+    for _, k in ipairs(S.kinds) do if k.geared and k.geared > 0 then return "All of them have their weapons" end end
+    return "Nothing to place"
   end, kind = function()
     if S.busy or V.armed then return "danger" end
     return next(V.want) ~= nil and ((S.place or 0) > 0 or geared()) and "primary" or "off"
@@ -2273,7 +2346,8 @@ task.spawn(function()
     if w.gear == "custom" and w.text then return { action = "Loadout", text = w.text } end
     for _, g in ipairs(gearOf(kind)) do if g.key == w.gear and g.text then return g end end
   end
-  -- the places under a jet, left and right together, from the wing tips inwards: { name, stations, now = munition / false, options }
+  -- the places under a jet, left and right together, from the wing tips inwards: { name, stations, now = munition / false, options,
+  -- side = "wing" / "bay" / "body" and rank from the outside: where the panel draws its dots }
   local function slotsOf(kind, text)
     if Pallets.Carrier(kind.id) or not HeliKinds.HasLoadout(kind) then return {} end
     local frame, set, groups = Jets.Airframe(kind.id), Jets.Decode(text) or {}, {}
@@ -2282,7 +2356,7 @@ task.spawn(function()
     if #Jets.RackOf(free[1]) > 1 then   -- B-52: whole racks
       local wings, bay = {}, {}
       for _, st in ipairs(free) do table.insert(Jets.Internal[st] and bay or wings, st) end
-      groups = { { name = "Under the wings", stations = wings }, { name = "Bomb bay", stations = bay } }
+      groups = { { name = "Under the wings", side = "wing", rank = 1, stations = wings }, { name = "Bomb bay", side = "body", rank = 1, stations = bay } }
     else
       local lo, hi, wing, bay = free[1], free[#free], 0, 0
       for _, st in ipairs(free) do
@@ -2290,9 +2364,9 @@ task.spawn(function()
         if st < other then
           local name
           if Jets.Internal[st] then bay += 1 name = bay == 1 and "Weapon bay, outside" or "Weapon bay, inside"
-          else wing += 1 name = "Wing place " .. wing .. (wing == 1 and " (outermost)" or "") end
-          groups[#groups + 1] = { name = name, stations = { st, other } }
-        elseif st == other then groups[#groups + 1] = { name = "Under the body", stations = { st } } end
+          else wing += 1 name = wing == 1 and "Wing, outermost" or "Wing, " .. wing .. (wing == 2 and "nd" or wing == 3 and "rd" or "th") .. " from outside" end
+          groups[#groups + 1] = { name = name, side = Jets.Internal[st] and "bay" or "wing", rank = Jets.Internal[st] and bay or wing, stations = { st, other } }
+        elseif st == other then groups[#groups + 1] = { name = "Under the body", side = "body", rank = 1, stations = { st } } end
       end
     end
     for _, g in ipairs(groups) do
@@ -2373,15 +2447,32 @@ task.spawn(function()
       if V.where[b.group] then chosen[#chosen + 1] = b end
     end
     local jobs, by = assign(chosen)
-    local kinds, scrap = {}, 0
+    local kinds, scrap, equipLeft, world = {}, 0, 0, models()
     for _, k in ipairs(HeliKinds.List) do
       local e, have, known = by[k.id], stock(k.id), lp:GetAttribute("Research_" .. k.id) == true
       scrap += e.scrap
+      -- who carries the chosen weapons already, and how far the base has loaded them
+      local w = V.want[k.id]
+      local gear, right, wrong, loaded, room = w and gearFor(k, w), 0, 0, 0, 0
+      if gear then
+        local set = gear.action == "Loadout" and Jets.Decode(gear.text)
+        for _, x in ipairs(e.same) do
+          local h = world[x.id]
+          if h and h:GetAttribute(set and "JetLoadout" or Pallets.WantSlotsAttribute) == gear.text then
+            right += 1
+            if set then
+              for st, n in pairs(Jets.DecodeRounds(set, h:GetAttribute("JetRounds"))) do loaded, room = loaded + n, room + Jets.RoundsAt(set[st], st) end
+            end
+          elseif h and h:GetAttribute("HeliMode") == "Parked" then wrong += 1 end
+        end
+        equipLeft += wrong
+      end
       if known or have > 0 or #e.same > 0 or V.want[k.id] then
-        kinds[#kinds + 1] = { id = k.id, name = k.name, short = k.short, stock = have, known = known, same = #e.same, place = e.place, missing = e.missing or 0, why = e.why }
+        kinds[#kinds + 1] = { id = k.id, name = k.name, short = k.short, stock = have, known = known, same = #e.same, place = e.place, missing = e.missing or 0, why = e.why,
+          geared = gear and right or nil, load = room > 0 and math.floor(loaded / room * 100) or nil }
       end
     end
-    S.place, S.scrap = #jobs, scrap
+    S.place, S.scrap, S.equip = #jobs, scrap, equipLeft
     local kind, w = V.kind and HeliKinds.Find(V.kind), V.want[V.kind]
     local now = kind and w and gearFor(kind, w)
     S.slots = kind and slotsOf(kind, now and now.text or Jets.Airframe(kind.id).default) or {}
