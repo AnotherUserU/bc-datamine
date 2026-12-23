@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCProduction", title = "Production", order = 62, x = 0.38, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_production.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] == true,
   sections = { { "order", "Order weapons" }, { "factories", "Factories" }, { "air", "Airfields" } },
-  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its equipment", "loadout peralatan bom amraam jdam harm alcm Also goes on those already there. Loading takes 3 seconds a round.", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
+  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its equipment", "loadout peralatan bom amraam jdam harm alcm All of this kind get it at once, also those already there. Loading takes 3 seconds a round.", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
 function group.start.order()
 local UI = { at = group.ui("order") }
 -- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
@@ -1895,7 +1895,8 @@ local UI = { at = group.ui("air") }
 -- Build and Conquer: AIRCRAFT. Fills the empty places of jet aprons, hangars, airports and helipads with a mix the player chooses: so many
 -- of each kind, every kind with its own equipment. Only used inside the Production window. Same requests as the game's own windows:
 --   HeliRemotes.Base (base, "Buy", spot, kind)  puts one from your stock on an empty place (3 requests a second at most)
---   (base, "Loadout", spot, "<station><code>...")  parked jets only; (base, "Pallets", spot, "11")  C-130J / A400M; (base, "Scrap", spot)
+--   (base, "LoadoutAll", spot, "<station><code>...")  every parked jet of that kind at once (one by one is refused: "Wait a moment before the
+--   next loadout change"); (base, "PalletsAll", spot, "11")  C-130J / A400M; (base, "Scrap", spot)
 -- What stands where: the AirWing attribute of the base, read with the game's HeliKinds.Decode.
 if game.GameId ~= 10757247806 and game.PlaceId ~= 128932993700586 then return end
 local G = (getgenv and getgenv()) or _G
@@ -1993,7 +1994,7 @@ do
     local w, k = V.want[V.kind], kind()
     setCount((w and tonumber(w.n) or k and k.same or 0) + 1)
   end }, { text = "Fill the rest", click = function() setCount("rest") end }, { text = "None", click = function() setCount(0) end } })
-  s = p:section("Its equipment", { find = "loadout peralatan bom amraam jdam harm alcm", when = function() return not listing() and V.want[V.kind] ~= nil end, help = "Also goes on those already there. Loading takes 3 seconds a round." })
+  s = p:section("Its equipment", { find = "loadout peralatan bom amraam jdam harm alcm", when = function() return not listing() and V.want[V.kind] ~= nil end, help = "All of this kind get it at once, also those already there. Loading takes 3 seconds a round." })
   s:list({ items = function()
     local rows, w = {}, V.want[V.kind]
     for _, g in ipairs(S.gear) do rows[#rows + 1] = { title = g.name, sub = g.sub, check = w ~= nil and w.gear == g.key, click = function() if w and not S.busy then w.gear = g.key changed() end end } end
@@ -2253,6 +2254,19 @@ task.spawn(function()
     return test(), "no answer from the game"
   end
 
+  local function ask(request, test)   -- while the game saves the city it refuses everything for a moment: wait and ask again
+    local ok, text
+    for _ = 1, 20 do
+      request()
+      ok, text = waitFor(test)
+      if ok or V.stop or not current() or not tostring(text):lower():find("busy saving", 1, true) then break end
+      S.status = "The game is saving your city, going on in a moment"
+      task.wait(3)
+      if test() then return true end
+    end
+    return ok, text
+  end
+
   local function look()   -- numbers for the panel
     local all = bases(nil)
     local groups, chosen = {}, {}
@@ -2280,6 +2294,7 @@ task.spawn(function()
     S.ready = Mine.ready
   end
 
+  local gearAt = -math.huge
   local function equip(kind, gear)   -- everything of this kind in the chosen places; returns done, flying, not yet
     local _, by = assign(bases(V.where))
     local list = by[kind.id].same
@@ -2293,15 +2308,15 @@ task.spawn(function()
       end
       return todo, set, flying
     end
-    for _ = 1, 2 do
+    for _ = 1, 6 do   -- one request for all of them; again for those that were missed
       local todo = count()
-      for i, x in ipairs(todo) do
-        if V.stop or not current() then break end
-        S.status = ("Equipping %s, %d of %d"):format(kind.name, i, #todo)
-        send(x.base, gear.action, x.spot, gear.text)
-      end
-      if #todo == 0 or V.stop then break end
-      task.wait(2)
+      if #todo == 0 or V.stop or not current() then break end
+      S.status = ("Equipping %d %s"):format(#todo, kind.name)
+      if gearAt + 2 > os.clock() then task.wait(gearAt + 2 - os.clock()) end   -- the game wants a pause between loadout changes
+      gearAt = os.clock()
+      send(todo[1].base, gear.action .. "All", todo[1].spot, gear.text)
+      waitFor(function() return #(count()) == 0 end)
+      if #(count()) > 0 then task.wait(3) end
     end
     local todo, set, flying = count()
     return set, flying, #todo
@@ -2321,15 +2336,11 @@ task.spawn(function()
         if x.scrap then   -- only one that stands on its place; the game pays half its price
           local h, now = models()[x.scrap], there()
           if h and now and now.id == x.scrap and h:GetAttribute("HeliMode") == "Parked" and stock(id) > 0 then
-            send(x.base, "Scrap", x.spot, nil)
-            ok, text = waitFor(function() return there() == nil end)
+            ok, text = ask(function() send(x.base, "Scrap", x.spot, nil) end, function() return there() == nil end)
             if ok then scrapped += 1 end
           else ok, text = false, "the old one is flying" end
         end
-        if ok then
-          send(x.base, "Buy", x.spot, id)
-          ok, text = waitFor(function() local w = there() return w ~= nil and w.kind == x.kind end)
-        end
+        if ok then ok, text = ask(function() send(x.base, "Buy", x.spot, id) end, function() local w = there() return w ~= nil and w.kind == x.kind end) end
         if ok then placed, row[id] = placed + 1, 0
         else
           failed, row[id], why = failed + 1, (row[id] or 0) + 1, text

@@ -1009,7 +1009,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_PRODUCTION", "BCProduction", "air", "main", "One more", "", "Production  >  Airfields" },
   { "BC_PRODUCTION", "BCProduction", "air", "main", "Fill the rest", "", "Production  >  Airfields" },
   { "BC_PRODUCTION", "BCProduction", "air", "main", "None", "", "Production  >  Airfields" },
-  { "BC_PRODUCTION", "BCProduction", "air", "main", "Its equipment", "loadout peralatan bom amraam jdam harm alcm Also goes on those already there. Loading takes 3 seconds a round.", "Production  >  Airfields" },
+  { "BC_PRODUCTION", "BCProduction", "air", "main", "Its equipment", "loadout peralatan bom amraam jdam harm alcm All of this kind get it at once, also those already there. Loading takes 3 seconds a round.", "Production  >  Airfields" },
   { "BC_PRODUCTION", "BCProduction", "air", "main", "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "Production  >  Airfields" },
   { "BC_CITY", "BCCity", "plan", "build", "Stage", "Build them in this order. Finished parts are skipped.", "City  >  City plan  >  Build" },
   { "BC_CITY", "BCCity", "plan", "build", "Preview", "", "City  >  City plan  >  Build" },
