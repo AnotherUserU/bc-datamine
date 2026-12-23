@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCProduction", title = "Production", order = 62, x = 0.38, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_production.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] == true,
   sections = { { "order", "Order weapons" }, { "factories", "Factories" }, { "air", "Airfields" } },
-  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its equipment", "loadout peralatan bom amraam jdam harm alcm All of this kind get it at once, also those already there. Loading takes 3 seconds a round.", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
+  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its weapons", "loadout peralatan senjata bom amraam jdam harm alcm custom", "main", "" }, { "Back to all places", "", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
 function group.start.order()
 local UI = { at = group.ui("order") }
 -- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
@@ -1916,13 +1916,20 @@ local ROLES = {
   { "air", "Air to air", { "AMRAAM", "Sidewinder", "GunPod" } }, { "glide", "Glide bombs, from far away", { "GlideBomb", "AMRAAM", "Sidewinder", "GunPod" } },
   { "alcm", "Cruise missiles (ALCM)", { "ALCM", "JDAM" } }, { "cruise", "Cruise missiles (Tomahawk)", { "Cruise", "AMRAAM", "Sidewinder", "JDAM", "GunPod" } },
   { "harm", "Against air defence radar", { "HARM", "AMRAAM", "Sidewinder", "JDAM", "GunPod" } } }
+local ABOUT = {   -- one short line for each weapon; a new one shows the game's own text
+  JDAM = "Guided bomb, 1,000 lb", GBU31 = "Guided bomb, 2,000 lb, bigger blast", GBU12 = "Guided bomb, 500 lb, small and light", KAB500L = "Russian guided bomb, 500 kg",
+  GlideBomb = "Guided bomb, dropped from 1,800 studs", HARM = "Hunts air defence radar", Cruise = "Very long range, uses your GLCMs", ALCM = "Very long range, uses your ALCMs",
+  ALBM = "Hypersonic, uses your Hypersonic BMs", GunPod = "Cannon for strafing", AMRAAM = "Against aircraft, medium range", R77 = "Against aircraft, medium range, Russian",
+  R27R = "Against aircraft, medium range, Russian", Aspide = "Against aircraft, medium range, Italian", Skyflash = "Against aircraft, medium range, British", AIM7 = "Against aircraft, older",
+  Sidewinder = "Against aircraft, short range", Magic2 = "Against aircraft, short range, French", Mistral = "Against aircraft, short range, very light" }
 -- S: written by the worker, read by the panel. V: written by clicks
-local S = { ready = false, groups = {}, kinds = {}, gear = {}, status = "", busy = false }
--- V.want[kind] = { n = how many should stand there in the end, or "rest" = every place that is left, gear = key of the equipment } (saved)
+local S = { ready = false, groups = {}, kinds = {}, gear = {}, slots = {}, status = "", busy = false }
+-- V.want[kind] = { n = how many should stand there in the end, or "rest" = every place that is left, gear = "keep", the key of a ready-made
+-- set, or "custom" with text = the set the player put together } (saved)
 local V = { where = { apron = true, hangar = true }, want = {}, kind = nil, replace = false, start = false, stop = false, armed = nil }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.FILE))
-  for id, w in pairs(d.want) do if w.n == "rest" or tonumber(w.n) then V.want[id] = { n = w.n, gear = tostring(w.gear or "keep") } end end
+  for id, w in pairs(d.want) do if w.n == "rest" or tonumber(w.n) then V.want[id] = { n = w.n, gear = tostring(w.gear or "keep"), text = type(w.text) == "string" and w.text or nil } end end
   V.where = { apron = d.where.apron == true, hangar = d.where.hangar == true, airport = d.where.airport == true, pad = d.where.pad == true }
 end)
 local function log(t)
@@ -1938,7 +1945,7 @@ do
   local function setCount(n)   -- how many of the chosen aircraft; 0 = not part of the plan
     if S.busy or not V.kind then return end
     local old = V.want[V.kind]
-    V.want[V.kind] = n ~= 0 and { n = n, gear = old and old.gear or "keep" } or nil
+    V.want[V.kind] = n ~= 0 and { n = n, gear = old and old.gear or "keep", text = old and old.text } or nil
     changed()
   end
   local function geared() for _, w in pairs(V.want) do if w.gear ~= "keep" then return true end end return false end
@@ -1955,6 +1962,8 @@ do
     end })
   local p = win.page()
   local function listing() return kind() == nil end
+  local function planned() return not listing() and V.want[V.kind] ~= nil end
+  local function slot() return V.slot and S.slots[V.slot] or nil end
   local s = p:section("Where", { when = listing, find = "jet apron hangar helipad airport pesawat bandara", help = "Only finished buildings count." })
   for _, g in ipairs(GROUPS) do
     s:toggle({ label = g[2], help = function()
@@ -1972,15 +1981,15 @@ do
       rows[#rows + 1] = { title = k.name, dim = not w and k.stock == 0 and k.same == 0, side = w and (w.n == "rest" and "Fills the rest" or w.n .. " wanted") or "",
         sub = ("%d in stock, %d placed"):format(k.stock, k.same) .. (w and k.place > 0 and (", %d to place"):format(k.place) or "")
           .. (w and k.missing > 0 and (", %d not possible: %s"):format(k.missing, k.why or "") or "") .. (k.known and "" or ", not researched"),
-        click = function() V.kind = k.id V.change = (V.change or 0) + 1 end }
+        click = function() V.kind, V.slot = k.id, nil V.change = (V.change or 0) + 1 end }
     end
     return rows
   end })
-  s = p:section(function() local k = kind() return k and k.name or "" end, { when = function() return not listing() end, help = function()
+  s = p:section(function() local k = kind() return k and k.name or "" end, { when = function() return not listing() and slot() == nil end, help = function()
     local k = kind()
     return k and ("%d in stock, %d placed"):format(k.stock, k.same) .. (k.place > 0 and (", %d to place"):format(k.place) or "") .. (k.missing > 0 and (", %d not possible: %s"):format(k.missing, k.why or "") or "") or ""
   end })
-  s:buttons({ { text = "Back to all aircraft", click = function() V.kind = nil end } })
+  s:buttons({ { text = "Back to all aircraft", click = function() V.kind, V.slot = nil, nil end } })
   s:field({ label = "How many", help = "In total, those already there count", width = 90, placeholder = "0", follow = true, get = function()
     local w = V.want[V.kind]
     return w and (w.n == "rest" and "rest" or w.n) or ""
@@ -1994,10 +2003,39 @@ do
     local w, k = V.want[V.kind], kind()
     setCount((w and tonumber(w.n) or k and k.same or 0) + 1)
   end }, { text = "Fill the rest", click = function() setCount("rest") end }, { text = "None", click = function() setCount(0) end } })
-  s = p:section("Its equipment", { find = "loadout peralatan bom amraam jdam harm alcm", when = function() return not listing() and V.want[V.kind] ~= nil end, help = "All of this kind get it at once, also those already there. Loading takes 3 seconds a round." })
+  local function take(g)   -- a ready-made set, or leave it alone
+    return function()
+      local w = V.want[V.kind]
+      if not w or S.busy then return end
+      w.gear, w.text = g.text and g.action == "Loadout" and "custom" or g.key, g.action == "Loadout" and g.text or nil
+      changed()
+    end
+  end
+  s = p:section("Its weapons", { find = "loadout peralatan senjata bom amraam jdam harm alcm custom", when = function() return planned() and #S.slots > 0 and slot() == nil end,
+    help = "Click a place to choose what hangs there. Left and right always get the same." })
+  s:list({ items = function()
+    local rows, keep = {}, V.want[V.kind] and V.want[V.kind].gear == "keep"
+    for i, g in ipairs(S.slots) do rows[i] = { title = g.name, side = g.load, dim = keep, click = function() if not S.busy then V.slot = i end end } end
+    return rows
+  end })
+  -- one place: everything that fits there
+  s = p:section(function() local g = slot() local k = kind() return g and k and k.name .. ":  " .. g.name or "" end, { when = function() return planned() and slot() ~= nil end, help = "What should hang there?" })
+  s:list({ items = function()
+    local rows, g = {}, slot()
+    if not g then return rows end
+    local function choose(id) return function() if not S.busy then V.pick, V.slot = { V.slot, id }, nil end end end
+    for _, o in ipairs(g.options) do
+      rows[#rows + 1] = { title = o.name, sub = o.detail, side = o.stock and o.stock .. " in stock" or "", check = g.now == o.id, click = choose(o.id) }
+    end
+    rows[#rows + 1] = { title = "Nothing", sub = "Leave this place empty", check = g.now == false, click = choose(false) }
+    return rows
+  end })
+  s:buttons({ { text = "Back to all places", click = function() V.slot = nil end } })
+  s = p:section(function() return #S.slots > 0 and "Fill quickly" or "Its equipment" end, { find = "bomber air to air glide cruise", when = function() return planned() and slot() == nil end,
+    help = function() return #S.slots > 0 and "A ready-made set to start from. Change single places above." or "All of this kind get it at once, also those already there." end })
   s:list({ items = function()
     local rows, w = {}, V.want[V.kind]
-    for _, g in ipairs(S.gear) do rows[#rows + 1] = { title = g.name, sub = g.sub, check = w ~= nil and w.gear == g.key, click = function() if w and not S.busy then w.gear = g.key changed() end end } end
+    for _, g in ipairs(S.gear) do rows[#rows + 1] = { title = g.name, sub = g.sub, check = w ~= nil and (w.gear == g.key or w.gear == "custom" and w.text == g.text), click = take(g) } end
     return rows
   end })
   s = p:section(nil, { when = function() return listing() and next(V.want) ~= nil end })
@@ -2231,6 +2269,60 @@ task.spawn(function()
     end
     return out
   end
+  local function gearFor(kind, w)   -- what this kind gets: { action, text } or nil = leave it alone
+    if w.gear == "custom" and w.text then return { action = "Loadout", text = w.text } end
+    for _, g in ipairs(gearOf(kind)) do if g.key == w.gear and g.text then return g end end
+  end
+  -- the places under a jet, left and right together, from the wing tips inwards: { name, stations, now = munition / false, options }
+  local function slotsOf(kind, text)
+    if Pallets.Carrier(kind.id) or not HeliKinds.HasLoadout(kind) then return {} end
+    local frame, set, groups = Jets.Airframe(kind.id), Jets.Decode(text) or {}, {}
+    local free = {}
+    for _, st in ipairs(frame.stations) do if not Jets.BuiltIn[st] then free[#free + 1] = st end end   -- a built-in gun always stays
+    if #Jets.RackOf(free[1]) > 1 then   -- B-52: whole racks
+      local wings, bay = {}, {}
+      for _, st in ipairs(free) do table.insert(Jets.Internal[st] and bay or wings, st) end
+      groups = { { name = "Under the wings", stations = wings }, { name = "Bomb bay", stations = bay } }
+    else
+      local lo, hi, wing, bay = free[1], free[#free], 0, 0
+      for _, st in ipairs(free) do
+        local other = lo + hi - st
+        if st < other then
+          local name
+          if Jets.Internal[st] then bay += 1 name = bay == 1 and "Weapon bay, outside" or "Weapon bay, inside"
+          else wing += 1 name = "Wing place " .. wing .. (wing == 1 and " (outermost)" or "") end
+          groups[#groups + 1] = { name = name, stations = { st, other } }
+        elseif st == other then groups[#groups + 1] = { name = "Under the body", stations = { st } } end
+      end
+    end
+    for _, g in ipairs(groups) do
+      g.now, g.options = set[g.stations[1]] or false, {}
+      for _, id in ipairs(Jets.All) do
+        local fits, rounds = true, 0
+        for _, st in ipairs(g.stations) do fits, rounds = fits and Jets.Offers(id, st), rounds + Jets.RoundsAt(id, st) end
+        if fits then
+          local m = Jets.Munitions[id]
+          local have = m.stock and tonumber(lp:GetAttribute((m.stock:gsub("Stored$", "Total")))) or nil
+          g.options[#g.options + 1] = { id = id, name = m.name, detail = ABOUT[id] or m.detail, load = id == "GunPod" and "gun" or rounds .. " " .. m.short, stock = have }
+        end
+      end
+      g.load = "Empty"
+      for _, o in ipairs(g.options) do if o.id == g.now then g.load = o.load end end
+    end
+    return groups
+  end
+  local function pick(slot, id)   -- the player chose a weapon (false = nothing) for one place
+    local kind, w = HeliKinds.Find(V.kind), V.want[V.kind]
+    if not kind or not w then return end
+    local now = gearFor(kind, w)
+    local set = Jets.Decode(now and now.text or Jets.Airframe(kind.id).default) or {}
+    local g = slotsOf(kind, Jets.Encode(set))[slot]
+    local fits = id == false
+    for _, o in ipairs(g and g.options or {}) do fits = fits or o.id == id end
+    if not g or not fits then return end
+    for _, st in ipairs(g.stations) do set[st] = id or nil end
+    w.gear, w.text, V.dirty = "custom", Jets.Encode(set), true
+  end
   local function models()   -- id -> aircraft in the world
     local by, folder = {}, workspace:FindFirstChild(HeliKinds.FolderName)
     for _, h in ipairs(folder and folder:GetChildren() or {}) do
@@ -2290,6 +2382,9 @@ task.spawn(function()
       end
     end
     S.place, S.scrap = #jobs, scrap
+    local kind, w = V.kind and HeliKinds.Find(V.kind), V.want[V.kind]
+    local now = kind and w and gearFor(kind, w)
+    S.slots = kind and slotsOf(kind, now and now.text or Jets.Airframe(kind.id).default) or {}
     S.groups, S.kinds, S.gear = groups, kinds, V.kind and HeliKinds.Find(V.kind) and gearOf(HeliKinds.Find(V.kind)) or {}
     S.ready = Mine.ready
   end
@@ -2352,12 +2447,11 @@ task.spawn(function()
     if placed > 0 then task.wait(1) end
     for id, w in pairs(table.clone(V.want)) do
       local kind = HeliKinds.Find(id)
-      for _, g in ipairs(kind and gearOf(kind) or {}) do
-        if g.key == w.gear and g.text and not V.stop and current() then
-          local a, b, c = equip(kind, g)
-          set, flying, missing, geared = set + a, flying + b, missing + c, true
-          log(("PERALATAN %s %s: %d terpasang, %d terbang, %d belum"):format(id, g.text, a, b, c))
-        end
+      local g = kind and gearFor(kind, w)
+      if g and not V.stop and current() then
+        local a, b, c = equip(kind, g)
+        set, flying, missing, geared = set + a, flying + b, missing + c, true
+        log(("PERALATAN %s %s: %d terpasang, %d terbang, %d belum"):format(id, g.text, a, b, c))
       end
     end
     local t = { V.stop and "Stopped." or "Done.", ("%d placed"):format(placed) .. (scrapped > 0 and (", %d scrapped"):format(scrapped) or "") .. "." }
@@ -2376,6 +2470,13 @@ task.spawn(function()
       local ok, e = pcall(apply)
       if not ok then S.status = "Error: " .. tostring(e) log(S.status) end
       S.busy, lookAt = false, -math.huge
+    end
+    if V.pick then
+      local p = V.pick
+      V.pick = nil
+      local ok, e = pcall(pick, p[1], p[2])
+      if not ok then log("Error: " .. tostring(e)) end
+      lookAt = -math.huge
     end
     if V.dirty then V.dirty = false pcall(function() writefile(K.FILE, Http:JSONEncode({ want = V.want, where = V.where })) end) end
     if V.shown and not S.busy and (os.clock() - lookAt > 3 or V.change ~= seen) then
