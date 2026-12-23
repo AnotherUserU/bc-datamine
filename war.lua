@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
   sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" } },
-  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Players", "Untick the players you do not want to see.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } } } })
+  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Defence", "", "auto", "Automatic" }, { "Strike back", "", "auto", "Automatic" }, { "Repair buildings", "", "auto", "Automatic" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Automatic" }, { "Ship range", "In studs, from your launchers", "auto", "Automatic" }, { "During an attack", "", "auto", "Automatic" }, { "Your warships", "", "auto", "Automatic" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Automatic" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Automatic" }, { "War", "", "auto", "Automatic" }, { "Surrender when losing", "", "auto", "Automatic" }, { "Enemy lead", "In war points", "auto", "Automatic" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -4849,7 +4849,7 @@ local ownerNotify              -- kabar shuffle ke webhook pemilik (didefinisika
 -- =====================================================================================================
 K.M_PER_STUD = 0.28
 K.MAX_DIST_M = 1500
-K.ESP_EVERY = 0.3
+K.ESP_EVERY, K.LABEL_EVERY, K.LABELS_PER_PASS = 0.3, 1, 150
 K.RESCAN_DEBOUNCE = 1
 K.STREAM_EVERY = 90
 K.LABEL_UP = 4
@@ -4899,7 +4899,13 @@ K.MINE_COLOR, K.DEAD_COLOR = Color3.fromRGB(80, 220, 80), Color3.fromRGB(150, 15
 -- show = sakelar utama label ESP (default mati). Kategori tetap dipakai MARK rudal walau label mati.
 local esp = { show = false, mine = false, hideDead = true, stream = false, status = "Ready", scanning = false, dirty = true }
 local entries = {}            -- model -> entry
-local playerOn = {}           -- UserId -> false kalau dimatikan
+local playerOn = G.BC_ESP_WHO or {}   -- UserId -> true = chosen (0 = computer nations). Nobody chosen = everyone. Unit ESP uses it too
+G.BC_ESP_WHO = playerOn
+local function picked(owner)
+  if next(playerOn) == nil then return true end
+  owner = tonumber(owner) or 0
+  return playerOn[owner > 0 and owner or 0] == true
+end
 
 local holder = Instance.new("Folder")
 holder.Name = "BCEspInt"
@@ -4975,7 +4981,7 @@ end
 local function dropEntry(m)
   local e = entries[m]
   if not e then return end
-  pcall(function() e.bb:Destroy() end)
+  if e.bb then pcall(function() e.bb:Destroy() end) end
   if e.att then pcall(function() e.att:Destroy() end) end
   entries[m] = nil
 end
@@ -4989,7 +4995,7 @@ local function takeNew()
     if now - e[2] < 1 then keep[#keep + 1] = e
     elseif m.Parent and not entries[m] then
       local x = buildingEntry(m)
-      if x then makeLabel(x) entries[m] = x elseif not firstPart(m) and e[3] < 3 then keep[#keep + 1] = { m, now + 2, e[3] + 1 } end
+      if x then entries[m] = x elseif not firstPart(m) and e[3] < 3 then keep[#keep + 1] = { m, now + 2, e[3] + 1 } end
     end
   end
 end
@@ -5000,7 +5006,7 @@ local function scan()
     seen[m] = true
     if not entries[m] then
       local e = buildingEntry(m)
-      if e then makeLabel(e) entries[m] = e end
+      if e then entries[m] = e end
     end
   end
   local ships = workspace:FindFirstChild("Ships")
@@ -5008,7 +5014,7 @@ local function scan()
     seen[m] = true
     if not entries[m] and firstPart(m) then
       local e = shipEntry(m)
-      if e then makeLabel(e) entries[m] = e end
+      if e then entries[m] = e end
     end
   end
   for m in pairs(entries) do if not seen[m] or not m.Parent then dropEntry(m) end end
@@ -5035,7 +5041,7 @@ local function wanted(e, dead)
   if not CAT[e.kind].on then return false end
   if dead and esp.hideDead then return false end
   if isMine(e) then return esp.mine end
-  return playerOn[e.owner] ~= false
+  return picked(e.owner)
 end
 
 local function extraInfo(e)
@@ -5063,19 +5069,28 @@ local function extraInfo(e)
   return ""
 end
 
-local function updateLabels()
-  local cam = workspace.CurrentCamera.CFrame.Position
+local function updateLabels()   -- a label is made when it is shown for the first time, and written only when its text changes
+  local cam, far, made = workspace.CurrentCamera.CFrame.Position, K.MAX_DIST_M / K.M_PER_STUD, 0
   for m, e in pairs(entries) do
     if not m.Parent then dropEntry(m) continue end
-    local dead = isDead(e)
-    local show = esp.show and wanted(e, dead)
-    if show then
-      local p = posOf(e)
-      local dist = p and math.floor((p - cam).Magnitude * K.M_PER_STUD + 0.5) or 0
-      e.txt.Text = ("%s%s [%s]%s %dm"):format(dead and "[DEAD] " or "", e.name, playerName(e.owner), extraInfo(e), dist)
-      e.txt.TextColor3 = dead and K.DEAD_COLOR or (isMine(e) and K.MINE_COLOR or CAT[e.kind].color)
+    local dead = false
+    local show = esp.show and picked(e.owner)
+    if show then dead = isDead(e) show = wanted(e, dead) end
+    local p = show and posOf(e)
+    local away = p and (p - cam).Magnitude or math.huge
+    show = show and away <= far
+    if show and not e.bb then
+      made += 1
+      if made > K.LABELS_PER_PASS then continue end   -- the rest follows in the next rounds
+      makeLabel(e)
     end
-    if e.bb.Enabled ~= show then e.bb.Enabled = show end
+    if show then
+      local text = ("%s%s [%s]%s %dm"):format(dead and "[DEAD] " or "", e.name, playerName(e.owner), extraInfo(e), math.floor(away * K.M_PER_STUD / 10 + 0.5) * 10)
+      if e.text ~= text then e.text = text e.txt.Text = text end
+      local color = dead and K.DEAD_COLOR or (isMine(e) and K.MINE_COLOR or CAT[e.kind].color)
+      if e.color ~= color then e.color = color e.txt.TextColor3 = color end
+    end
+    if e.bb and e.on ~= show then e.on = show e.bb.Enabled = show end
   end
 end
 
@@ -5604,6 +5619,7 @@ local okVisual, Visual = pcall(function() return require(RS:WaitForChild("Vehicl
 local SCAN_SECONDS = 1
 local PRINT_EVERY_SECONDS = 15
 local MAX_DISTANCE, FAR_DISTANCE = 3000, 20000   -- far: while "See the middle from here" is on
+local UNITS_PER_FRAME, REVEAL_DISTANCE = 60, 1500   -- reveal: farther away the label alone is enough
 local SHOW_MINE = G.BCUnitShowMine == true
 local FOLDERS = { "Squads", "MilitaryTrucks", "Helicopters", "Ships" }
 local COLORS = {
@@ -5660,7 +5676,7 @@ local function relation(model, allies)
   return "enemy"
 end
 
-local tags = {} -- model -> { gui = BillboardGui, label = TextLabel }
+local tags = {} -- model -> { gui, label, part, kind, stealth, owner, text, color, hiddenAt }
 local folder = Instance.new("Folder")
 folder.Name = FOLDER_NAME
 folder.Parent = workspace
@@ -5669,18 +5685,25 @@ local function makeTag(part, stealth)
   local gui = Instance.new("BillboardGui")
   gui.Adornee = part
   gui.AlwaysOnTop = true
-  gui.Size = stealth and UDim2.fromOffset(170, 34) or UDim2.fromOffset(140, 26)
+  gui.Size = stealth and UDim2.fromOffset(240, 20) or UDim2.fromOffset(220, 16)
   gui.StudsOffset = Vector3.new(0, 4, 0)
-  gui.MaxDistance = MAX_DISTANCE
   local label = Instance.new("TextLabel")
   label.Size = UDim2.fromScale(1, 1)
-  label.BackgroundColor3 = Color3.new(0, 0, 0)
-  label.BackgroundTransparency = stealth and 0.2 or 0.45
+  label.BackgroundTransparency = 1
+  label.TextStrokeTransparency = 0.2
   label.Font = Enum.Font.GothamBold
-  label.TextScaled = true
+  label.TextSize = stealth and 15 or 12   -- a fixed size: working out the size of every label again and again was the slow part
   label.Parent = gui
   gui.Parent = folder
-  return { gui = gui, label = label }
+  return { gui = gui, label = label, part = part }
+end
+
+-- whose units: chosen in the panel (G.BC_ESP_WHO, 0 = computer nations), nobody chosen = everyone
+local function chosen(model)
+  local who = G.BC_ESP_WHO
+  if type(who) ~= "table" or next(who) == nil then return true end
+  local owner = tonumber(model:GetAttribute("OwnerUserId")) or 0
+  return who[owner > 0 and owner or 0] == true
 end
 
 local function scan()
@@ -5688,30 +5711,40 @@ local function scan()
   for id in pairs(idSet("CoopLinks")) do allies[id] = true end   -- co-op partners
   local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
   local camera = workspace.CurrentCamera
-  local eye = (root and root.Position) or (camera and camera.CFrame.Position) or Vector3.zero
-  local seen, count, stealthCount = {}, 0, 0
+  local cam = camera and camera.CFrame.Position or Vector3.zero
+  local eye = root and root.Position or cam
+  local limit = G.BC_MIDVIEW and FAR_DISTANCE or MAX_DISTANCE
+  local seen, count, stealthCount, looked = {}, 0, 0, 0
   for _, name in ipairs(FOLDERS) do
     local container = workspace:FindFirstChild(name)
     for _, model in ipairs(container and container:GetChildren() or {}) do
-      if model:IsA("Model") and model:GetAttribute("Destroyed") ~= true then
+      looked = looked + 1
+      if looked % UNITS_PER_FRAME == 0 then task.wait() end
+      if model.Parent and model:IsA("Model") and chosen(model) and model:GetAttribute("Destroyed") ~= true then
         local rel = relation(model, allies)
-        local part = (SHOW_MINE or rel ~= "mine") and anchorPart(model)
-        if part then
-          if rel ~= "mine" then reveal(model, part) end
-          local kind, stealth = describe(model)
-          local tag = tags[model]
-          if not tag or tag.gui.Adornee ~= part then
+        local tag = tags[model]
+        local part = (SHOW_MINE or rel ~= "mine") and (tag and tag.part.Parent and tag.part or anchorPart(model))
+        local away = part and (part.Position - cam).Magnitude or math.huge
+        if part and away <= limit then
+          if rel ~= "mine" and away <= REVEAL_DISTANCE then reveal(model, part) end
+          if not tag or tag.part ~= part then
             if tag then tag.gui:Destroy() end
+            local kind, stealth = describe(model)
             tag = makeTag(part, stealth)
+            tag.kind, tag.stealth, tag.owner = kind, stealth, ownerText(model)
             tags[model] = tag
           end
           seen[model] = true
           count = count + 1
-          if stealth then stealthCount = stealthCount + 1 end
+          if tag.stealth then stealthCount = stealthCount + 1 end
+          -- written only when something changed; far away the distance moves in bigger steps
           local distance = (part.Position - eye).Magnitude
-          tag.gui.MaxDistance = G.BC_MIDVIEW and FAR_DISTANCE or MAX_DISTANCE
-          tag.label.TextColor3 = stealth and COLORS.stealth or COLORS[rel]
-          tag.label.Text = ("%s%s | %s | %dm"):format(stealth and "!! " or "", kind, ownerText(model), math.floor(distance))
+          local step = distance < 500 and 10 or 100
+          local text = ("%s%s | %s | %dm"):format(tag.stealth and "!! " or "", tag.kind, tag.owner, math.floor(distance / step + 0.5) * step)
+          local color = tag.stealth and COLORS.stealth or COLORS[rel]
+          if tag.text ~= text then tag.text = text tag.label.Text = text end
+          if tag.color ~= color then tag.color = color tag.label.TextColor3 = color end
+          if tag.limit ~= limit then tag.limit = limit tag.gui.MaxDistance = limit end
         end
       end
     end
@@ -5770,9 +5803,13 @@ win = UI.window({ name = "BCHub", title = "Main Script", order = 50, x = 0.01, y
         if e.owner then per[e.owner] = (per[e.owner] or 0) + 1 end
       end
     end
-    local ids = {}
-    for id in pairs(per) do ids[#ids + 1] = id end
+    local ids, names = {}, {}
+    for _, pl in ipairs(game:GetService("Players"):GetPlayers()) do if pl.UserId ~= lp.UserId then names[pl.UserId] = true end end
+    for id in pairs(per) do if id > 0 then names[id] = true end end
+    for id in pairs(playerOn) do if id > 0 then names[id] = true end end   -- left the server: can still be unticked
+    for id in pairs(names) do ids[#ids + 1] = id end
     table.sort(ids, function(a, b) return playerName(a) < playerName(b) end)
+    ids[#ids + 1] = 0
     esp.perKind, esp.perPlayer, esp.playerIds = cnt, per, ids
   end })
 local gui = win.gui
@@ -5795,6 +5832,19 @@ do
   s:note({ color = "bad", text = function() return lockMsg end })
 
   p = win.page("map")
+  s = p:section("Whose units and buildings", { help = function()
+    local n = 0
+    for _ in pairs(playerOn) do n += 1 end
+    return n == 0 and "Everyone is shown. Tick players to see only them, that is much lighter" or n == 1 and "Only 1 player is shown" or ("Only %d players are shown"):format(n)
+  end })
+  s:list({ items = function()
+    local rows = {}
+    for _, id in ipairs(esp.playerIds) do
+      rows[#rows + 1] = { title = id == 0 and "Computer nations" or playerName(id), side = esp.perPlayer[id] and esp.perPlayer[id] .. " targets" or "", check = playerOn[id] == true, click = function() playerOn[id] = not playerOn[id] or nil end }
+    end
+    return rows
+  end })
+  s:buttons({ { text = "Show everyone", kind = function() return next(playerOn) == nil and "off" or "plain" end, click = function() table.clear(playerOn) end } }, { when = function() return next(playerOn) ~= nil end })
   s = p:section("Unit ESP")
   s:toggle({ label = "Show troops, vehicles, helis and ships", find = "unit esp pasukan", help = "Name, owner and distance. Red enemy, blue ally, pink hidden recon", get = function() return esp.units end, click = function() esp.units = not esp.units end })
   s:toggle({ label = "See the middle from here", help = "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", get = function() return G.BC_MIDVIEW == true end, click = function() G.BC_MIDVIEW = not G.BC_MIDVIEW end })
@@ -5806,15 +5856,6 @@ do
   for _, c in ipairs(CATS) do
     s:toggle({ label = c.label, dot = c.color, help = function() return ("%d found"):format(esp.perKind[c.id] or 0) end, get = function() return c.on end, click = function() c.on = not c.on end })
   end
-  s = p:section("Players", { when = function() return #esp.playerIds > 0 end, help = "Untick the players you do not want to see." })
-  s:list({ items = function()
-    local rows = {}
-    for _, id in ipairs(esp.playerIds) do
-      local on = playerOn[id] ~= false
-      rows[#rows + 1] = { title = playerName(id), side = esp.perPlayer[id] .. " marked", check = on, dim = not on, click = function() playerOn[id] = playerOn[id] == false end }
-    end
-    return rows
-  end })
   s = p:section("Loading")
   s:toggle({ label = "Load far cities", find = "auto load all city muat semua kota", help = ("Refreshes every city each %d seconds"):format(K.STREAM_EVERY), get = function() return esp.stream end, click = function() esp.stream = not esp.stream end })
   s:action({ label = "Scan everything now", help = function() return esp.status .. ". Shortcut: -" end, text = "Scan", click = function() fullRescan() end })
@@ -5874,7 +5915,7 @@ task.spawn(function()
       esp.shipsDirty, esp.shipAt = false, now
       local ships = workspace:FindFirstChild("Ships")
       for _, m in ipairs(ships and ships:GetChildren() or {}) do
-        if not entries[m] and firstPart(m) then local e = shipEntry(m) if e then makeLabel(e) entries[m] = e end else esp.shipsDirty = esp.shipsDirty or not entries[m] end
+        if not entries[m] and firstPart(m) then local e = shipEntry(m) if e then entries[m] = e end else esp.shipsDirty = esp.shipsDirty or not entries[m] end
       end
     end
     if esp.dirty and now - lastScan >= K.RESCAN_DEBOUNCE or now - lastScan > 1800 then
@@ -5886,7 +5927,7 @@ task.spawn(function()
       lastStream = now
       task.spawn(function() streamAll() esp.dirty = true end)
     end
-    if esp.show or esp.shownLabels then esp.shownLabels = esp.show pcall(updateLabels) end   -- one last time after switching off
+    if (esp.show or esp.shownLabels) and (now - (esp.drawnAt or 0) >= K.LABEL_EVERY or esp.shownLabels ~= esp.show) then esp.shownLabels, esp.drawnAt = esp.show, now pcall(updateLabels) end   -- one last time after switching off
     task.wait(K.ESP_EVERY)
   end
   stop()

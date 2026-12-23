@@ -962,7 +962,7 @@ local ownerNotify              -- kabar shuffle ke webhook pemilik (didefinisika
 -- =====================================================================================================
 K.M_PER_STUD = 0.28
 K.MAX_DIST_M = 1500
-K.ESP_EVERY = 0.3
+K.ESP_EVERY, K.LABEL_EVERY, K.LABELS_PER_PASS = 0.3, 1, 150
 K.RESCAN_DEBOUNCE = 1
 K.STREAM_EVERY = 90
 K.LABEL_UP = 4
@@ -1012,7 +1012,13 @@ K.MINE_COLOR, K.DEAD_COLOR = Color3.fromRGB(80, 220, 80), Color3.fromRGB(150, 15
 -- show = sakelar utama label ESP (default mati). Kategori tetap dipakai MARK rudal walau label mati.
 local esp = { show = false, mine = false, hideDead = true, stream = false, status = "Ready", scanning = false, dirty = true }
 local entries = {}            -- model -> entry
-local playerOn = {}           -- UserId -> false kalau dimatikan
+local playerOn = G.BC_ESP_WHO or {}   -- UserId -> true = chosen (0 = computer nations). Nobody chosen = everyone. Unit ESP uses it too
+G.BC_ESP_WHO = playerOn
+local function picked(owner)
+  if next(playerOn) == nil then return true end
+  owner = tonumber(owner) or 0
+  return playerOn[owner > 0 and owner or 0] == true
+end
 
 local holder = Instance.new("Folder")
 holder.Name = "BCEspInt"
@@ -1088,7 +1094,7 @@ end
 local function dropEntry(m)
   local e = entries[m]
   if not e then return end
-  pcall(function() e.bb:Destroy() end)
+  if e.bb then pcall(function() e.bb:Destroy() end) end
   if e.att then pcall(function() e.att:Destroy() end) end
   entries[m] = nil
 end
@@ -1102,7 +1108,7 @@ local function takeNew()
     if now - e[2] < 1 then keep[#keep + 1] = e
     elseif m.Parent and not entries[m] then
       local x = buildingEntry(m)
-      if x then makeLabel(x) entries[m] = x elseif not firstPart(m) and e[3] < 3 then keep[#keep + 1] = { m, now + 2, e[3] + 1 } end
+      if x then entries[m] = x elseif not firstPart(m) and e[3] < 3 then keep[#keep + 1] = { m, now + 2, e[3] + 1 } end
     end
   end
 end
@@ -1113,7 +1119,7 @@ local function scan()
     seen[m] = true
     if not entries[m] then
       local e = buildingEntry(m)
-      if e then makeLabel(e) entries[m] = e end
+      if e then entries[m] = e end
     end
   end
   local ships = workspace:FindFirstChild("Ships")
@@ -1121,7 +1127,7 @@ local function scan()
     seen[m] = true
     if not entries[m] and firstPart(m) then
       local e = shipEntry(m)
-      if e then makeLabel(e) entries[m] = e end
+      if e then entries[m] = e end
     end
   end
   for m in pairs(entries) do if not seen[m] or not m.Parent then dropEntry(m) end end
@@ -1148,7 +1154,7 @@ local function wanted(e, dead)
   if not CAT[e.kind].on then return false end
   if dead and esp.hideDead then return false end
   if isMine(e) then return esp.mine end
-  return playerOn[e.owner] ~= false
+  return picked(e.owner)
 end
 
 local function extraInfo(e)
@@ -1176,19 +1182,28 @@ local function extraInfo(e)
   return ""
 end
 
-local function updateLabels()
-  local cam = workspace.CurrentCamera.CFrame.Position
+local function updateLabels()   -- a label is made when it is shown for the first time, and written only when its text changes
+  local cam, far, made = workspace.CurrentCamera.CFrame.Position, K.MAX_DIST_M / K.M_PER_STUD, 0
   for m, e in pairs(entries) do
     if not m.Parent then dropEntry(m) continue end
-    local dead = isDead(e)
-    local show = esp.show and wanted(e, dead)
-    if show then
-      local p = posOf(e)
-      local dist = p and math.floor((p - cam).Magnitude * K.M_PER_STUD + 0.5) or 0
-      e.txt.Text = ("%s%s [%s]%s %dm"):format(dead and "[DEAD] " or "", e.name, playerName(e.owner), extraInfo(e), dist)
-      e.txt.TextColor3 = dead and K.DEAD_COLOR or (isMine(e) and K.MINE_COLOR or CAT[e.kind].color)
+    local dead = false
+    local show = esp.show and picked(e.owner)
+    if show then dead = isDead(e) show = wanted(e, dead) end
+    local p = show and posOf(e)
+    local away = p and (p - cam).Magnitude or math.huge
+    show = show and away <= far
+    if show and not e.bb then
+      made += 1
+      if made > K.LABELS_PER_PASS then continue end   -- the rest follows in the next rounds
+      makeLabel(e)
     end
-    if e.bb.Enabled ~= show then e.bb.Enabled = show end
+    if show then
+      local text = ("%s%s [%s]%s %dm"):format(dead and "[DEAD] " or "", e.name, playerName(e.owner), extraInfo(e), math.floor(away * K.M_PER_STUD / 10 + 0.5) * 10)
+      if e.text ~= text then e.text = text e.txt.Text = text end
+      local color = dead and K.DEAD_COLOR or (isMine(e) and K.MINE_COLOR or CAT[e.kind].color)
+      if e.color ~= color then e.color = color e.txt.TextColor3 = color end
+    end
+    if e.bb and e.on ~= show then e.on = show e.bb.Enabled = show end
   end
 end
 
@@ -1699,9 +1714,13 @@ win = UI.window({ name = "BCHub", title = "Main Script", order = 50, x = 0.01, y
         if e.owner then per[e.owner] = (per[e.owner] or 0) + 1 end
       end
     end
-    local ids = {}
-    for id in pairs(per) do ids[#ids + 1] = id end
+    local ids, names = {}, {}
+    for _, pl in ipairs(game:GetService("Players"):GetPlayers()) do if pl.UserId ~= lp.UserId then names[pl.UserId] = true end end
+    for id in pairs(per) do if id > 0 then names[id] = true end end
+    for id in pairs(playerOn) do if id > 0 then names[id] = true end end   -- left the server: can still be unticked
+    for id in pairs(names) do ids[#ids + 1] = id end
     table.sort(ids, function(a, b) return playerName(a) < playerName(b) end)
+    ids[#ids + 1] = 0
     esp.perKind, esp.perPlayer, esp.playerIds = cnt, per, ids
   end })
 local gui = win.gui

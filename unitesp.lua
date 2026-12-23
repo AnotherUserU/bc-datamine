@@ -42,6 +42,7 @@ local okVisual, Visual = pcall(function() return require(RS:WaitForChild("Vehicl
 local SCAN_SECONDS = 1
 local PRINT_EVERY_SECONDS = 15
 local MAX_DISTANCE, FAR_DISTANCE = 3000, 20000   -- far: while "See the middle from here" is on
+local UNITS_PER_FRAME, REVEAL_DISTANCE = 60, 1500   -- reveal: farther away the label alone is enough
 local SHOW_MINE = G.BCUnitShowMine == true
 local FOLDERS = { "Squads", "MilitaryTrucks", "Helicopters", "Ships" }
 local COLORS = {
@@ -98,7 +99,7 @@ local function relation(model, allies)
   return "enemy"
 end
 
-local tags = {} -- model -> { gui = BillboardGui, label = TextLabel }
+local tags = {} -- model -> { gui, label, part, kind, stealth, owner, text, color, hiddenAt }
 local folder = Instance.new("Folder")
 folder.Name = FOLDER_NAME
 folder.Parent = workspace
@@ -107,18 +108,25 @@ local function makeTag(part, stealth)
   local gui = Instance.new("BillboardGui")
   gui.Adornee = part
   gui.AlwaysOnTop = true
-  gui.Size = stealth and UDim2.fromOffset(170, 34) or UDim2.fromOffset(140, 26)
+  gui.Size = stealth and UDim2.fromOffset(240, 20) or UDim2.fromOffset(220, 16)
   gui.StudsOffset = Vector3.new(0, 4, 0)
-  gui.MaxDistance = MAX_DISTANCE
   local label = Instance.new("TextLabel")
   label.Size = UDim2.fromScale(1, 1)
-  label.BackgroundColor3 = Color3.new(0, 0, 0)
-  label.BackgroundTransparency = stealth and 0.2 or 0.45
+  label.BackgroundTransparency = 1
+  label.TextStrokeTransparency = 0.2
   label.Font = Enum.Font.GothamBold
-  label.TextScaled = true
+  label.TextSize = stealth and 15 or 12   -- a fixed size: working out the size of every label again and again was the slow part
   label.Parent = gui
   gui.Parent = folder
-  return { gui = gui, label = label }
+  return { gui = gui, label = label, part = part }
+end
+
+-- whose units: chosen in the panel (G.BC_ESP_WHO, 0 = computer nations), nobody chosen = everyone
+local function chosen(model)
+  local who = G.BC_ESP_WHO
+  if type(who) ~= "table" or next(who) == nil then return true end
+  local owner = tonumber(model:GetAttribute("OwnerUserId")) or 0
+  return who[owner > 0 and owner or 0] == true
 end
 
 local function scan()
@@ -126,30 +134,40 @@ local function scan()
   for id in pairs(idSet("CoopLinks")) do allies[id] = true end   -- co-op partners
   local root = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
   local camera = workspace.CurrentCamera
-  local eye = (root and root.Position) or (camera and camera.CFrame.Position) or Vector3.zero
-  local seen, count, stealthCount = {}, 0, 0
+  local cam = camera and camera.CFrame.Position or Vector3.zero
+  local eye = root and root.Position or cam
+  local limit = G.BC_MIDVIEW and FAR_DISTANCE or MAX_DISTANCE
+  local seen, count, stealthCount, looked = {}, 0, 0, 0
   for _, name in ipairs(FOLDERS) do
     local container = workspace:FindFirstChild(name)
     for _, model in ipairs(container and container:GetChildren() or {}) do
-      if model:IsA("Model") and model:GetAttribute("Destroyed") ~= true then
+      looked = looked + 1
+      if looked % UNITS_PER_FRAME == 0 then task.wait() end
+      if model.Parent and model:IsA("Model") and chosen(model) and model:GetAttribute("Destroyed") ~= true then
         local rel = relation(model, allies)
-        local part = (SHOW_MINE or rel ~= "mine") and anchorPart(model)
-        if part then
-          if rel ~= "mine" then reveal(model, part) end
-          local kind, stealth = describe(model)
-          local tag = tags[model]
-          if not tag or tag.gui.Adornee ~= part then
+        local tag = tags[model]
+        local part = (SHOW_MINE or rel ~= "mine") and (tag and tag.part.Parent and tag.part or anchorPart(model))
+        local away = part and (part.Position - cam).Magnitude or math.huge
+        if part and away <= limit then
+          if rel ~= "mine" and away <= REVEAL_DISTANCE then reveal(model, part) end
+          if not tag or tag.part ~= part then
             if tag then tag.gui:Destroy() end
+            local kind, stealth = describe(model)
             tag = makeTag(part, stealth)
+            tag.kind, tag.stealth, tag.owner = kind, stealth, ownerText(model)
             tags[model] = tag
           end
           seen[model] = true
           count = count + 1
-          if stealth then stealthCount = stealthCount + 1 end
+          if tag.stealth then stealthCount = stealthCount + 1 end
+          -- written only when something changed; far away the distance moves in bigger steps
           local distance = (part.Position - eye).Magnitude
-          tag.gui.MaxDistance = G.BC_MIDVIEW and FAR_DISTANCE or MAX_DISTANCE
-          tag.label.TextColor3 = stealth and COLORS.stealth or COLORS[rel]
-          tag.label.Text = ("%s%s | %s | %dm"):format(stealth and "!! " or "", kind, ownerText(model), math.floor(distance))
+          local step = distance < 500 and 10 or 100
+          local text = ("%s%s | %s | %dm"):format(tag.stealth and "!! " or "", tag.kind, tag.owner, math.floor(distance / step + 0.5) * step)
+          local color = tag.stealth and COLORS.stealth or COLORS[rel]
+          if tag.text ~= text then tag.text = text tag.label.Text = text end
+          if tag.color ~= color then tag.color = color tag.label.TextColor3 = color end
+          if tag.limit ~= limit then tag.limit = limit tag.gui.MaxDistance = limit end
         end
       end
     end
