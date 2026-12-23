@@ -953,7 +953,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_WAR", "BCWar", "attack", "jets", "Send my jets", "jet pesawat f-16 harm glide amraam awacs e-7 air to air They join your attack on a city: HARM on radar, then bombs, then air to air. Equip them in Production, Airfields.", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Jets join the attack", "Every armed jet goes, none stays at home", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Go in after wave", "1 wave = the whole plan once. 0 = at once", "War  >  Attack  >  Jets" },
-  { "BC_WAR", "BCWar", "attack", "jets", "Take off before the war", "1 minute before the fighting starts, so that they are not hit on the ground", "War  >  Attack  >  Jets" },
+  { "BC_WAR", "BCWar", "attack", "jets", "Take off before the war", "As soon as a war is declared: there is one runway, so they leave one by one", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "AWACS behind them", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Right now", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Armed jets", "", "War  >  Attack  >  Jets" },
