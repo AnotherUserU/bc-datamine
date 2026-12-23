@@ -3083,6 +3083,9 @@ do
     "PatriotPac2", "US PAC-2 Launcher", "Iron Dome", "Enduring Shield Launcher", "VL MICA Launcher", "Pantsir", "CIWS", "RapidFire", "M163 VADS", "Early Warning Radar", "MilitaryRadarTower", "ApproachRadar" }
   local RADAR = {}
   for i, t in ipairs(RADARS) do RADAR[t] = i end
+  -- E-7: its radar reaches 3000 and the circle is about 1450 long to each side, so 2600 is the nearest place that keeps the enemy city inside it
+  local EYES_NEAREST, EYES_BEHIND, EYES_WEAK = 2600, 1200, 0.7
+  local eyesHome, eyesAt
   local order
   local jobs = setmetatable({}, { __mode = "k" })     -- jet -> { kind, target, ammo = before, at }
   local ours = setmetatable({}, { __mode = "k" })     -- jets this script sent up: only these are called back
@@ -3258,16 +3261,29 @@ do
     if #wait_ > 0 then move(wait_, function(i, j) local p = posOf(j) return p and ring(p, i, 150) end) end
     callBack(back, "amunisi habis atau rusak")
   end
-  local function awacsUp(eyes, mine)   -- between the two cities, out of reach of most air defence
-    if not (J.awacs and #eyes > 0 and st.enemyCenter) or sentAwacs and os.clock() - sentAwacs < 60 then return end
+  local function awacsUp(eyes, mine)   -- circles over the own city while the jets wait there, then stays BEHIND the foremost jet, on the side away from the enemy
+    if not (J.awacs and #eyes > 0 and st.enemyCenter) or sentAwacs and os.clock() - sentAwacs < 15 then return end
     local e = eyes[1]
-    if sentAwacs and not parked(e) then return end
-    local from = posOf(mine[1] or e) or posOf(e)
-    local way = Vector3.new(from.X - st.enemyCenter.X, 0, from.Z - st.enemyCenter.Z)
+    local at = posOf(e)
+    if not at then return end
+    if parked(e) then
+      if num(e, "HeliHealth") < EYES_WEAK * num(e, "HeliHealthMax") or sentAwacs and os.clock() - sentAwacs < 60 then return end
+      eyesHome, eyesAt, home[e] = at, nil, nil
+    elseif home[e] then return
+    elseif num(e, "HeliHealth") > 0 and num(e, "HeliHealth") < EYES_WEAK * num(e, "HeliHealthMax") then ours[e] = true return callBack({ e }, "E-7 kena tembak") end
+    local base = eyesHome or mine[1] and posOf(mine[1]) or at
+    local way = Vector3.new(base.X - st.enemyCenter.X, 0, base.Z - st.enemyCenter.Z)
     if way.Magnitude < 1 then return end
-    sentAwacs, ours[e] = os.clock(), true
-    send({ action = "Station", units = { e }, target = st.enemyCenter + way.Unit * math.min(2600, way.Magnitude) })
-    flog("JET E-7 terbang ke posnya")
+    local front = way.Magnitude   -- how far the foremost jet is from the enemy city
+    if inAt then for _, j in ipairs(mine) do
+      local p = not parked(j) and not home[j] and posOf(j)
+      if p then front = math.min(front, Vector3.new(p.X - st.enemyCenter.X, 0, p.Z - st.enemyCenter.Z).Magnitude) end
+    end end
+    local d = math.min(way.Magnitude, math.max(EYES_NEAREST, front + EYES_BEHIND))
+    if eyesAt and math.abs(d - eyesAt) < 300 then return end
+    sentAwacs, eyesAt, ours[e] = os.clock(), d, true
+    send({ action = "Station", units = { e }, target = st.enemyCenter + way.Unit * d })
+    flog(("JET E-7 berputar %d dari kota musuh, jet terdepan %d"):format(d, front))
   end
   local function tick()
     local mine, eyes, foes = look()
@@ -3281,7 +3297,7 @@ do
     if now ~= shown and (upAt or inAt or c.up > 0) and os.clock() - shownAt >= 10 then shown, shownAt = now, os.clock() flog("JET " .. now) end
     if #foes > 0 then lastAir = os.clock() end
     if not J.on then
-      if upAt or inAt then callBack(mine, "dimatikan") callBack(eyes, "dimatikan") upAt, inAt, sentAwacs = nil, nil, nil end
+      if upAt or inAt then callBack(mine, "dimatikan") callBack(eyes, "dimatikan") upAt, inAt, sentAwacs, eyesAt = nil, nil, nil, nil end
       return say("")
     end
     if #mine == 0 then return say("No armed jets. Put them on your aprons in Production, Airfields.") end
@@ -3306,7 +3322,7 @@ do
     end
     if inAt or upAt and not soon and os.clock() - math.max(upAt, holdFrom) > HOLD_MAX then
       callBack(mine, "serangan selesai") callBack(eyes, "serangan selesai")
-      upAt, inAt, sentAwacs = nil, nil, nil
+      upAt, inAt, sentAwacs, eyesAt = nil, nil, nil, nil
     end
     say(upAt and "In the air over your city, waiting for the attack" or "Ready. They follow your next attack on a city")
   end
@@ -3861,7 +3877,7 @@ do
     return J.after
   end })
   s:toggle({ label = "Take off at once", help = "When a war is declared or your attack starts. They wait over your city, one runway means one by one", when = function() return J.on end, get = function() return J.early end, click = function() J.early = not J.early J.save() end })
-  s:toggle({ label = "AWACS behind them", help = function() return (J.count.eyes or 0) > 0 and "Your E-7 circles between the cities. AMRAAM reaches 1,080 studs, not 900" or "You have no E-7 on an apron" end, when = function() return J.on end, get = function() return J.awacs end, click = function() J.awacs = not J.awacs J.save() end })
+  s:toggle({ label = "AWACS behind them", help = function() return (J.count.eyes or 0) > 0 and "Your E-7 circles behind your jets and goes home when hit. AMRAAM reaches 1,080 studs, not 900" or "You have no E-7 on an apron" end, when = function() return J.on end, get = function() return J.awacs end, click = function() J.awacs = not J.awacs J.save() end })
   s:note({ color = "text", text = function() return J.status end })
   s:note({ when = function() return J.on and J.after > 0 and not st.loop and st.wavesDone ~= nil end, color = "bad", text = "Switch on Repeat the plan (Plan tab), or the attack ends after wave 1." })
   s = p:section("Right now", { when = function() return (J.count.jets or 0) > 0 end })
