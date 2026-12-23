@@ -1491,6 +1491,19 @@ function st.isAirport(t)   -- civil airport, military airfield, helipad
   end
   return portCache[name]
 end
+function st.wasps(uid)   -- this enemy's Wasp ships: also a focus target, but only while they stand still
+  local list, ships = {}, workspace:FindFirstChild("Ships")
+  for _, m in ipairs(ships and ships:GetChildren() or {}) do
+    if m:GetAttribute("ShipKind") == "Wasp" and m:GetAttribute("OwnerUserId") == uid then list[#list + 1] = { model = m, wasp = true } end
+  end
+  return list
+end
+function st.waspAt(m)   -- where it lies, nil = sunk or sailing
+  local state, motion = m:GetAttribute("ShipState"), m:GetAttribute("ShipMotion")
+  if not st.standing(m) or typeof(state) ~= "Vector3" or typeof(motion) == "Vector3" and math.abs(motion.X) > 0.5 then return nil end
+  local ok, cf = pcall(m.GetPivot, m)
+  return Vector3.new(state.X, ok and cf.Position.Y or 0, state.Y)
+end
 local function enemyTargets(uid, ruins)   -- ruins: also give what is destroyed now
   local list = {}
   for _, b in ipairs(Placed:GetChildren()) do
@@ -1603,13 +1616,20 @@ local function makeAim(wave)
         if wave <= K.FOCUS_WAVES then
           for _, t in ipairs(all) do if st.ofKind(t, mode) then focus[#focus + 1] = t end end
           byCost(focus)
-          phase = ("wave %d FOKUS %s %d, lalu "):format(wave, mode, #focus) .. phase
+          local wasps = st.wasps(st.enemyUid)
+          for i, t in ipairs(wasps) do table.insert(focus, i, t) end
+          phase = ("wave %d FOKUS %s %d (%d Wasp), lalu "):format(wave, mode, #focus, #wasps) .. phase
         end
       end
       local function focused()
         for _ = 1, #focus do
           turnF = turnF % #focus + 1
           local t = focus[turnF]
+          if t.wasp then
+            local p = st.waspAt(t.model)
+            if p then return p end
+            continue
+          end
           local left = st.rebuiltIn(t.model)
           if st.standing(t.model) or left and left <= K.REBUILD_LEFT then return t.pos end
         end
@@ -3338,7 +3358,7 @@ do
   s:choice({ options = opts, cols = 2, get = function() return st.aimMode or "auto" end, pick = function(k) st.aimMode, st.aimDirty = k, true end,
     help = function() for _, a in ipairs(AIM) do if a[1] == (st.aimMode or "auto") then return a[3] end end end })
   s:toggle({ label = "Focus the first 2 waves", find = "spam fokus warehouse gudang", when = function() return st.FOCUS[st.aimMode or "auto"] == true end,
-    help = "A wave is the whole plan once. Waves 1 and 2 hit only these, then all kinds in turn",
+    help = "A wave is the whole plan once. Waves 1 and 2 hit only these and a Wasp that stands still",
     get = function() return st.focus end, click = function() st.focus = not st.focus pcall(writefile, "bc_attack_focus.txt", st.focus and "1" or "0") end })
   s:action({ label = "Hit one spot instead", help = function() return st.picking and "Click the map or the world now" or "Aim everything at a point you click" end,
     text = function() return st.picking and "Cancel" or "Pick spot" end, click = function()
