@@ -2412,7 +2412,18 @@ function st.isEnemy(m)   -- same rule as the game's unit labels (UnitLabel.Relat
   if uid == lp.UserId or faction == "Defender" then return false end
   return uid == nil or not ("," .. tostring(lp:GetAttribute("AlliedUserIds") or "") .. "," .. tostring(lp:GetAttribute("CoopLinks") or "") .. ","):find("," .. tostring(uid) .. ",", 1, true)
 end
-local unitSeen = setmetatable({}, { __mode = "k" })
+local unitSeen = {}   -- every enemy unit seen lately, by its id: only one part of the island is loaded at a time, the others are remembered
+K.UNIT_REMEMBER, K.UNIT_SPOT = 180, 200   -- seconds without seeing it; a spot being looked at shows everything this close
+local function unitId(m) return m:GetAttribute("SquadUid") or m:GetAttribute("TruckUid") or m end
+function st.forgetUnit(m)
+  local r = unitSeen[unitId(m)]
+  if r and r.model.Parent == nil then unitSeen[unitId(m)] = nil end
+end
+function st.forgetAround(pos)   -- this place is loaded now: who is remembered here but was not there twice in a row is gone
+  for id, r in pairs(unitSeen) do
+    if r.model.Parent == nil and os.clock() - r.at > 100 and Vector2.new(r.pos.X - pos.X, r.pos.Z - pos.Z).Magnitude < K.UNIT_SPOT then unitSeen[id] = nil end
+  end
+end
 local okVisual, Visual = pcall(function() return require(RS:WaitForChild("VehicleVisualState", 10)) end)
 function st.unitPos(m)   -- where the unit really is. The game hides enemies nobody of yours sees and stops moving them on screen:
   if m:GetAttribute("SquadId") ~= nil then   -- a squad is where its soldiers are, not where its group was made
@@ -2424,7 +2435,7 @@ function st.unitPos(m)   -- where the unit really is. The game hides enemies nob
   return m:GetPivot().Position
 end
 function st.scanUnits()
-  local plots, own, list, now = {}, {}, {}, os.clock()
+  local plots, own, list, now, here = {}, {}, {}, os.clock(), {}
   local f = workspace:FindFirstChild("Plots")
   for _, p in ipairs(f and f:GetChildren() or {}) do if p:IsA("BasePart") then plots[#plots + 1] = p end end
   local function inPlot(pos)
@@ -2442,13 +2453,31 @@ function st.scanUnits()
       if ok and m:GetAttribute("Destroyed") ~= true then
         if not st.isEnemy(m) then own[#own + 1] = pos   -- friends: never a target, and nothing lands next to them
         elseif pos.X > K.MID.x0 and pos.X < K.MID.x1 and pos.Z > K.MID.z0 and pos.Z < K.MID.z1 and not inPlot(pos) then
-          local seen = unitSeen[m]
+          local id = unitId(m)
+          local seen = unitSeen[id]
+          if not seen then   -- no id: the same owner on the same spot is the same unit, loaded again
+            for old, r in pairs(unitSeen) do
+              if r.model.Parent == nil and r.uid == uid and r.squad == (name == "Squads") and (r.pos - pos).Magnitude <= K.UNIT_DRIFT then
+                seen, unitSeen[old] = r, nil
+                break
+              end
+            end
+          end
           -- standing still = seen on the same spot for a while; a unit that just came into view is not known yet
-          if not seen or (seen.pos - pos).Magnitude > K.UNIT_DRIFT then seen = { pos = pos, since = now } unitSeen[m] = seen end
+          if not seen or (seen.pos - pos).Magnitude > K.UNIT_DRIFT then seen = { pos = pos, since = now } end
+          unitSeen[id], here[id] = seen, true
+          seen.model, seen.uid, seen.squad, seen.at = m, uid, name == "Squads", now
+          seen.drives = m:GetAttribute("Moving") == true
           list[#list + 1] = { model = m, uid = uid, pos = pos, squad = name == "Squads", still = now - seen.since,
-            moving = m:GetAttribute("Moving") == true or now - seen.since < K.UNIT_STILL }
+            moving = seen.drives or now - seen.since < K.UNIT_STILL }
         end
       end
+    end
+  end
+  for id, r in pairs(unitSeen) do   -- not loaded right now, but seen a moment ago: still a target, where it was
+    if not here[id] then
+      if r.model.Parent ~= nil or r.model:GetAttribute("Destroyed") == true or not st.isEnemy(r.model) or now - r.at > K.UNIT_REMEMBER then unitSeen[id] = nil
+      else list[#list + 1] = { model = r.model, uid = r.uid, pos = r.pos, squad = r.squad, still = r.at - r.since, moving = r.drives, away = true } end
     end
   end
   local by, owners = {}, {}
@@ -2487,7 +2516,7 @@ function st.sweepUnits()   -- ask the game for the parts of the island where tro
       st.sweepLive -= 1
     end)
   end
-  while st.sweepLive > 0 and current() and os.clock() - t0 < K.SWEEP_MAX do task.wait(0.2) end
+  while st.sweepLive > 0 and current() and os.clock() - t0 < K.SWEEP_MAX do pcall(st.scanUnits) task.wait(0.5) end
   st.unitScan, st.unitSwept = nil, os.clock()
 end
 function st.unitTargets()   -- chosen owners, standing still (if wanted), away from your own troops
@@ -2529,6 +2558,7 @@ function st.watchUnits(shots)   -- shots[model] = aim point. Missiles fly to a p
   local ok, err = pcall(look, true)
   note("HASIL UNIT " .. (ok and st.unitResult or tostring(err)))
   flog("HASIL UNIT " .. (ok and st.unitResult or tostring(err)))
+  for m, w in pairs(list) do if w.gone then st.forgetUnit(m) end end   -- shot at and not seen since: the next look finds it if it lives
   st.unitWatching = false
 end
 function st.runUnits()
@@ -2536,7 +2566,7 @@ function st.runUnits()
   local round = 0
   repeat
     round += 1
-    if not G.BC_MIDVIEW and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then
+    if (not G.BC_MIDVIEW or os.clock() - (st.viewedAll or -math.huge) > K.SWEEP_EVERY) and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then
       st.status = "Looking for units on the island..."
       st.sweepUnits()
       pcall(st.scanUnits)
@@ -2544,6 +2574,14 @@ function st.runUnits()
     end
     pcall(st.scanUnits)
     local targets = st.unitTargets()
+    do   -- why a unit is left out
+      local away, moving, close, other = 0, 0, 0, 0
+      for _, u in ipairs(st.units) do
+        if u.away then away += 1 end
+        if not st.unitPick[tostring(u.uid)] then other += 1 elseif u.close then close += 1 elseif u.moving and st.unitSkipMoving then moving += 1 end
+      end
+      flog(("UNIT putaran %d: %d diketahui (%d dari ingatan), %d ditembak; dilewati: %d bergerak, %d dekat kawan, %d pemilik tidak dipilih"):format(round, #st.units, away, #targets, moving, close, other))
+    end
     local parts = {}
     for _, w in ipairs(st.unitTypes) do if st.unitWeapon[w.key] then parts[#parts + 1] = { templates = w.templates, count = K.ALL_COUNT, name = w.name } end end
     local ready, total = 0, 0
@@ -2563,9 +2601,10 @@ function st.runUnits()
         while turn < #targets * st.unitPer do
           turn += 1
           local u = targets[(turn - 1) % #targets + 1]
-          if u.model.Parent and u.model:GetAttribute("Destroyed") ~= true and st.isEnemy(u.model)   -- checked again: alliances change
+          if u.model:GetAttribute("Destroyed") ~= true and st.isEnemy(u.model)   -- checked again: alliances change
             and not (st.unitSkipMoving and u.model:GetAttribute("Moving") == true) then
-            local ok, pos = pcall(st.unitPos, u.model)
+            local ok, pos = u.model.Parent ~= nil, nil   -- not loaded: where it was seen last
+            if ok then ok, pos = pcall(st.unitPos, u.model) end
             shots[u.model] = ok and pos or u.pos
             return shots[u.model]
           end
@@ -2631,13 +2670,13 @@ local strike = { alive = current }
 function strike.units(z)   -- enemies inside a zone: all of them, and those that can be hit (still, no friends next to them)
   st.scanUnits()
   local all, still = {}, {}
-  for _, u in ipairs(st.units) do
+  for _, u in ipairs(st.units) do if not u.away then   -- only what is there now: Capture looks at the zone itself
     local o = z.cf:PointToObjectSpace(u.pos)
     if math.abs(o.X) <= z.sx / 2 + 15 and math.abs(o.Z) <= z.sz / 2 + 15 then
       all[#all + 1] = u.model
       if not u.moving and not u.close then still[#still + 1] = u.model end
     end
-  end
+  end end
   return all, still
 end
 function strike.ships(pos, radius)   -- enemy ships around a point: how many, and the four nearest that stand still
@@ -2713,10 +2752,11 @@ task.spawn(function()
       local t0 = os.clock()
       while current() and (G.BC_MIDVIEW or G.BC_LOOK) and G.BC_LOOK == look and not cameraAway() and os.clock() - t0 < K.VIEW_HOLD do task.wait(0.25) end
       pcall(st.scanUnits)
+      if not look and not cameraAway() then pcall(st.forgetAround, Vector3.new(K.MID_SPOTS[spot][1], 2, K.MID_SPOTS[spot][2])) end
       best = math.max(best, #st.units)
       if spot == #K.MID_SPOTS and not look then
         flog(("LIHAT TENGAH: satu putaran selesai, paling banyak %d unit musuh, sekarang %d"):format(best, #st.units))
-        best = 0
+        best, st.viewedAll = 0, os.clock()
         if not st.viewBusy() and not cameraAway() then   -- the missile camera keeps its own focus
           pcall(remote.FireServer, remote, nil)
           holding = false
@@ -3285,7 +3325,11 @@ do
   s:note({ text = function()
     local n = 0
     for _, u in ipairs(st.units) do if u.close and picked(u.uid) then n += 1 end end
-    return n == 1 and "1 unit is too close to friendly troops, so it is left alone." or n > 1 and n .. " units are too close to friendly troops, so they are left alone." or ""
+    local m = 0
+    for _, u in ipairs(st.units) do if u.moving and not u.close and st.unitSkipMoving and picked(u.uid) then m += 1 end end
+    local text = m == 1 and "1 unit is moving, so it is skipped." or m > 1 and m .. " units are moving, so they are skipped." or ""
+    if n == 0 then return text end
+    return (text ~= "" and text .. "\n" or "") .. (n == 1 and "1 unit is too close to friendly troops, so it is left alone." or n .. " units are too close to friendly troops, so they are left alone.")
   end })
 
   s = p:section("What to hit first", { when = city, go = toCity })
