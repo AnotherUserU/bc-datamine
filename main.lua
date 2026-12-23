@@ -963,6 +963,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_WAR", "BCWar", "attack", "jets", "Enemy radar left", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Enemy aircraft in the air", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "auto", "Cyber", "cyber hack retas radar air defense lag break in evict Needs a Cyber Command, defending works better with a Cyber Defence building.", "War  >  Attack  >  Auto" },
+  { "BC_WAR", "BCWar", "attack", "auto", "Show my Cyber buildings", "esp cyber posisi lokasi A label over Cyber Command and Cyber Defence, visible through walls", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Slow their air defence", "Breaks in, then halves the speed of their air defence just when most of your missiles land. About $14,000 and 17 electronics", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Defend my network", "Throws intruders out, repairs, strikes back at traced attackers. Searches every 2 minutes in a war", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Defence", "", "War  >  Attack  >  Auto" },
