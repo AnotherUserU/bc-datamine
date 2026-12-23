@@ -2517,9 +2517,41 @@ function st.scanUnits()
     if u.squad then o.squads += 1 else o.vehicles += 1 end
   end
   table.sort(owners, function(a, b) local x, y = a.squads + a.vehicles, b.squads + b.vehicles if x ~= y then return x > y end return a.name < b.name end)
-  st.units, st.unitOwners, st.unitOwn = list, owners, own
+  st.units, st.unitOwners, st.unitOwn, st.unitAway = list, owners, own, 0
+  for _, u in ipairs(list) do if u.away then st.unitAway += 1 end end
 end
 K.SWEEP_MAX, K.SWEEP_EVERY = 20, 90
+function st.checkAway()   -- remembered units: load the place where each stood. Missing there twice in a row = destroyed or gone, off the list
+  if st.unitChecking then return end
+  local now, due = os.clock(), {}
+  for id, r in pairs(unitSeen) do if r.model.Parent == nil and now - r.at > 3 and now > (r.nextCheck or 0) then due[#due + 1] = { id, r } end end
+  if #due == 0 then return end
+  st.unitChecking = true
+  local spots, there, out = 0, 0, 0
+  while #due > 0 and spots < 4 and current() do
+    spots += 1
+    local at, group, rest = due[1][2].pos, {}, {}
+    for _, d in ipairs(due) do table.insert((d[2].pos - at).Magnitude < K.UNIT_SPOT and group or rest, d) end
+    due = rest
+    local t0 = os.clock()
+    local ok = pcall(lp.RequestStreamAroundAsync, lp, at, 4)
+    local loaded = ok and os.clock() - t0 < 3.9   -- a slow server says nothing about the unit
+    task.wait(1.5)
+    pcall(st.scanUnits)
+    for _, d in ipairs(group) do
+      local id, r = d[1], d[2]
+      if r.model.Parent ~= nil then r.miss, r.nextCheck, there = 0, os.clock() + 20, there + 1
+      else
+        r.nextCheck = os.clock() + 4
+        if loaded then r.miss = (r.miss or 0) + 1 end
+        if (r.miss or 0) >= 2 and unitSeen[id] == r then unitSeen[id], out = nil, out + 1 end
+      end
+    end
+  end
+  if out > 0 then pcall(st.scanUnits) end
+  if out + there > 0 then flog(("CEK UNIT: %d masih ada, %d hilang dari daftar"):format(there, out)) end
+  st.unitChecking = false
+end
 st.sweepAt, st.sweepLive = 0, 0
 function st.sweepUnits()   -- ask the game for the parts of the island where troops usually stand; the list fills while this runs
   if st.unitScan or st.sweepLive > 0 then return end
@@ -2803,6 +2835,7 @@ task.spawn(function()   -- keeps the list fresh while it is on screen or in use
         st.unitReady[w.key] = { a, b }
       end
       pcall(st.scanUnits)
+      task.spawn(st.checkAway)
       if not running and not G.BC_MIDVIEW and (not st.unitSwept or os.clock() - st.unitSwept > K.SWEEP_EVERY) then task.spawn(st.sweepUnits) end
     end
     task.wait(1.5)
@@ -3662,7 +3695,7 @@ do
     tabs = { { "attack", "Attack" }, { "plan", "Plan" }, { "jets", "Jets" }, { "auto", "Auto" }, { "weapons", "Weapons" } },
     sub = function()
       if running then return st.mode == "units" and (st.unitLoop and "Attacking units non-stop" or "Attacking units") or "Attack is running" end
-      if st.mode == "units" then return ("%d enemy units found"):format(#st.units) .. (st.unitScan and (", still looking (%d%%)"):format(st.unitScan * 100) or "") end
+      if st.mode == "units" then return ("%d enemy units found"):format(#st.units) .. ((st.unitAway or 0) > 0 and (", checking %d"):format(st.unitAway) or "") .. (st.unitScan and (", still looking (%d%%)"):format(st.unitScan * 100) or "") end
       local name
       for _, e in ipairs(st.list) do if e.uid == st.enemyUid then name = e.country or e.who end end
       return st.scanning and "Loading the enemy city..." or st.target and ((st.enemyUid == nil or st.warActive(st.enemyUid)) and "Ready to attack " or "Target: ") .. (name or ("%.0f, %.0f"):format(st.target.X, st.target.Z)) or "No target yet"
