@@ -3853,6 +3853,7 @@ local K = {
   CLAIM = 20,            -- radius tanah yang diklaim satu squad (FrontLine.Capture.squadRadius)
   UNSEEN = 120,          -- pasukan baru turun tapi belum termuat di layarmu: jangan kirim Osprey lagi selama ini
   BACKUP = 60, MINE_SQUADS = 4,   -- tambang belum terebut setelah 60 detik: kirim Osprey kedua (total 4 unit)
+  FIGHT = 4, REAIM = 20, -- enemies in a zone: look every 4 s, give the same attack order again after 20 s
   GATHER = 120,          -- a group leaves with whoever is ready when nobody joined for this long
   EDGE = 10,             -- landing at the edge: this far inside the border
   REFRESH = 60,          -- muat ulang zona jauh supaya statusnya baru
@@ -4116,6 +4117,55 @@ local function spread(z, list)   -- Defend, evenly around the middle, still insi
     orders[i] = { unit = s, position = (z.cf * CFrame.new(math.cos(a) * z.sx * K.SPREAD, 0, math.sin(a) * z.sz * K.SPREAD)).Position }
   end
   pcall(GameActions.OrderUnits, orders, "Move")
+end
+
+-- ===== enemies in the zone: attack them (the same order as a right click on an enemy), then spread out again =====
+local fightAt, fighting, aimOf = {}, {}, setmetatable({}, { __mode = "k" })   -- by zone key; own squad -> { target, at }
+local function foesAt(z)
+  local api = G.BC_STRIKE   -- the Attack part knows where hidden units really are
+  if api and api.alive() then return (api.units(z)) end
+  local out = {}
+  for _, name in ipairs({ "Squads", "MilitaryTrucks" }) do
+    local folder = workspace:FindFirstChild(name)
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+      local faction, p = attr(m, "Faction"), posOf(m)
+      if p and attr(m, "Destroyed") ~= true and faction ~= "Defender" and (faction == "Hostile" or not friendly(attr(m, "OwnerUserId"))) then
+        local o = z.cf:PointToObjectSpace(p)
+        if math.abs(o.X) <= z.sx / 2 + 15 and math.abs(o.Z) <= z.sz / 2 + 15 then out[#out + 1] = m end
+      end
+    end
+  end
+  return out
+end
+local function fight(z, squads)   -- true while there is somebody to fight: no other orders then
+  if os.clock() - (fightAt[z.key] or -1e9) < K.FIGHT then return fighting[z.key] == true end
+  fightAt[z.key] = os.clock()
+  local foes, orders, count = foesAt(z), {}, 0
+  for _, s in ipairs(squads) do   -- everyone takes the nearest enemy
+    local p, best, bestD = posOf(s), nil, nil
+    for _, f in ipairs(p and foes or {}) do
+      local q = posOf(f)
+      local d = q and (q - p).Magnitude
+      if d and (not best or d < bestD) then best, bestD = f, d end
+    end
+    local now = aimOf[s]
+    if best and (not now or now.target ~= best or os.clock() - now.at > K.REAIM) then
+      aimOf[s] = { target = best, at = os.clock() }
+      if not orders[best] then orders[best], count = {}, count + 1 end
+      table.insert(orders[best], s)
+    end
+  end
+  for target, list in pairs(orders) do pcall(GameActions.OrderAttack, list, target) end
+  local was = fighting[z.key]
+  fighting[z.key] = #foes > 0 or nil
+  if fighting[z.key] and not was then log(("SERANG %s: %d musuh di zona, %d pasukan, %d sasaran"):format(z.label, #foes, #squads, count))
+  elseif was and not fighting[z.key] then
+    log(("SERANG %s: musuh di zona habis, menyebar lagi"):format(z.label))
+    for _, s in ipairs(squads) do aimOf[s] = nil end
+    spreadAt[z.key] = nil
+    spread(z, squads)
+  end
+  return fighting[z.key] == true
 end
 
 -- ===== finding zones: far ones are not sent to the client until asked for =====
@@ -4531,7 +4581,7 @@ local function deliver(pad, h, z)
   waitFor(10, function() return #squadsAt(z, mySquads()) > 0 end)
   task.wait(1)
   local squads = squadsAt(z, mySquads())
-  if #squads > 0 then spread(z, squads) end
+  if #squads > 0 and not fight(z, squads) then spread(z, squads) end
   log(("helipad %d: turun di %s setelah %d detik, %d unit terlihat dan disebar; Osprey pulang"):format(pad.n, z.label, os.clock() - t0, #squads))
 end
 local function goHome(pad, h)
@@ -4667,6 +4717,7 @@ local function zoneStatus(z, squadsInside, pitsUsed)
     return ("Clear for %d:%02d of %d:00"):format(t // 60, t % 60, K.CLEAN / 60)
   end
   if gaveUp[z.key] then return "Given up: " .. gaveUp[z.key] end
+  if squadsInside > 0 and fighting[z.key] and V.run then return "Attacking the enemies inside" end
   if V.run and wave and wave.key == z.key then return ("Group gathering, %d of %d helis ready"):format(#wave.pads, wave.want) end
   if promised[z.key] == "drop" then return "Dropping troops" end
   if promised[z.key] then return "Heli is on the way" end
@@ -4722,6 +4773,7 @@ local function tick()
       task.spawn(stream, z.pos)
     end
     if ticked(z.key) and V.run then judge(z, #at) end
+    local battle = V.run and ticked(z.key) and #at > 0 and fight(z, at)
     if ticked(z.key) then
       onN += 1
       if z.done then doneN += 1
@@ -4730,7 +4782,7 @@ local function tick()
         local p = {}
         for _, q in ipairs(at) do local o = posOf(q) - z.pos p[#p + 1] = ("(%d,%d)"):format(o.X, o.Z) end
         log(("progres %s: state=%s owner=%s milikku=%s%% idle=%s pasukan=%s"):format(z.label, tostring(z.state), tostring(z.owner), tostring(z.share), tostring(z.idle), table.concat(p, " ")))
-      elseif V.run and #at > 0 and (helisFor(z.key) or not promised[z.key]) and os.clock() - (spreadAt[z.key] or 0) > (z.r and K.PATROL or K.RESPREAD) then spread(z, at) end
+      elseif V.run and #at > 0 and (helisFor(z.key) or not promised[z.key]) and not battle and os.clock() - (spreadAt[z.key] or 0) > (z.r and K.PATROL or K.RESPREAD) then spread(z, at) end
     end
   end
   for _, pad in ipairs(pads) do
