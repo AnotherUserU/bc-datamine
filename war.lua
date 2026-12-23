@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
   sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" }, { "intel", "Intel" } },
-  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Send my jets", "jet pesawat f-16 harm glide amraam awacs e-7 air to air They join your attack on a city: HARM on radar, then bombs, then air to air. Equip them in Production, Airfields.", "jets", "Jets" }, { "Jets join the attack", "Every armed jet goes, none stays at home", "jets", "Jets" }, { "Go in after wave", "1 wave = the whole plan once. 0 = at once", "jets", "Jets" }, { "Take off before the war", "As soon as a war is declared: there is one runway, so they leave one by one", "jets", "Jets" }, { "AWACS behind them", "", "jets", "Jets" }, { "Right now", "", "jets", "Jets" }, { "Armed jets", "", "jets", "Jets" }, { "HARM", "", "jets", "Jets" }, { "Bombs", "", "jets", "Jets" }, { "AMRAAM", "", "jets", "Jets" }, { "Enemy radar left", "", "jets", "Jets" }, { "Enemy aircraft in the air", "", "jets", "Jets" }, { "Defence", "", "auto", "Auto" }, { "Strike back", "", "auto", "Auto" }, { "Repair buildings", "", "auto", "Auto" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Auto" }, { "Ship range", "In studs, from your launchers", "auto", "Auto" }, { "During an attack", "", "auto", "Auto" }, { "Your warships", "", "auto", "Auto" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Auto" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Auto" }, { "War", "", "auto", "Auto" }, { "Surrender when losing", "", "auto", "Auto" }, { "Enemy lead", "In war points", "auto", "Auto" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } }, intel = { { "What everyone owns", "intel stok stock espionage musuh interceptor Live, no espionage needed. Click a country for the full list.", "main", "" }, { "Allies", "", "main", "" }, { "Back", "", "main", "" }, { "Attack this country", "", "main", "" } } } })
+  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Send my jets", "jet pesawat f-16 harm glide amraam awacs e-7 air to air They join your attack on a city: HARM on radar, then bombs, then air to air. Equip them in Production, Airfields.", "jets", "Jets" }, { "Jets join the attack", "Every armed jet goes, none stays at home", "jets", "Jets" }, { "Go in after wave", "1 wave = the whole plan once. 0 = at once", "jets", "Jets" }, { "Take off before the war", "As soon as a war is declared: there is one runway, so they leave one by one", "jets", "Jets" }, { "AWACS behind them", "", "jets", "Jets" }, { "Right now", "", "jets", "Jets" }, { "Armed jets", "", "jets", "Jets" }, { "HARM", "", "jets", "Jets" }, { "Bombs", "", "jets", "Jets" }, { "AMRAAM", "", "jets", "Jets" }, { "Enemy radar left", "", "jets", "Jets" }, { "Enemy aircraft in the air", "", "jets", "Jets" }, { "Cyber", "cyber hack retas radar air defense lag break in evict Needs a Cyber Command, defending works better with a Cyber Defence building.", "auto", "Auto" }, { "Slow their air defence", "Breaks in, then halves the speed of their air defence just when most of your missiles land. About $14,000 and 17 electronics", "auto", "Auto" }, { "Defend my network", "Throws intruders out, repairs, strikes back at traced attackers. Searches every 2 minutes in a war", "auto", "Auto" }, { "Defence", "", "auto", "Auto" }, { "Strike back", "", "auto", "Auto" }, { "Repair buildings", "", "auto", "Auto" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Auto" }, { "Ship range", "In studs, from your launchers", "auto", "Auto" }, { "During an attack", "", "auto", "Auto" }, { "Your warships", "", "auto", "Auto" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Auto" }, { "Missile effects on your screen", "Less to draw means a smoother game", "auto", "Auto" }, { "War", "", "auto", "Auto" }, { "Surrender when losing", "", "auto", "Auto" }, { "Enemy lead", "In war points", "auto", "Auto" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Before the helis fly", "Looks at the zone first. Empty: the helis go. Enemies inside: missiles first, then a 5 minute wait.", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } }, intel = { { "What everyone owns", "intel stok stock espionage musuh interceptor Live, no espionage needed. Click a country for the full list.", "main", "" }, { "Allies", "", "main", "" }, { "Back", "", "main", "" }, { "Attack this country", "", "main", "" } } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -3320,6 +3320,167 @@ do
   end)
 end
 
+-- ===== CYBER: break into the enemy you attack, slow its air defence exactly while your missiles land; answer break-ins at home =====
+-- CyberRemotes: Launch(id, userId), Respond("Evict", intrusion id / "Takedown", userId / "Scan" "Lockdown" "Restore", 0), Watch() asks for
+-- State = { command, defence, firewall, electronics, operation, lockedUntil, lockdownUntil, targets = { { userId, access, retryAt, lockedDown, patched } },
+-- attacks = { [id] = { readyAt } }, response = { kind, doneAt }, intrusions = { { id, from, staging } }, effects = { [name] = until }, traced, ...ReadyAt }. All times: server clock.
+st.cyber = { attack = false, defend = false, status = "", guard = "", waves = 0 }
+do
+  local Y = st.cyber
+  local FILE = "bc_attack_cyber.txt"
+  pcall(function()
+    local a, d = readfile(FILE):match("^(%d) (%d)")
+    if a then Y.attack, Y.defend = a == "1", d == "1" end
+  end)
+  function Y.save() pcall(writefile, FILE, (Y.attack and "1 " or "0 ") .. (Y.defend and "1" or "0")) end
+  local LAG, MIN_HITS, MARGIN = "AirDefenceLag", 15, 1   -- fewer missiles than MIN_HITS in one window are not worth the price
+  local C, launch, respond, watch, state
+  local flights = {}        -- your missiles on their way to the enemy city: arrival times
+  local respondedAt = -math.huge
+  local askedAt, stateAt, sentAt, said, saidGuard = -math.huge, -math.huge, -math.huge, nil, nil
+  local function fresh(since) return stateAt > since + 0.5 or os.clock() - since > 8 end   -- the server has told what became of the last request
+  local function now() return workspace:GetServerTimeNow() end
+  local function left(t) return (tonumber(t) or 0) - now() end
+  local function over(t) return (tonumber(t) or 0) == 0 or state.seen > t + 0.5 end   -- the state in hand is newer than the end of that operation
+  local function say(t) Y.status = t local k = t:gsub("%d[%d:]*", "#") if k ~= said then said = k flog("CYBER " .. t) end end
+  local function guard(t) Y.guard = t local k = t:gsub("%d[%d:]*", "#") if k ~= saidGuard then saidGuard = k flog("CYBER JAGA " .. t) end end
+  local function money()
+    local s = lp:FindFirstChild("leaderstats")
+    local m = s and s:FindFirstChild("Money")
+    return m and tonumber(m.Value) or 0
+  end
+  local function can(cost) return money() >= (cost.money or 0) and (tonumber(state.electronics) or 0) >= (cost.electronics or 0) end
+  local function clock(s) s = math.max(math.ceil(s), 0) return ("%d:%02d"):format(s // 60, s % 60) end
+
+  -- ----- your missiles: where and when they land -----
+  local function onFlight(fl)
+    if not Y.attack or type(fl) ~= "table" or typeof(fl.to) ~= "Vector3" or not tonumber(fl.duration) then return end
+    local uid = tonumber(fl.ownerUserId) or typeof(fl.launcher) == "Instance" and fl.launcher:GetAttribute("PlacementOwnerUserId")
+    if uid ~= lp.UserId or not st.enemyCenter or not running then return end
+    if Vector2.new(fl.to.X - st.enemyCenter.X, fl.to.Z - st.enemyCenter.Z).Magnitude > 3500 then return end
+    flights[#flights + 1] = (tonumber(fl.startTime) or now()) + fl.duration
+  end
+  table.insert(conns, MissileRemotes:WaitForChild("MissileFlight").OnClientEvent:Connect(function(first, list)
+    if first ~= "VisualBatch" then pcall(onFlight, first) return end
+    for _, item in ipairs(type(list) == "table" and list or {}) do
+      if type(item) == "table" then for _, fl in ipairs(item) do pcall(onFlight, fl) end end
+    end
+  end))
+  function Y.window(lead, length)   -- the best moment for the effect to begin (lead = seconds from the click until it works): start, missiles in it
+    local list, t = {}, now()
+    for _, a in ipairs(flights) do if a > t then list[#list + 1] = a end end
+    table.sort(list)
+    flights = list
+    local best, bestAt, last = 0, nil, 0
+    for i, a in ipairs(list) do
+      local from = a - MARGIN
+      if from - lead >= t - 0.6 then   -- can still be reached
+        last = math.max(last, i)
+        while last < #list and list[last + 1] <= from + length do last += 1 end
+        if last - i + 1 > best then best, bestAt = last - i + 1, from end
+      end
+    end
+    return bestAt, best, #list
+  end
+
+  local function attack()
+    if not Y.attack then return say("") end
+    local uid = st.enemyUid
+    if not (st.mode == "city" and uid) then return say("Choose an enemy city first") end
+    if state.command ~= "ready" then return say(state.command == "none" and "You need a Cyber Command" or "Your Cyber Command needs power and workers") end
+    local target
+    for _, t in ipairs(state.targets or {}) do if t.userId == uid then target = t end end
+    if not target then return say("Waits for a war with this country") end
+    if left(state.lockedUntil) > 0 then return say("Your servers were taken down, back in " .. clock(left(state.lockedUntil))) end
+    if left(state.lockdownUntil) > 0 then return say("Your own network is locked down, " .. clock(left(state.lockdownUntil))) end
+    local op = state.operation
+    if op and left(op.landsAt) > 0 then
+      return say(op.kind == "intrusion" and "Breaking in, " .. clock(left(op.landsAt)) or "Air-defence lag starts in " .. clock(left(op.landsAt)))
+    end
+    if not fresh(sentAt) or op and not over(op.landsAt) then return end
+    if left(target.lockedDown) > 0 then return say("They locked their network down, " .. clock(left(target.lockedDown))) end
+    if not (target.access and left(target.access.expiresAt) > 0) then
+      if left(target.retryAt) > 0 then return say("They are on alert, next try in " .. clock(left(target.retryAt))) end
+      if not can(C.Intrusion) then return say("Not enough money or electronics to break in") end
+      sentAt = os.clock()
+      launch:FireServer(C.Intrusion.id, uid)
+      return say("Breaking in")
+    end
+    local a = C.Attacks[LAG]
+    local ready = math.max(left((state.attacks or {})[LAG] and state.attacks[LAG].readyAt), left(target.patched and target.patched[LAG]))
+    if ready > 0 then return say("Inside. Air-defence lag is ready again in " .. clock(ready)) end
+    if not can(a) then return say("Inside, but not enough money or electronics") end
+    local lead = a.staging * (target.access.mapped and C.Recon.stagingScale or 1) + 0.3
+    local from, hits, flying = Y.window(lead, a.duration)
+    if not from or hits < MIN_HITS then return say(flying > 0 and ("Inside. Waits for more missiles, %d are flying"):format(flying) or "Inside. Waits for your missiles") end
+    local wait_ = from - lead - now()
+    if wait_ > 0.3 then return say(("Inside. Air-defence lag in %s, for %d missiles"):format(clock(wait_), hits)) end
+    sentAt = os.clock()
+    launch:FireServer(LAG, uid)
+    Y.waves += 1
+    flog(("CYBER lag dikirim: mulai %.1f dtk lagi, %d dari %d rudal tiba selama %d dtk"):format(lead, hits, flying, a.duration))
+    say("Air-defence lag launched")
+  end
+
+  local function answer(kind, id)
+    respondedAt = os.clock()
+    respond:FireServer(kind, id or 0)
+  end
+  local function defend()
+    if not Y.defend then return guard("") end
+    local strong, r = state.defence == "ready", state.response
+    if r and left(r.doneAt) > 0 then return guard(({ Evict = "Throwing the intruder out", Takedown = "Taking their servers down", Scan = "Searching the network", Restore = "Repairing the systems" })[r.kind] or "Busy") end
+    if not fresh(respondedAt) or r and not over(r.doneAt) then return end
+    -- somebody is inside: whoever strikes soonest goes first
+    local worst, soon = nil, math.huge
+    for _, v in ipairs(state.intrusions or {}) do
+      local s = v.staging and left(v.staging.landsAt) > 0 and left(v.staging.landsAt) or math.huge
+      if not worst or s < soon then worst, soon = v, s end
+    end
+    if worst then
+      local cost = strong and C.Response.withDefence or C.Response.without
+      if strong and soon < cost.seconds and left(state.lockdownUntil) <= 0 and left(state.lockdownReadyAt) <= 0 and can(C.Lockdown) and not running then   -- a lockdown stops your own attacks too
+        answer("Lockdown")
+        return guard("Locked down, they were about to strike")
+      end
+      if can(cost) then answer("Evict", worst.id) return guard("Throwing the intruder out") end
+      return guard("An intruder is inside, but there is not enough money or electronics")
+    end
+    local hurt = 0
+    for _, t in pairs(state.effects or {}) do hurt = math.max(hurt, left(t)) end
+    if hurt > (strong and C.Restore.withDefence or C.Restore.without) + 3 and left(state.restoreReadyAt) <= 0 and can(C.Restore) then answer("Restore") return guard("Repairing the systems") end
+    local who = state.traced and state.traced[1]
+    if strong and who and who.userId and left(state.takedownReadyAt) <= 0 and can(C.Takedown) then answer("Takedown", who.userId) return guard("Taking their servers down") end
+    local war = false
+    for _, w in ipairs(st.wars or {}) do war = war or w.state == "Active" or w.state == "Mobilising" end
+    if war and left(state.scanReadyAt) <= 0 and can(C.Scan) then answer("Scan") return guard("Searching the network") end
+    guard(hurt > 0 and "Their attack ends in " .. clock(hurt) or strong and "Watching" or "Watching. A Cyber Defence building makes this much stronger")
+  end
+
+  task.spawn(function()
+    local ok, err = pcall(function()
+      C = require(RS:WaitForChild("CyberConfig", 20))
+      local folder = RS:WaitForChild("CyberRemotes", 20)
+      launch, respond, watch = folder:WaitForChild("Launch", 10), folder:WaitForChild("Respond", 10), folder:WaitForChild("Watch", 10)
+      table.insert(conns, folder:WaitForChild("State", 10).OnClientEvent:Connect(function(s) if type(s) == "table" then s.seen = now() state, stateAt = s, os.clock() end end))
+      table.insert(conns, folder:WaitForChild("Result", 10).OnClientEvent:Connect(function(good, text) if Y.attack or Y.defend then flog(("CYBER jawaban %s: %s"):format(good and "ok" or "TOLAK", tostring(text))) end end))
+    end)
+    if not ok then Y.status = "Cyber is not available: " .. tostring(err) return end
+    while current() do
+      if Y.attack or Y.defend then
+        if os.clock() - askedAt > ((running or state and (state.operation or state.response) or not fresh(sentAt) or not fresh(respondedAt)) and 1.1 or 4) then askedAt = os.clock() pcall(watch.FireServer, watch) end
+        if state then
+          local a, e = pcall(attack)
+          if not a then say("Error: " .. tostring(e)) end
+          local b, f = pcall(defend)
+          if not b then guard("Error: " .. tostring(f)) end
+        end
+      elseif Y.status ~= "" or Y.guard ~= "" then Y.status, Y.guard = "", "" end
+      task.wait(0.25)
+    end
+  end)
+end
+
 local UI = UI.at
 -- ===== panel =====
 local savedPlan
@@ -3667,6 +3828,12 @@ do
   s:value({ label = "Enemy aircraft in the air", get = function() return J.count.foes end })
 
   p = win.page("auto")
+  local Y = st.cyber
+  s = p:section("Cyber", { find = "cyber hack retas radar air defense lag break in evict", help = "Needs a Cyber Command, defending works better with a Cyber Defence building." })
+  s:toggle({ label = "Slow their air defence", help = "Breaks in, then halves the speed of their air defence just when most of your missiles land. About $14,000 and 17 electronics", get = function() return Y.attack end, click = function() Y.attack = not Y.attack Y.save() end })
+  s:note({ color = "text", when = function() return Y.attack end, text = function() return Y.status end })
+  s:toggle({ label = "Defend my network", help = "Throws intruders out, repairs, strikes back at traced attackers. Searches every 2 minutes in a war", get = function() return Y.defend end, click = function() Y.defend = not Y.defend Y.save() end })
+  s:note({ color = "text", when = function() return Y.defend end, text = function() return Y.guard end })
   s = p:section("Defence")
   s:toggle({ label = "Strike back", help = function() return st.replyUid and "Answering an attack now" or "Attack the first player who fires at you, with your plan" end,
     get = function() return st.autoReply end, click = function() st.autoReply = not st.autoReply st.replyUid, st.replyPending = nil, nil end })
