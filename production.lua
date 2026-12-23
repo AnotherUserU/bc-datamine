@@ -1966,7 +1966,12 @@ do
     end })
   local p = win.page()
   local function listing() return kind() == nil end
-  local function planned() return not listing() and V.want[V.kind] ~= nil end
+  local function planned() return not listing() end
+  local function want()   -- choosing weapons puts the aircraft into the plan: those already there, or one
+    local k = kind()
+    if k and not V.want[k.id] then V.want[k.id] = { n = math.max(k.same, 1), gear = "keep" } end
+    return k and V.want[k.id]
+  end
   local function slot() return V.slot and S.slots[V.slot] or nil end
   local s = p:section("Where", { when = listing, find = "jet apron hangar helipad airport pesawat bandara", help = "Only finished buildings count." })
   for _, g in ipairs(GROUPS) do
@@ -2009,8 +2014,9 @@ do
   end }, { text = "Fill the rest", click = function() setCount("rest") end }, { text = "None", click = function() setCount(0) end } })
   local function take(g)   -- a ready-made set, or leave it alone
     return function()
-      local w = V.want[V.kind]
-      if not w or S.busy then return end
+      if S.busy then return end
+      local w = want()
+      if not w then return end
       w.gear, w.text = g.text and g.action == "Loadout" and "custom" or g.key, g.action == "Loadout" and g.text or nil
       changed()
     end
@@ -2091,7 +2097,7 @@ do
   s:list({ items = function()
     local rows, g = {}, slot()
     if not g then return rows end
-    local function choose(id) return function() if not S.busy then V.pick, V.slot = { V.slot, id }, nil end end end
+    local function choose(id) return function() if not S.busy and want() then V.pick, V.slot = { V.slot, id }, nil end end end
     for _, o in ipairs(g.options) do
       rows[#rows + 1] = { title = o.name, sub = o.detail, side = o.stock and o.stock .. " in stock" or "", check = g.now == o.id, click = choose(o.id) }
     end
@@ -2103,7 +2109,7 @@ do
     help = function() return #S.slots > 0 and "A ready-made set to start from. Change single places above." or "All of this kind get it at once, also those already there." end })
   s:list({ items = function()
     local rows, w = {}, V.want[V.kind]
-    for _, g in ipairs(S.gear) do rows[#rows + 1] = { title = g.name, sub = g.sub, check = w ~= nil and (w.gear == g.key or w.gear == "custom" and w.text == g.text), click = take(g) } end
+    for _, g in ipairs(S.gear) do rows[#rows + 1] = { title = g.name, sub = g.sub, check = w == nil and g.key == "keep" or w ~= nil and (w.gear == g.key or w.gear == "custom" and w.text == g.text), click = take(g) } end
     return rows
   end })
   s = p:section(nil, { when = function() return listing() and next(V.want) ~= nil end })
@@ -2385,24 +2391,30 @@ task.spawn(function()
     end
     return groups
   end
-  local function pick(slot, id)   -- the player chose a weapon (false = nothing) for one place
-    local kind, w = HeliKinds.Find(V.kind), V.want[V.kind]
-    if not kind or not w then return end
-    local now = gearFor(kind, w)
-    local set = Jets.Decode(now and now.text or Jets.Airframe(kind.id).default) or {}
-    local g = slotsOf(kind, Jets.Encode(set))[slot]
-    local fits = id == false
-    for _, o in ipairs(g and g.options or {}) do fits = fits or o.id == id end
-    if not g or not fits then return end
-    for _, st in ipairs(g.stations) do set[st] = id or nil end
-    w.gear, w.text, V.dirty = "custom", Jets.Encode(set), true
-  end
   local function models()   -- id -> aircraft in the world
     local by, folder = {}, workspace:FindFirstChild(HeliKinds.FolderName)
     for _, h in ipairs(folder and folder:GetChildren() or {}) do
       if h:GetAttribute("OwnerUserId") == lp.UserId and h:GetAttribute("Destroyed") ~= true then by[h:GetAttribute("HeliId") or ""] = h end
     end
     return by
+  end
+  local function carried(kind)   -- what one of them has now, else the game's standard set
+    for _, h in pairs(models()) do
+      if h:GetAttribute("HeliKind") == kind.id and Jets.Decode(h:GetAttribute("JetLoadout")) then return h:GetAttribute("JetLoadout") end
+    end
+    return Jets.Airframe(kind.id).default
+  end
+  local function pick(slot, id)   -- the player chose a weapon (false = nothing) for one place
+    local kind, w = HeliKinds.Find(V.kind), V.want[V.kind]
+    if not kind or not w then return end
+    local now = gearFor(kind, w)
+    local set = Jets.Decode(now and now.text or carried(kind)) or {}
+    local g = slotsOf(kind, Jets.Encode(set))[slot]
+    local fits = id == false
+    for _, o in ipairs(g and g.options or {}) do fits = fits or o.id == id end
+    if not g or not fits then return end
+    for _, st in ipairs(g.stations) do set[st] = id or nil end
+    w.gear, w.text, V.dirty = "custom", Jets.Encode(set), true
   end
   local nextAt = 0
   local function send(...)
@@ -2475,7 +2487,7 @@ task.spawn(function()
     S.place, S.scrap, S.equip = #jobs, scrap, equipLeft
     local kind, w = V.kind and HeliKinds.Find(V.kind), V.want[V.kind]
     local now = kind and w and gearFor(kind, w)
-    S.slots = kind and slotsOf(kind, now and now.text or Jets.Airframe(kind.id).default) or {}
+    S.slots = kind and slotsOf(kind, now and now.text or carried(kind)) or {}
     S.groups, S.kinds, S.gear = groups, kinds, V.kind and HeliKinds.Find(V.kind) and gearOf(HeliKinds.Find(V.kind)) or {}
     S.ready = Mine.ready
   end
