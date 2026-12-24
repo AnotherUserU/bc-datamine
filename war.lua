@@ -4595,7 +4595,7 @@ local K = {
   TICK = 2,
   SEATS = 2,             -- unit per Osprey
   PLANES = { C130J = 3, A400M = 4 },   -- units they drop by parachute; they need a runway and take off one after the other
-  PLANE_FLY = 480, PLANE_HOME = 900, PLANE_ASK = 45, PLANE_QUEUE = 150, PLANE_JOIN = 40,   -- s in the air, s until parked again, s before asking again (over the zone; still on the ground: it waits for the runway), s the helis wait for planes that are still loading
+  PLANE_FLY = 480, PLANE_HOME = 900, PLANE_ASK = 45, PLANE_QUEUE = 25, GROUND = 20, PLANE_JOIN = 40,   -- s in the air, s until parked again, s before asking again (over the zone; still on its place; at the start of a trip), s the helis wait for planes that are still loading
   BASE_GAP = 0.5,        -- server menerima 3 perintah helipad per detik
   BUY_WAIT = 12, BOARD_WAIT = 12,
   FLY_WAIT = 240, HOME_WAIT = 240,
@@ -5340,7 +5340,7 @@ local function landing(pad, z)   -- where this Osprey lands
   return z.pos + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
 end
 -- ===== smart landing: on dry land away from the enemies, on the side with the least time in reach of their air defence =====
-local SMART = { RINGS = { 110, 150, 190, 230, 270, 310, 350, 420, 500, 580 }, ANGLES = 24, AROUND = 900, CLEAR = 175, WAIT = 45, NEAR = 90, REPEAT = 25 }
+local SMART = { RINGS = { 110, 150, 190, 230, 270, 310, 350, 420, 500, 580 }, ANGLES = 24, AROUND = 900, CLEAR = 175, LOAD = 12, WAIT = 45, NEAR = 90, REPEAT = 25 }
 local rayParams
 local function ground(x, z)   -- height, or nil for water and places that are not loaded. The game's own planner reads the map like this
   if not rayParams then
@@ -5379,7 +5379,14 @@ end
 local function safeSpot(z, from)   -- spot, ground height, waypoint (nil = fly straight)
   local api = G.BC_STRIKE
   if not C.smart or not api or not api.near then return nil end
-  stream(z.pos)
+  if not ground(z.pos.X, z.pos.Z) then   -- not loaded here yet. Never wait for the request itself: it can queue for minutes
+    task.spawn(stream, z.pos)
+    local mine = G.BC_LOOK == nil
+    if mine then G.BC_LOOK = z.pos end
+    waitFor(SMART.LOAD, function() return ground(z.pos.X, z.pos.Z) ~= nil end)
+    if mine and G.BC_LOOK == z.pos then G.BC_LOOK = nil end
+    if not ground(z.pos.X, z.pos.Z) then log("pendaratan pintar " .. z.label .. ": peta di sana belum termuat, turun di zona") return nil end
+  end
   local foes, guns = api.near(z.pos, 1500), {}
   local inside = 0
   for _, f in ipairs(foes) do
@@ -5483,16 +5490,27 @@ local function deliver(pad, h, z)
   if meet then
     note[pad.key] = many and "Flying to the meeting point" or "Flying around their air defence"
     local function go() pcall(Order.FireServer, Order, { action = "Move", orders = { { unit = h, position = meet } } }) end
-    local at, again = os.clock(), false
+    local at, tries, grounded = os.clock(), 0, false
     go()
     waitFor(300, function()
       local _, now = wing(pad)
       if not now then return wing(pad) == nil end
       h = now
       local p = posOf(now)
-      if not again and attr(now, "HeliMode") == "Parked" and os.clock() - at > 150 then again = true go() end
+      local mode = attr(now, "HeliMode")
+      if (mode == "Parked" or mode == "Landed") and os.clock() - at > K.GROUND then   -- a plane in the queue for the runway is not "Parked" anymore: the order was missed
+        tries, at = tries + 1, os.clock()
+        if tries > 3 then grounded = true return true end
+        log(("%s: masih di tanah (%s), perintah terbang diulang"):format(pad.tag, mode))
+        go()
+      end
       return p ~= nil and Vector3.new(p.X - meet.X, 0, p.Z - meet.Z).Magnitude < (pad.plane and SYNC.PLANE_NEAR or 260)
     end)
+    if grounded then
+      if many then w.met, w.metAt = (w.met or 0) + 1, w.metAt or os.clock() end   -- the others do not wait for it
+      z.recall = "does not move"
+      return log(pad.tag .. ": tidak mau lepas landas, rombongan jalan tanpa dia")
+    end
     if many then   -- everybody is here: each one leaves so that all of them drop in the same second
       w.met, w.metAt = (w.met or 0) + 1, w.metAt or os.clock()
       local function eta()   -- seconds from here until its troops are out
