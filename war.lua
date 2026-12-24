@@ -3318,6 +3318,18 @@ do
   local okKinds, Kinds = pcall(function() return require(RS:WaitForChild("VehicleKinds", 10)) end)
   local post = setmetatable({}, { __mode = "k" })   -- jet -> key of the zone it circles over
   local strafed = setmetatable({}, { __mode = "k" })   -- target -> cannon runs so far: the least shot at comes next
+  local deaf = setmetatable({}, { __mode = "k" })   -- targets the game does not let HARM home on
+  local peace = {}   -- owner -> when the game said their aircraft cannot be attacked now (no war)
+  local function refused(text)   -- the game's answer to an order
+    for j, w in pairs(jobs) do
+      if w.m and w.kind == "HARM" and text:find("HARM homes on radar", 1, true) and os.clock() - w.at < 8 then deaf[w.m], jobs[j] = true, nil
+      elseif w.m and (w.kind == "AMRAAM" or w.kind == "Sidewinder") and text:find("cannot be attacked", 1, true) then
+        local uid = w.m:GetAttribute("OwnerUserId")
+        if uid then peace[uid] = os.clock() end
+        jobs[j] = nil
+      end
+    end
+  end
   local casUp, casSaid, farIdle = false, nil, 0
   local function hasRadar(m)
     local ok, k = pcall(function() return okKinds and Kinds.Find(m:GetAttribute("VehicleKind")) end)
@@ -3414,8 +3426,8 @@ do
           local h, r
           if t.air then
             local kind = num(j, "Ammo_AMRAAM") > 0 and "AMRAAM" or num(j, "Ammo_Sidewinder") > 0 and "Sidewinder"
-            if kind and (aimed[t.m] or 0) < PER_PLANE then h, r = function() fire(j, kind == "AMRAAM" and "Amraam" or "Sidewinder", kind, t) end, 1 end
-          elseif t.radar and num(j, "Ammo_HARM") > 0 and fresh(t.m) then h, r = function() fire(j, "Harm", "HARM", t) end, 2
+            if kind and os.clock() - (peace[t.m:GetAttribute("OwnerUserId")] or -1e9) > 300 and (aimed[t.m] or 0) < PER_PLANE then h, r = function() fire(j, kind == "AMRAAM" and "Amraam" or "Sidewinder", kind, t) end, 1 end
+          elseif t.radar and not deaf[t.m] and num(j, "Ammo_HARM") > 0 and fresh(t.m) then h, r = function() fire(j, "Harm", "HARM", t) end, 2
           elseif bomb and t.bomb and fresh(t.m) and not (t.squad and gun) then h, r = function() drop(t) end, 3
           elseif gun and (aimed[t.m] or 0) < 2 then h, r = function() strafed[t.m] = (strafed[t.m] or 0) + 1 fire(j, "Gun", nil, t) end, (t.squad and 4 or 5) + (strafed[t.m] or 0) end
           if h and (not best or r < rank) then best, how, rank = t, h, r end
@@ -3518,6 +3530,11 @@ do
     end
     say(upAt and "In the air over your city, waiting for the attack" or "Ready. They follow your next attack on a city")
   end
+  task.spawn(function()
+    local r = RS:WaitForChild("HeliRemotes", 20)
+    r = r and r:WaitForChild("Result", 20)
+    if r then table.insert(conns, r.OnClientEvent:Connect(function(ok, text) if not ok and text then refused(tostring(text)) end end)) end
+  end)
   task.spawn(function()
     while current() do
       local ok, err = pcall(tick)
@@ -4564,6 +4581,7 @@ local K = {
   BACKUP = 60, MINE_SQUADS = 4,   -- tambang belum terebut setelah 60 detik: kirim Osprey kedua (total 4 unit)
   FIGHT = 4, REAIM = 20, -- enemies in a zone: look every 4 s, give the same attack order again after 20 s
   GATHER = 120,          -- a group leaves with whoever is ready when nobody joined for this long
+  STUCK = 35, TURN_BACK = 400,   -- in the air on one spot this long: ask again; one that left alone turns back for its group if it is still this far away
   EDGE = 10,             -- landing at the edge: this far inside the border
   REFRESH = 60,          -- muat ulang zona jauh supaya statusnya baru
   LOG = "bc_osprey_log.txt", ZONE_FILE = "bc_osprey_zones.json",
@@ -5265,8 +5283,22 @@ local function deliver(pad, h, z)
     h = now or h
     return now
   end
+  local spotAt, stillSince, nudges = nil, os.clock(), 0
   local out = waitFor(K.FLY_WAIT, function()
     local now = current_h()
+    local here = now and posOf(now)
+    if here and now and aboard(now) > 0 and attr(now, "HeliMode") ~= "Parked" then
+      if not spotAt or (here - spotAt).Magnitude > 12 then spotAt, stillSince = here, os.clock() end
+      local left = Vector3.new(here.X - z.pos.X, 0, here.Z - z.pos.Z).Magnitude
+      if V.run and not z.group and left > K.TURN_BACK and (helisFor(z.key) or 1) > 1 then z.recall = "waits for its group" return true end
+      if os.clock() - stillSince > K.STUCK then
+        nudges, stillSince = nudges + 1, os.clock()
+        if nudges > 2 then z.recall = "does not move" return true end
+        target = nudges == 1 and target or z.pos
+        log(("helipad %d: Osprey diam di udara, %d stud dari %s, perintah turun diulang"):format(pad.n, left, z.label))
+        heliOrder("Unload", now, target)
+      end
+    end
     if now and aboard(now) > 0 and attr(now, "HeliMode") == "Parked" and os.clock() - sent > 6 then   -- the order was missed
       sent = os.clock()
       heliOrder("Unload", now, target)
@@ -5278,6 +5310,7 @@ local function deliver(pad, h, z)
     if not now and os.clock() - asked > 10 then asked = os.clock() task.spawn(stream, z.pos) end
     return now ~= nil and aboard(now) == 0 or (now == nil and wing(pad) == nil)
   end)
+  if z.recall then return log(("helipad %d: Osprey balik ke helipad, %s"):format(pad.n, z.recall == "does not move" and "tidak bergerak" or "ikut rombongan")) end
   if wing(pad) == nil and not current_h() then
     failed(z, "Osprey jatuh")
     clearAt[z.key] = nil
@@ -5399,6 +5432,11 @@ local function work(pad, squadId)
   local z = nearestZone(pad)
   if not z then note[pad.key] = "Troops aboard, waiting: every chosen zone is handled" return end
   if (helisFor(z.key) or 1) > 1 then
+    if attr(h, "HeliMode") ~= "Parked" then   -- still out there with troops from before: home first, the group gathers on the helipads
+      away[pad.key] = true
+      log(("helipad %d: Osprey masih di luar, balik dulu ke helipad"):format(pad.n))
+      return goHome(pad, h)
+    end
     z = join(pad, z)
     if not z then return end
   else promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + 1 end
@@ -5408,7 +5446,7 @@ local function work(pad, squadId)
   if (inflight[z.key] or 0) <= 0 then inflight[z.key], promised[z.key] = nil, nil else promised[z.key] = "way" end
   if not ok then log("ERROR antar: " .. tostring(err)) end
   local _, now = wing(pad)
-  if now and aboard(now) == 0 then goHome(pad, now) end
+  if now and (aboard(now) == 0 or z.recall) then goHome(pad, now) end
 end
 
 -- ===== main loop =====
