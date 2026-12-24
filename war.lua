@@ -4758,18 +4758,25 @@ local function helipads()
   return list
 end
 -- record = what the helipad says is based there (nil = empty), heli = its model (nil = not loaded / away)
+local function loaded(pad)   -- far away from your city its buildings are not sent: the same place comes back later as a new model
+  if pad.model.Parent ~= nil then return true end
+  for _, p in ipairs(S.pads) do if p.key == pad.key and p.model.Parent ~= nil then pad.model = p.model return true end end
+  return false
+end
 local function wing(pad)
-  local spec = HeliKinds.BaseSpec(pad.model)
+  local here = loaded(pad)
+  local spec = here and HeliKinds.BaseSpec(pad.model)
   local rec = spec and HeliKinds.Decode(attr(pad.model, "AirWing"), spec).spots[pad.spot or 1] or nil
-  if rec and pad.plane then lastId[pad.key] = rec.id end
+  if rec then lastId[pad.key] = rec.id end
+  if not here and lastId[pad.key] then rec = { id = lastId[pad.key], kind = pad.kind or "MV22B" } end   -- not visible is not lost
   local folder = workspace:FindFirstChild("Helicopters")
   for _, h in ipairs(folder and folder:GetChildren() or {}) do
     if attr(h, "OwnerUserId") == lp.UserId and attr(h, "Destroyed") ~= true then
       local home = h:FindFirstChild("HomeBase")
-      if (rec and attr(h, "HeliId") == rec.id) or (not pad.plane and home and home.Value == pad.model) or (pad.plane and not rec and lastId[pad.key] ~= nil and attr(h, "HeliId") == lastId[pad.key]) then return rec, h end
+      if (rec and attr(h, "HeliId") == rec.id) or (here and not pad.plane and home and home.Value == pad.model) or (not rec and lastId[pad.key] ~= nil and attr(h, "HeliId") == lastId[pad.key]) then return rec, h end
     end
   end
-  if pad.plane and not rec then lastId[pad.key] = nil end
+  if here and not rec then lastId[pad.key] = nil end
   return rec, nil
 end
 local function seats(kind) return K.PLANES[kind] or K.SEATS end   -- units it carries
@@ -5276,6 +5283,10 @@ local recruiting = false
 local function recruit(pad, squadId, want)   -- until `want` units are ready
   if stock(squadId) >= want or not V.run then return end
   local item, barracks = SquadCatalog.Get(squadId), own("Barracks")[1]
+  if not barracks then
+    task.spawn(stream, pad.pos)
+    waitFor(12, function() barracks = own("Barracks")[1] return barracks ~= nil end)
+  end
   if not barracks then return fail(pad, "Barracks is empty and no Barracks building is loaded") end
   local problem
   while current() and V.run and stock(squadId) < want and not problem do
@@ -5728,6 +5739,10 @@ local function join(pad, z)   -- returns the zone (already counted as under way)
 end
 local buying = {}   -- asked for but not standing there yet: two places must not count on the same one
 local function work(pad, squadId)
+  if not loaded(pad) then   -- nothing can be bought or loaded without the building
+    task.spawn(stream, pad.pos)
+    return fail(pad, "Your city is not loaded here, loading it")
+  end
   unusable[pad.key] = (unusable[pad.key] or 0) + 1
   local rec, h = wing(pad)
   if not rec and not h then
