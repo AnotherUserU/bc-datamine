@@ -5553,7 +5553,7 @@ local function ground(x, z)   -- height, or nil for water and places that are no
     rayParams.IgnoreWater = false
   end
   local hit = workspace:Raycast(Vector3.new(x, 1500, z), Vector3.new(0, -3000, 0), rayParams)
-  if not hit or tostring(hit.Material):find("Water") or hit.Position.Y < -3.4 then return nil end
+  if not hit or tostring(hit.Material):find("Water") or hit.Position.Y < -5.2 then return nil end   -- the sea is a part at -5.5 (dump 2026-12-24), beaches start at -5
   return hit.Position.Y
 end
 local function flat(x, z, r, base)   -- dry, level, not a roof
