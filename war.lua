@@ -3392,6 +3392,7 @@ do
       return
     end
     local targets, n = casTargets(Z.list)
+    local queue = (G.BC_RUNWAY or 0) > os.clock()   -- C-130J / A400M of Capture take off first, there is one runway
     local aimed, bombed = {}, {}   -- target -> jets busy with it; the same, without the cannon
     for _, j in ipairs(mine) do
       local w = jobs[j]
@@ -3421,7 +3422,7 @@ do
     end
     for _, j in ipairs(mine) do
       if #crew >= J.casN then break end
-      if post[j] == nil and not FAR[j:GetAttribute("HeliKind")] and not home[j] and (GUN[j:GetAttribute("HeliKind")] or strikeAmmo(j) > 0) and num(j, "HeliHealth") >= 0.7 * num(j, "HeliHealthMax") and (not parked(j) or ready(j)) then
+      if post[j] == nil and not FAR[j:GetAttribute("HeliKind")] and not home[j] and (GUN[j:GetAttribute("HeliKind")] or strikeAmmo(j) > 0) and num(j, "HeliHealth") >= 0.7 * num(j, "HeliHealthMax") and (not parked(j) or ready(j) and not queue) then
         post[j] = false
         crew[#crew + 1] = j
       end
@@ -3461,7 +3462,7 @@ do
     end
     -- bombers leave the ground only for a target that stands still, and stay far away from it
     for _, j in ipairs(bombers) do
-      if not jobs[j] and not home[j] and (not parked(j) or ready(j)) then
+      if not jobs[j] and not home[j] and (not parked(j) or ready(j) and not queue) then
         local list = {}
         for _, z in ipairs(Z.list) do for _, t in ipairs(targets[z.key]) do if t.bomb and fresh(t.m) then table.insert(list, t.aa and 1 or #list + 1, t) end end end
         if #list > 0 and num(j, "Ammo_GlideBomb") > 0 then farIdle = os.clock() hits += 1 fire(j, "Glide", "GlideBomb", list[1], { rounds = 1, target = list[1].squad and list[1].pos or list[1].m })
@@ -3475,7 +3476,7 @@ do
       end
     end
     callBack(back, "bantuan udara: amunisi habis, rusak atau tidak ada sasaran")
-    J.casStatus = #crew == 0 and "No armed jet is ready" or n == 0 and ("%d jets over the zones, no enemies there"):format(#crew) or ("%d jets over the zones, %d enemies there"):format(#crew, n)
+    J.casStatus = #crew == 0 and queue and "Waiting: your transport planes take off first" or #crew == 0 and "No armed jet is ready" or n == 0 and ("%d jets over the zones, no enemies there"):format(#crew) or ("%d jets over the zones, %d enemies there"):format(#crew, n)
     local line = ("%d jet, %d musuh, %d perintah"):format(#crew, n, hits)
     if hits > 0 or line ~= casSaid and n == 0 then if line ~= casSaid then flog("JET bantuan: " .. line) end casSaid = line end
   end
@@ -4595,7 +4596,7 @@ local K = {
   TICK = 2,
   SEATS = 2,             -- unit per Osprey
   PLANES = { C130J = 3, A400M = 4 },   -- units they drop by parachute; they need a runway and take off one after the other
-  PLANE_FLY = 480, PLANE_HOME = 900, PLANE_ASK = 45, PLANE_QUEUE = 25, GROUND = 20, PLANE_JOIN = 40,   -- s in the air, s until parked again, s before asking again (over the zone; still on its place; at the start of a trip), s the helis wait for planes that are still loading
+  PLANE_FLY = 480, PLANE_HOME = 900, PLANE_ASK = 45, PLANE_QUEUE = 25, GROUND = 20, RUNWAY = 30, RUNWAY_MAX = 180, PLANE_JOIN = 40,   -- s in the air, s until parked again, s before asking again (over the zone; still on its place; at the start of a trip), s the helis wait for planes that are still loading
   BASE_GAP = 0.5,        -- server menerima 3 perintah helipad per detik
   BUY_WAIT = 12, BOARD_WAIT = 12,
   FLY_WAIT = 240, HOME_WAIT = 240,
@@ -5710,6 +5711,7 @@ local function depart(w)   -- everybody there (or nobody new for K.GATHER second
     if full and planes < spare and os.clock() - w.fullAt < K.PLANE_JOIN then return end
   else full = there >= w.want end
   if not full and os.clock() - w.at < K.GATHER then return end
+  if planes > 0 then G.BC_RUNWAY = os.clock() + K.RUNWAY * planes end
   w.go, wave, w.planes = z, nil, planes
   promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + there
   log(("rombongan %d dari %d Osprey berangkat bersama ke %s"):format(flyers > 0 and helis or there, w.want, z.label) .. (planes > 0 and (", dengan %d pesawat"):format(planes) or ""))
@@ -5832,6 +5834,7 @@ local function zoneStatus(z, squadsInside, pitsUsed)
   if (z.owner or 0) ~= 0 then return "Captured by " .. (z.done and "ally " or "") .. who end
   return "Not captured"
 end
+local runwaySince
 local function tick()
   G.BC_CAPTURING = V.run   -- the attack section keeps the middle loaded while helis fly
   local started = V.run and not wasRun
@@ -5903,6 +5906,11 @@ local function tick()
     pad.note, pad.busy = note[pad.key] or "Waiting", busy[pad.key] == true
   end
   S.squads, S.zones, S.pads = squads, list, pads
+  -- one runway for everything: while a transport plane loads or waits for its group, the jets stay on the ground (they read G.BC_RUNWAY)
+  local loading = false
+  for _, p in ipairs(pads) do if p.plane and V.run and busy[p.key] and not away[p.key] and (unusable[p.key] or 0) < 3 then loading = true end end
+  runwaySince = loading and (runwaySince or os.clock()) or nil
+  if loading and os.clock() - runwaySince < K.RUNWAY_MAX then G.BC_RUNWAY = math.max(G.BC_RUNWAY or 0, os.clock() + 5) end
   local chosen = {}
   for _, z in ipairs(list) do if ticked(z.key) then chosen[#chosen + 1] = z end end
   G.BC_ZONES = { at = os.clock(), list = chosen }   -- the jets of the Attack part help here
@@ -5922,7 +5930,7 @@ task.spawn(function()
     if not ok then log("ERROR: " .. tostring(err)) S.line = "Error: " .. tostring(err) end
     task.wait(K.TICK)
   end
-  G.BC_CAPTURING = nil
+  G.BC_CAPTURING, G.BC_RUNWAY = nil, nil
   log("auto capture Osprey berhenti")
 end)
 
