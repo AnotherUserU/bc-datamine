@@ -2847,10 +2847,11 @@ function st.recallAll()
   if G.BC_CITYPLAN and G.BC_CITYPLAN.halt then G.BC_CITYPLAN.halt() end
   R.status = "Stopping the scripts first"
   task.wait(3)
+  local modes = {}   -- names the game uses for flying aircraft, for the log
   local sent, n, t0 = {}, { air = 0, ships = 0, ground = 0, squads = 0 }, os.clock()
   local function call(kind, list)
     local go = {}
-    for _, m in ipairs(list) do if not sent[m] or kind == "air" and sent[m].n < 3 and os.clock() - sent[m].at > 12 then go[#go + 1] = m end end
+    for _, m in ipairs(list) do if not sent[m] or not sent[m].ok and sent[m].n < 3 and os.clock() - sent[m].at > 12 then go[#go + 1] = m end end
     for i = 1, #go, K.RECALL_CHUNK do
       if not (current() and R.on) then return end
       local part = { table.unpack(go, i, math.min(i + K.RECALL_CHUNK - 1, #go)) }
@@ -2859,7 +2860,7 @@ function st.recallAll()
       elseif kind == "ships" then ok = W.ships and pcall(W.ships.FireServer, W.ships, part)
       else ok = W.ground and pcall(W.ground.FireServer, W.ground, part) end
       for _, m in ipairs(part) do
-        if not sent[m] then sent[m] = { n = 0 } if ok then n[kind] += 1 end end
+        if not sent[m] then sent[m] = { n = 0, kind = kind } if ok then n[kind] += 1 end end
         sent[m].n, sent[m].at = sent[m].n + 1, os.clock()
       end
       task.wait(0.45)   -- the game takes about 3 requests a second
@@ -2868,11 +2869,23 @@ function st.recallAll()
   while current() and R.on do
     local out = st.recallList()
     for _, kind in ipairs({ "air", "ships", "ground", "squads" }) do if R[kind] then call(kind, out[kind]) end end
-    R.status = ("Called home: %d aircraft, %d ships, %d vehicles, %d troops"):format(n.air, n.ships, n.ground, n.squads)
+    local came = { air = 0, ships = 0, ground = 0, squads = 0 }   -- did the game do it? its own marks on the unit say so
+    for m, x in pairs(sent) do
+      if m.Parent ~= nil and not x.ok then
+        if x.kind == "air" then x.ok = m:GetAttribute("HeliMode") == "Parked" or m:GetAttribute("HeliMode") == "Returning" or m:GetAttribute("HeliMode") == "Landing"
+        elseif x.kind == "ships" then x.ok = m:GetAttribute("ShipOrder") == "Docking" or m:GetAttribute("ShipOrder") == "Moored"
+        else x.ok = m:GetAttribute("Recalling") == true end
+        if not x.ok and x.kind == "air" and x.mode ~= m:GetAttribute("HeliMode") then x.mode = m:GetAttribute("HeliMode") modes[tostring(x.mode)] = true end
+      end
+      if x.ok then came[x.kind] += 1 end
+    end
+    R.status = ("Coming home: %d of %d aircraft, %d of %d ships, %d of %d vehicles, %d of %d troops"):format(came.air, n.air, came.ships, n.ships, came.ground, n.ground, came.squads, n.squads)
     if os.clock() - t0 > ((R.ground or R.squads) and K.RECALL_ROUND or 28) then break end
     task.wait(1.5)
   end
-  flog("RECALL " .. R.status .. (R.on and "" or " (stopped)"))
+  local seen = {}
+  for k in pairs(modes) do seen[#seen + 1] = k end
+  flog("RECALL " .. R.status .. (R.on and "" or " (stopped)") .. (#seen > 0 and ". Aircraft still: " .. table.concat(seen, ", ") or ""))
 end
 task.spawn(function()
   while current() do
