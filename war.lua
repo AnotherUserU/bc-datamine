@@ -3261,7 +3261,9 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
       local s = shots[m]
       shots[m] = { n = (s and os.clock() - s.at <= BUSY and s.n or 0) + 1, at = os.clock() }
     end
-    local harmDone, at1, at2, cap, back = #rad == 0 or os.clock() - inAt > 150, 1, 1, {}, {}
+    local harms = 0   -- nobody carries HARM: do not wait for it
+    for _, j in ipairs(mine) do harms += num(j, "Ammo_HARM") end
+    local harmDone, at1, at2, cap, back = #rad == 0 or harms == 0 or os.clock() - inAt > 150, 1, 1, {}, {}
     for _, j in ipairs(free) do
       local p, done = posOf(j), false
       if num(j, "HeliHealth") > 0 and num(j, "HeliHealth") < WEAK * num(j, "HeliHealthMax") and not parked(j) then back[#back + 1] = j done = true end
@@ -3710,7 +3712,7 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
     if soon and J.early and not upAt then
       upAt = os.clock()
       local list = {}
-      for _, j in ipairs(mine) do if parked(j) then list[#list + 1] = j end end
+      for _, j in ipairs(mine) do if parked(j) then list[#list + 1] = j home[j], jobs[j] = nil, nil end end   -- the last attack is over for them: they count again
       flog(("JET lepas landas: %d"):format(#list))
       move(list, function(i, j) local p = posOf(j) return p and ring(p, i, 200) end)   -- over their own city
       if st.mode == "city" then awacsUp(eyes, mine) end
