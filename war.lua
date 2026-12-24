@@ -3494,7 +3494,7 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
     if hits > 0 or line ~= casSaid and n == 0 then if line ~= casSaid then flog("JET bantuan: " .. line) end casSaid = line end
   end
   -- ===== intercept: some jets circle over the main island (or your city) and shoot down enemy aircraft there, of everybody or only of the players you ticked =====
-  local CAP_FILE, CAP_RANGE = "bc_attack_intercept.txt", 4500   -- studs from your city: enemy cities are further away, no chase into their air defence
+  local CAP_FILE, CAP_RANGE, CAP_AWAY = "bc_attack_intercept.txt", 4500, 1100   -- studs from your city: enemy cities are further away, no chase into their air defence
   J.cap, J.capAll, J.capN, J.capWho, J.capStatus, J.capList, J.capWhere = false, true, 4, {}, "", {}, "mid"   -- mid = main island, city = near your own, map = everywhere
   pcall(function()
     local text = readfile(CAP_FILE)
@@ -3590,6 +3590,14 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
     if J.capWhere ~= "city" then
       local own, all = {}, {}
       for _, z in ipairs(G.BC_ZONES and G.BC_ZONES.list or {}) do all[#all + 1] = z.pos if z.mine then own[#own + 1] = z.pos end end
+      if #own == 0 then   -- not yours yet: their Avengers (480) stand there. Wait on your side of it, the missiles do the rest of the way
+        for i, p in ipairs(all) do
+          local h = J.capCenter
+          local x, z = h and h.X - p.X or 0, h and h.Z - p.Z or 0
+          local far = math.sqrt(x * x + z * z)
+          if far > CAP_AWAY then all[i] = Vector3.new(p.X + x / far * CAP_AWAY, p.Y, p.Z + z / far * CAP_AWAY) end
+        end
+      end
       spots = #own > 0 and own or #all > 0 and all or { Vector3.new((K.MID.x0 + K.MID.x1) / 2, 0, (K.MID.z0 + K.MID.z1) / 2) }
       center = spots[1]
     end
