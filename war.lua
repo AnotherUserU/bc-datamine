@@ -4548,10 +4548,14 @@ local function waitFor(limit, test)
 end
 
 -- ===== zones =====
-local memory = {}   -- key -> { name, x, y, z, sx, sz, yaw, state, owner }
+local memory = {}   -- key -> { name, x, y, z, sx, sz, yaw, state, owner, job }
 pcall(function()
   local d = Http:JSONDecode(readfile(K.ZONE_FILE))
-  if type(d) == "table" then memory = d end
+  if type(d) ~= "table" then return end
+  memory = d
+  for _, m in pairs(memory) do   -- places are the same on every server, owners are not
+    if m.job ~= game.JobId then m.state, m.owner, m.by = nil, nil, nil end
+  end
 end)
 local live = {}
 local function seeZones()
@@ -4564,9 +4568,9 @@ local function seeZones()
       local key = ("%s@%d,%d"):format(part.Name, math.floor(p.X / 8 + 0.5), math.floor(p.Z / 8 + 0.5))
       local state, owner = attr(part, "CaptureState"), attr(part, "CaptureOwnerUserId")
       local m = memory[key]
-      if not m or m.state ~= state or m.owner ~= owner then changed = true end
+      if not m or m.state ~= state or m.owner ~= owner or m.job ~= game.JobId then changed = true end
       local _, yaw = part.CFrame:ToOrientation()
-      memory[key] = { name = part.Name, x = p.X, y = p.Y, z = p.Z, sx = part.Size.X, sz = part.Size.Z, yaw = yaw, state = state, owner = owner, by = attr(part, "CaptureOwnerName") }
+      memory[key] = { name = part.Name, x = p.X, y = p.Y, z = p.Z, sx = part.Size.X, sz = part.Size.Z, yaw = yaw, state = state, owner = owner, by = attr(part, "CaptureOwnerName"), job = game.JobId }
       live[key] = true
     end
   end
@@ -4777,10 +4781,11 @@ end
 task.spawn(function()
   local ok, err = pcall(scan)
   if not ok then log("ERROR cari zona: " .. tostring(err)) end
-  local misses = {}
+  local misses, first = {}, true   -- first look at once: who owns the far zones on this server
   while current() do   -- keep far zones fresh; forget one that is not there anymore
     local since = os.clock()   -- loading far zones costs frames: every minute only while capturing, else every 10 minutes
-    repeat task.wait(1) until not current() or os.clock() - since >= (V.run and K.REFRESH or 600)
+    repeat task.wait(1) until first or not current() or os.clock() - since >= (V.run and K.REFRESH or 600)
+    first = false
     for key, m in pairs(table.clone(memory)) do
       if not current() then return end
       if not live[key] then
