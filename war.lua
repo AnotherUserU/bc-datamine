@@ -4514,7 +4514,7 @@ do
     C.helis[z.key], V.dirty = n > 0 and n or nil, true
   end
   s = p:section("Helis for each zone", { when = function() local _, n = counts() return n > 0 end,
-    help = function() return ("Each heli drops 2 units. 2 helis or more leave together and land around the edge (city, airport, nuclear, industrial: in the middle). A group is never bigger than your helipads (%d now). Automatic sends 1."):format((counts())) end })
+    help = function() return ("Each heli drops 2 units. 2 helis or more leave together and land around the edge (city, airport, nuclear, industrial: in the middle). A group is never bigger than your helipads (%d now). Lost half of them? A whole new group goes, never one by one. Automatic sends 1."):format((counts())) end })
   s:list({ items = function()
     local rows = {}
     for _, z in ipairs(S.zones) do if ticked(z.key) then
@@ -5017,7 +5017,10 @@ local function needed()   -- ticked zones without your flag, without your squads
     if goal then   -- the player asked for this many: fill up, and replace losses only while the zone is not yours
       local have = #squadsAt(z, squads)
       z.backup, z.more = false, have > 0 or inflight[z.key] ~= nil or (dropped[z.key] or 0) > 0
-      if ticked(z.key) and not third and unitsComing(z, have) < goal * K.SEATS
+      -- the first groups fill up to the goal. After that, no trickle of single helis: when half is lost, a whole new group goes
+      z.again = goal > 1 and (dropped[z.key] or 0) >= goal
+      local coming = unitsComing(z, have)
+      if ticked(z.key) and not third and (z.again and coming <= goal * K.SEATS / 2 and inflight[z.key] == nil or not z.again and coming < goal * K.SEATS)
         and (not z.done or (dropped[z.key] or 0) + (inflight[z.key] or 0) < goal) then out[#out + 1] = z end
     elseif ticked(z.key) and not z.done and not promised[z.key] and not third then
       local n, since = #squadsAt(z, squads), landedAt[z.key]
@@ -5376,6 +5379,7 @@ local function depart(w)   -- everybody there (or nobody new for K.GATHER second
   if not z then w.dead, wave = true, nil return end
   local n, out = crew()
   local missing = helisFor(z.key) and helisFor(z.key) - math.ceil(unitsComing(z, #squadsAt(z, mySquads())) / K.SEATS) or 1
+  if z.again then missing = helisFor(z.key) end
   w.want = math.max(math.min(missing, n), 1)
   if out then w.at = os.clock() end
   if #w.pads < w.want and os.clock() - w.at < K.GATHER then return end
