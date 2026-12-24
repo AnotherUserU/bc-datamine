@@ -3522,7 +3522,10 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
     J.capList = list
   end
   local capEyes   -- where the E-7 circles for the patrol
-  local function eyesFor(eyes, center, busy)   -- behind the patrol, on the side of your own city: its radar gives the fighters more reach
+  local EYES_DANGER, EYES_CALM = 1800, 30   -- an enemy fighter this close: back over your city; seconds without danger before it comes forward again
+  local dangerAt = -math.huge
+  local function fighter(h) local k = h:GetAttribute("HeliKind") return GUN[k] or k == "F35B" end
+  local function eyesFor(eyes, center, busy, crew, enemies)   -- behind the patrol, on the side of your own city: its radar gives the fighters more reach
     local e = eyes[1]
     if not e then capEyes = nil return end
     if not J.awacs or not center then
@@ -3537,21 +3540,35 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
     elseif home[e] then return
     elseif weak then capEyes = nil return callBack({ e }, "E-7 kena tembak") end
     local h = eyesHome or posOf(e)
-    if not h or capEyes and (capEyes.pos - center).Magnitude < 400 then return end
+    if not h then return end
+    -- it falls back with the fighters: nobody of them at the front, or an enemy fighter near it
+    local at, guards = posOf(e), 0
+    for _, j in ipairs(crew) do
+      local p = not parked(j) and not home[j] and posOf(j)
+      if p and Vector3.new(p.X - center.X, 0, p.Z - center.Z).Magnitude < 1500 then guards += 1 end
+    end
+    for _, m in ipairs(at and enemies or {}) do
+      local p = fighter(m) and posOf(m)
+      if p and Vector3.new(p.X - at.X, 0, p.Z - at.Z).Magnitude < EYES_DANGER then dangerAt = os.clock() end
+    end
+    local back = guards == 0 or os.clock() - dangerAt < EYES_CALM
+    if capEyes and capEyes.back == back and (capEyes.pos - center).Magnitude < 400 then return end
+    if back and parked(e) then return end   -- not needed yet: stays on its place
     local x, z = h.X - center.X, h.Z - center.Z
     local far = math.max(math.sqrt(x * x + z * z), 1)
-    local k = math.min(EYES_BEHIND, far) / far
-    capEyes, ours[e] = { pos = center, at = os.clock() }, true
+    local k = back and 1 or math.min(EYES_BEHIND, far) / far
+    capEyes, ours[e] = { pos = center, at = os.clock(), back = back }, true
     send({ action = "Station", units = { e }, target = Vector3.new(center.X + x * k, center.Y, center.Z + z * k) })
-    flog(("JET intercept: E-7 berputar %d stud di belakang patroli"):format(k * far))
+    flog(back and ("JET intercept: E-7 mundur ke atas kota, " .. (guards == 0 and "tidak ada jet di depan" or "jet musuh mendekat")) or ("JET intercept: E-7 berputar %d stud di belakang patroli"):format(k * far))
   end
   local function intercept(mine, eyes)
-    local flying, air = {}, {}
+    local flying, air, enemies = {}, {}, {}
     local folder = workspace:FindFirstChild("Helicopters")
     for _, h in ipairs(folder and folder:GetChildren() or {}) do
       if h:GetAttribute("Destroyed") ~= true and h:GetAttribute("HeliMode") ~= "Dead" and not parked(h) and h:GetAttribute("OwnerUserId") ~= lp.UserId and st.isEnemy(h) then
         local uid = tonumber(h:GetAttribute("OwnerUserId")) or 0
         air[uid] = (air[uid] or 0) + 1
+        enemies[#enemies + 1] = h
         if (J.capAll or J.capWho[tostring(uid)]) and os.clock() - (peace[uid] or -1e9) > 300 then flying[#flying + 1] = h end
       end
     end
@@ -3599,7 +3616,7 @@ local function jetsPart()   -- a function of its own: one function may hold 200 
         guard[j], crew[#crew + 1] = false, j
       end
     end
-    if #crew > 0 or capEyes then eyesFor(eyes, center, queue) end
+    if #crew > 0 or capEyes then eyesFor(eyes, center, queue, crew, enemies) end
     local near, aimed = {}, {}
     for _, h in ipairs(flying) do
       local p = posOf(h)
@@ -4266,7 +4283,7 @@ do
   s:toggle({ label = "Intercept enemy aircraft", help = function() return J.cap and J.capStatus ~= "" and J.capStatus or "Keeps enemy helis and jets away from the main island" end, get = function() return J.cap end, click = function() J.cap = not J.cap J.saveCap() end })
   s:choice({ label = "Whose aircraft", options = { { "all", "Everyone" }, { "some", "Only ticked" } }, when = function() return J.cap end, get = function() return J.capAll and "all" or "some" end, pick = function(k) J.capAll = k == "all" J.saveCap() end })
   s:choice({ label = "Where", options = { { "mid", "Main island" }, { "city", "My city" }, { "map", "Whole map" } }, when = function() return J.cap end, get = function() return J.capWhere end, pick = function(k) J.capWhere = k J.saveCap() end })
-  s:toggle({ label = "AWACS with them", help = function() return (J.count.eyes or 0) > 0 and "The E-7 stays behind them, on your side" or "You have no E-7 on an apron" end, when = function() return J.cap and not J.on end, get = function() return J.awacs end, click = function() J.awacs = not J.awacs J.save() end })
+  s:toggle({ label = "AWACS with them", help = function() return (J.count.eyes or 0) > 0 and "Stays behind them, falls back when it gets dangerous" or "You have no E-7 on an apron" end, when = function() return J.cap and not J.on end, get = function() return J.awacs end, click = function() J.awacs = not J.awacs J.save() end })
   s:field({ label = "Jets on patrol", follow = true, help = "The others wait on the ground", width = 70, when = function() return J.cap end, get = function() return J.capN end, set = function(t)
     J.capN = math.clamp(math.floor(tonumber(t) or 4), 1, 40)
     J.saveCap()
