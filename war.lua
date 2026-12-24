@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCWar", title = "War", order = 60, x = 0.7, y = 0.05, conns = conns, current = function() return alive end,
   keyFile = "bc_key_war.txt", blocked = { PageDown = true, PageUp = true, Equals = true, Minus = true }, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["war.lua"] == true,
   sections = { { "attack", "Attack" }, { "capture", "Capture" }, { "map", "Map & ESP" }, { "intel", "Intel" } },
-  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Attack on a city", "jet pesawat f-16 harm glide amraam awacs e-7 air to air send my jets", "jets", "Jets" }, { "Jets join the attack", "", "jets", "Jets" }, { "Go in after wave", "1 wave = the whole plan. 0 = at once", "jets", "Jets" }, { "Take off early", "They wait over your city for that wave", "jets", "Jets" }, { "AWACS behind them", "", "jets", "Jets" }, { "Right now", "", "jets", "Jets" }, { "Armed jets", "", "jets", "Jets" }, { "Weapons left", "", "jets", "Jets" }, { "Enemy aircraft", "", "jets", "Jets" }, { "Cyber", "cyber hack retas radar air defense lag break in evict Needs a Cyber Command.", "auto", "Auto" }, { "Slow their air defence", "", "auto", "Auto" }, { "Defend my network", "", "auto", "Auto" }, { "Show my Cyber buildings", "esp cyber posisi lokasi", "auto", "Auto" }, { "Defence", "", "auto", "Auto" }, { "Strike back", "", "auto", "Auto" }, { "Repair buildings", "", "auto", "Auto" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Auto" }, { "Ship range", "In studs, from your launchers", "auto", "Auto" }, { "During an attack", "", "auto", "Auto" }, { "Your warships", "", "auto", "Auto" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Auto" }, { "War", "", "auto", "Auto" }, { "Surrender when losing", "", "auto", "Auto" }, { "Enemy lead", "In war points", "auto", "Auto" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Landing", "", "helis", "Helis" }, { "Smart landing", "smart landing pojok aman pendaratan darat air stinger avenger Away from Stingers and Avengers, then advance together", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "Jets help my troops", "ground air support bantuan udara jet a-10 b-52 gun meriam", "helis", "Helis" }, { "Air support", "bantuan udara", "helis", "Helis" }, { "Bomb Stingers and Avengers first", "stinger avenger bom jet sead anti air They shoot your helis down", "helis", "Helis" }, { "Jets over the zones", "The others wait on the ground", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } }, intel = { { "What everyone owns", "intel stok stock espionage musuh interceptor Live, no espionage needed. Click a country for the full list.", "main", "" }, { "Allies", "", "main", "" }, { "Back", "", "main", "" }, { "Attack this country", "", "main", "" } } } })
+  index = { attack = { { "Enemy", "", "attack", "Attack" }, { "City targets", "", "attack", "Attack" }, { "War", "", "attack", "Attack" }, { "Status", "", "attack", "Attack" }, { "Score", "", "attack", "Attack" }, { "What do you fight for?", "", "attack", "Attack" }, { "Whose units", "units in the middle tengah pasukan Troops and vehicles on the main island. You do not need to declare war. Allies are never listed.", "attack", "Attack" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "attack", "Attack" }, { "Weapons to use", "Only the ticked ones fire. Missiles arrive sooner, drones are cheaper.", "attack", "Attack" }, { "How to attack", "", "attack", "Attack" }, { "Keep attacking", "loop nonstop terus", "attack", "Attack" }, { "Wait between attacks", "Seconds. Short means more hits on the same unit", "attack", "Attack" }, { "Shots at each unit", "", "attack", "Attack" }, { "Skip moving units", "Missiles fly to a spot and need about a minute, a moving unit is gone by then", "attack", "Attack" }, { "What to hit first", "", "attack", "Attack" }, { "Focus the first 2 waves", "spam fokus warehouse gudang", "attack", "Attack" }, { "Hit one spot instead", "", "attack", "Attack" }, { "Activity", "", "attack", "Attack" }, { "Attack plan", "All lines from top to bottom are one wave.", "plan", "Plan" }, { "Lines", "", "plan", "Plan" }, { "Timing", "", "plan", "Plan" }, { "Pause between lines", "In seconds", "plan", "Plan" }, { "Repeat the plan", "Wave after wave until you stop. Off: only one wave", "plan", "Plan" }, { "Spread the hits", "", "plan", "Plan" }, { "Attack on a city", "jet pesawat f-16 harm glide amraam awacs e-7 air to air send my jets", "jets", "Jets" }, { "Jets join the attack", "", "jets", "Jets" }, { "Go in after wave", "1 wave = the whole plan. 0 = at once", "jets", "Jets" }, { "Take off early", "They wait over your city for that wave", "jets", "Jets" }, { "AWACS behind them", "", "jets", "Jets" }, { "Protect my city", "intercept jet pertahanan udara amraam cegat pesawat musuh centang", "jets", "Jets" }, { "Intercept enemy aircraft", "", "jets", "Jets" }, { "Whose aircraft", "", "jets", "Jets" }, { "Jets on patrol", "The others wait on the ground", "jets", "Jets" }, { "Shoot down", "", "jets", "Jets" }, { "Right now", "", "jets", "Jets" }, { "Armed jets", "", "jets", "Jets" }, { "Weapons left", "", "jets", "Jets" }, { "Enemy aircraft", "", "jets", "Jets" }, { "Cyber", "cyber hack retas radar air defense lag break in evict Needs a Cyber Command.", "auto", "Auto" }, { "Slow their air defence", "", "auto", "Auto" }, { "Defend my network", "", "auto", "Auto" }, { "Show my Cyber buildings", "esp cyber posisi lokasi", "auto", "Auto" }, { "Defence", "", "auto", "Auto" }, { "Strike back", "", "auto", "Auto" }, { "Repair buildings", "", "auto", "Auto" }, { "Sink enemy ships", "Fires anti-ship missiles at ships in range", "auto", "Auto" }, { "Ship range", "In studs, from your launchers", "auto", "Auto" }, { "During an attack", "", "auto", "Auto" }, { "Your warships", "", "auto", "Auto" }, { "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "auto", "Auto" }, { "War", "", "auto", "Auto" }, { "Surrender when losing", "", "auto", "Auto" }, { "Enemy lead", "In war points", "auto", "Auto" } }, capture = { { "Back", "", "troops", "Troops" }, { "Choose these", "", "zones", "Zones" }, { "Clear these", "", "zones", "Zones" }, { "Helis for each zone", "", "helis", "Helis" }, { "6 helis each", "", "helis", "Helis" }, { "All automatic", "", "helis", "Helis" }, { "Landing", "", "helis", "Helis" }, { "Smart landing", "smart landing pojok aman pendaratan darat air stinger avenger Away from Stingers and Avengers, then advance together", "helis", "Helis" }, { "Clear the zone first", "mrbm srbm auto capture tembak", "helis", "Helis" }, { "Look for ships after", "Failed drops at an empty zone", "helis", "Helis" }, { "Jets help my troops", "ground air support bantuan udara jet a-10 b-52 gun meriam", "helis", "Helis" }, { "Air support", "bantuan udara", "helis", "Helis" }, { "Bomb Stingers and Avengers first", "stinger avenger bom jet sead anti air They shoot your helis down", "helis", "Helis" }, { "Jets over the zones", "The others wait on the ground", "helis", "Helis" }, { "No zone chosen yet", "Choose zones in the Zones tab first. Then set here how many helis drop at each one.", "helis", "Helis" } }, map = { { "Whose units and buildings", "", "map", "Labels" }, { "Show everyone", "", "map", "Labels" }, { "Unit ESP", "", "map", "Labels" }, { "Show troops, vehicles, helis and ships", "unit esp pasukan Name, owner and distance. Red enemy, blue ally, pink hidden recon", "map", "Labels" }, { "See the middle from here", "Loads the units there without the missile camera. Turn it off if your own city starts to disappear", "map", "Labels" }, { "Building labels", "", "map", "Labels" }, { "Show labels", "Marks enemy buildings and ships on your screen", "map", "Labels" }, { "Show my own", "", "map", "Labels" }, { "Hide destroyed", "", "map", "Labels" }, { "What to mark", "Also decides what the missile tab may target.", "map", "Labels" }, { "Loading", "", "map", "Labels" }, { "Load far cities", "auto load all city muat semua kota", "map", "Labels" }, { "Scan everything now", "", "map", "Labels" }, { "Mark targets", "Open missile targeting in the game and choose the ammo. Then mark here. Air defence comes first, then hypersonic launchers.", "missiles", "Mark for missiles" }, { "Enemy base", "", "missiles", "Mark for missiles" }, { "Most targets to mark", "Empty = as many as fit", "missiles", "Mark for missiles" }, { "Fill every slot", "Marks the same targets again when slots are left", "missiles", "Mark for missiles" } }, intel = { { "What everyone owns", "intel stok stock espionage musuh interceptor Live, no espionage needed. Click a country for the full list.", "main", "" }, { "Allies", "", "main", "" }, { "Back", "", "main", "" }, { "Attack this country", "", "main", "" } } } })
 function group.start.attack()
 local UI = { at = group.ui("attack") }
 -- Build and Conquer: AUTO ATTACK bergelombang. INTERNAL (Delta). Script terpisah dari hub.
@@ -3118,7 +3118,7 @@ end
 -- Every order is one the player can give by hand: HeliRemotes.Order { action = "Move", orders = { { unit, position } } }, "Station" (E-7),
 -- "Harm" / "Glide" / "Bomb" / "Amraam" / "Sidewinder" { units, target }, "Return". Jets are told apart by what is left of Ammo_<weapon>.
 st.jets = { on = false, early = true, awacs = true, after = 2, cas = false, casN = 4, casAA = true, casStatus = "", status = "", count = {} }
-do
+local function jetsPart()   -- a function of its own: one function may hold 200 local names and the Attack part is full
   local J = st.jets
   G.BC_JETS = J   -- its switches for Capture are on the Capture page
   local FILE = "bc_attack_jets.txt"
@@ -3493,6 +3493,100 @@ do
     local line = ("%d jet, %d musuh, %d perintah"):format(#crew, n, hits)
     if hits > 0 or line ~= casSaid and n == 0 then if line ~= casSaid then flog("JET bantuan: " .. line) end casSaid = line end
   end
+  -- ===== intercept: some jets circle over your own city and shoot down enemy aircraft that come near, of everybody or only of the players you ticked =====
+  local CAP_FILE, CAP_RANGE = "bc_attack_intercept.txt", 4500   -- studs from your city: enemy cities are further away, no chase into their air defence
+  J.cap, J.capAll, J.capN, J.capWho, J.capStatus, J.capList = false, true, 4, {}, "", {}
+  pcall(function()
+    local text = readfile(CAP_FILE)
+    local on, all, n = text:match("^(%d) (%d) (%d+)")
+    if on then J.cap, J.capAll, J.capN = on == "1", all == "1", tonumber(n) end
+    for uid in (text:match("\n(.*)") or ""):gmatch("%d+") do J.capWho[uid] = true end
+  end)
+  function J.saveCap()
+    local who = {}
+    for uid in pairs(J.capWho) do who[#who + 1] = uid end
+    pcall(writefile, CAP_FILE, ("%d %d %d\n%s"):format(J.cap and 1 or 0, J.capAll and 1 or 0, J.capN, table.concat(who, ",")))
+  end
+  local guard = setmetatable({}, { __mode = "k" })   -- jet -> true: on patrol, false: has to be sent to its circle
+  local capSaid
+  local function capPlayers(air)   -- who can be ticked: everybody but you and your allies
+    local list = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+      if p ~= lp and st.isEnemy({ GetAttribute = function(_, k) return k == "OwnerUserId" and p.UserId or nil end }) then
+        local country = tostring(p:GetAttribute("CountryName") or "")
+        list[#list + 1] = { uid = tostring(p.UserId), name = country ~= "" and country or p.DisplayName, who = "@" .. p.Name, up = air[p.UserId] or 0, war = st.warActive(p.UserId) == true }
+      end
+    end
+    table.sort(list, function(a, b) if a.up ~= b.up then return a.up > b.up end return a.name < b.name end)
+    J.capList = list
+  end
+  local function intercept(mine)
+    local flying, air = {}, {}
+    local folder = workspace:FindFirstChild("Helicopters")
+    for _, h in ipairs(folder and folder:GetChildren() or {}) do
+      if h:GetAttribute("Destroyed") ~= true and h:GetAttribute("HeliMode") ~= "Dead" and not parked(h) and h:GetAttribute("OwnerUserId") ~= lp.UserId and st.isEnemy(h) then
+        local uid = tonumber(h:GetAttribute("OwnerUserId")) or 0
+        air[uid] = (air[uid] or 0) + 1
+        if (J.capAll or J.capWho[tostring(uid)]) and os.clock() - (peace[uid] or -1e9) > 300 then flying[#flying + 1] = h end
+      end
+    end
+    capPlayers(air)
+    if not J.cap then
+      local list = {}
+      for j in pairs(guard) do list[#list + 1] = j end
+      if #list > 0 then callBack(list, "intercept selesai") table.clear(guard) end
+      J.capStatus = ""
+      return
+    end
+    local queue, crew, center = (G.BC_RUNWAY or 0) > os.clock(), {}, nil
+    for _, j in ipairs(mine) do if parked(j) then center = posOf(j) break end end
+    J.capCenter = center or J.capCenter
+    center = J.capCenter or mine[1] and posOf(mine[1])
+    local function armed(j) return num(j, "Ammo_AMRAAM") + num(j, "Ammo_Sidewinder") > 0 end
+    for _, j in ipairs(mine) do
+      if home[j] and parked(j) and ready(j) then home[j] = nil end
+      if guard[j] ~= nil then
+        local w = jobs[j]
+        if w and (w.m == nil or w.m.Parent == nil or w.m:GetAttribute("Destroyed") == true or parked(w.m) or num(j, "Ammo_" .. w.kind) < w.ammo or os.clock() - w.at > BUSY) then jobs[j], guard[j] = nil, false end
+        if home[j] or #crew >= J.capN and not jobs[j] then
+          if not home[j] then callBack({ j }, "intercept: jumlah dikurangi") end
+          guard[j] = nil
+        else crew[#crew + 1] = j end
+      end
+    end
+    for _, j in ipairs(mine) do
+      if #crew >= J.capN then break end
+      if guard[j] == nil and post[j] == nil and not home[j] and not FAR[j:GetAttribute("HeliKind")] and armed(j) and num(j, "HeliHealth") >= 0.7 * num(j, "HeliHealthMax") and (not parked(j) or ready(j) and not queue) then
+        guard[j], crew[#crew + 1] = false, j
+      end
+    end
+    local near, aimed = {}, {}
+    for _, h in ipairs(flying) do
+      local p = posOf(h)
+      local d = p and center and Vector3.new(p.X - center.X, 0, p.Z - center.Z).Magnitude
+      if d and d <= CAP_RANGE then near[#near + 1] = { m = h, d = d, p = p } end
+    end
+    table.sort(near, function(a, b) return a.d < b.d end)   -- closest to your city first
+    for _, j in ipairs(crew) do local w = jobs[j] if w and w.m then aimed[w.m] = (aimed[w.m] or 0) + 1 end end
+    local go, back = {}, {}
+    for _, j in ipairs(crew) do
+      if num(j, "HeliHealth") > 0 and num(j, "HeliHealth") < WEAK * num(j, "HeliHealthMax") or not armed(j) and not jobs[j] then back[#back + 1] = j guard[j] = nil
+      elseif not jobs[j] then
+        local pick
+        for _, t in ipairs(near) do if (aimed[t.m] or 0) < PER_PLANE then pick = t break end end
+        if pick then
+          local kind = num(j, "Ammo_AMRAAM") > 0 and "AMRAAM" or "Sidewinder"
+          jobs[j], ours[j], aimed[pick.m] = { kind = kind, ammo = num(j, "Ammo_" .. kind), at = os.clock(), m = pick.m }, true, (aimed[pick.m] or 0) + 1
+          send({ action = kind == "AMRAAM" and "Amraam" or "Sidewinder", units = { j }, target = pick.m })
+          flog(("JET intercept: %s ke %s, %d stud dari kota"):format(kind, tostring(pick.m:GetAttribute("HeliKind")), pick.d))
+        elseif guard[j] == false then guard[j] = true go[#go + 1] = j end
+      end
+    end
+    if #go > 0 and center then move(go, function(i) return ring(center, i, 350) end) end
+    callBack(back, "intercept: rudal habis atau rusak")
+    J.capStatus = #crew == 0 and (queue and "Waiting: your transport planes take off first" or "No jet with AMRAAM or AIM-9X is ready") or ("%d jets on patrol, %d enemy aircraft near"):format(#crew, #near)
+    if J.capStatus ~= capSaid then capSaid = J.capStatus flog("JET intercept: " .. capSaid) end
+  end
   local function awacsUp(eyes, mine)   -- circles over the own city while the jets wait there, then stays BEHIND the foremost jet, on the side away from the enemy
     if not (J.awacs and #eyes > 0 and st.enemyCenter) or sentAwacs and os.clock() - sentAwacs < 15 then return end
     local e = eyes[1]
@@ -3532,9 +3626,15 @@ do
     local soon = fight   -- switched on late, or the war came without a mobilisation: up at once as well, they wait over their own city
     if st.warsMode() then for _, w in ipairs(st.wars) do if w.state == "Mobilising" and st.warLeft(w) <= UP_BEFORE then soon = true end end end
     if J.on and (soon or upAt or inAt) then   -- the attack on a city needs them all
-      if casUp then casUp = false table.clear(post) table.clear(jobs) end
+      if casUp or next(guard) then casUp = false table.clear(post) table.clear(guard) table.clear(jobs) end
+      if J.cap then J.capStatus = "Busy with your attack on a city" end
       J.casStatus = J.cas and "Busy with your attack on a city" or ""
-    else support(mine) end
+    else
+      intercept(mine)
+      local rest = {}
+      for _, j in ipairs(mine) do if guard[j] == nil then rest[#rest + 1] = j end end
+      support(rest)
+    end
     if not J.on then
       if upAt or inAt then callBack(mine, "dimatikan") callBack(eyes, "dimatikan") upAt, inAt, sentAwacs, eyesAt = nil, nil, nil, nil end
       return say("")
@@ -3571,12 +3671,12 @@ do
     while current() do
       local ok, err = pcall(tick)
       if not ok then J.status = "Error: " .. tostring(err) flog("JET ERROR " .. tostring(err)) task.wait(5) end
-      task.wait((J.on or J.cas) and 2 or 3)
+      task.wait((J.on or J.cas or J.cap) and 2 or 3)
     end
-    pcall(function() if upAt or inAt or casUp then local mine, eyes = look() callBack(mine, "script berhenti") callBack(eyes, "script berhenti") end end)
+    pcall(function() if upAt or inAt or casUp or next(guard) then local mine, eyes = look() callBack(mine, "script berhenti") callBack(eyes, "script berhenti") end end)
   end)
 end
-
+jetsPart()
 -- ===== CYBER: break into the enemy you attack, slow its air defence exactly while your missiles land; answer break-ins at home =====
 -- CyberRemotes: Launch(id, userId), Respond("Evict", intrusion id / "Takedown", userId / "Scan" "Lockdown" "Restore", 0), Watch() asks for
 -- State = { command, defence, firewall, electronics, operation, lockedUntil, lockdownUntil, targets = { { userId, access, retryAt, lockedDown, patched } },
@@ -4121,6 +4221,23 @@ do
   s:toggle({ label = "Take off early", help = "They wait over your city for that wave", when = function() return J.on end, get = function() return J.early end, click = function() J.early = not J.early J.save() end })
   s:toggle({ label = "AWACS behind them", help = function() return (J.count.eyes or 0) > 0 and "AMRAAM reaches 1,080 studs, not 900" or "You have no E-7 on an apron" end, when = function() return J.on end, get = function() return J.awacs end, click = function() J.awacs = not J.awacs J.save() end })
   s:note({ when = function() return J.on and J.after > 0 and not st.loop and st.wavesDone ~= nil end, color = "bad", text = "Switch on Repeat the plan (Plan tab), or the attack ends after wave 1." })
+  s = p:section("Protect my city", { find = "intercept jet pertahanan udara amraam cegat pesawat musuh centang" })
+  s:toggle({ label = "Intercept enemy aircraft", help = function() return J.cap and J.capStatus ~= "" and J.capStatus or "Jets circle over your city and shoot down what comes near" end, get = function() return J.cap end, click = function() J.cap = not J.cap J.saveCap() end })
+  s:choice({ label = "Whose aircraft", options = { { "all", "Everyone" }, { "some", "Only ticked" } }, when = function() return J.cap end, get = function() return J.capAll and "all" or "some" end, pick = function(k) J.capAll = k == "all" J.saveCap() end })
+  s:field({ label = "Jets on patrol", follow = true, help = "The others wait on the ground", width = 70, when = function() return J.cap end, get = function() return J.capN end, set = function(t)
+    J.capN = math.clamp(math.floor(tonumber(t) or 4), 1, 40)
+    J.saveCap()
+    return J.capN
+  end })
+  s = p:section("Shoot down", { when = function() return J.cap and not J.capAll end })
+  s:list({ empty = "Nobody to choose", emptyHelp = "Allies are never listed", items = function()
+    local rows = {}
+    for _, o in ipairs(J.capList) do
+      rows[#rows + 1] = { title = o.name, sub = o.who .. (o.war and ", at war" or ", no war"), side = o.up > 0 and o.up .. " in the air" or "", check = J.capWho[o.uid] == true,
+        click = function() J.capWho[o.uid] = not J.capWho[o.uid] or nil J.saveCap() end }
+    end
+    return rows
+  end })
   s = p:section("Right now", { when = function() return (J.count.jets or 0) > 0 end })
   s:value({ label = "Armed jets", help = function() return ("%d in the air, %d loading"):format(J.count.up, J.count.loading) end, get = function() return J.count.jets end })
   s:value({ label = "Weapons left", help = function() return ("%d HARM, %d bombs, %d AMRAAM"):format(J.count.harm, J.count.glide, J.count.amraam) end, get = function() return J.count.harm + J.count.glide + J.count.amraam end })
