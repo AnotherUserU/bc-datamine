@@ -4537,7 +4537,7 @@ do
     C.helis[z.key], V.dirty = n > 0 and n or nil, true
   end
   s = p:section("Helis for each zone", { when = function() local _, n = counts() return n > 0 end,
-    help = function() return ("Each heli drops 2 units. 2 helis or more leave together and land around the edge (city, airport, nuclear, industrial: in the middle). A group is never bigger than your helipads (%d now). Lost half of them? A whole new group goes, never one by one. An A400M counts as 2 helis. Automatic sends 1."):format((counts())) end })
+    help = function() return ("Each heli drops 2 units. 2 helis or more leave together and land around the edge (city, airport, nuclear, industrial: in the middle). A group is never bigger than your helipads (%d now). Lost half of them? A whole new group goes, never one by one. C-130J and A400M come on top of the helis. Automatic sends 1."):format((counts())) end })
   s:list({ items = function()
     local rows = {}
     for _, z in ipairs(S.zones) do if ticked(z.key) then
@@ -4595,7 +4595,7 @@ local K = {
   TICK = 2,
   SEATS = 2,             -- unit per Osprey
   PLANES = { C130J = 3, A400M = 4 },   -- units they drop by parachute; they need a runway and take off one after the other
-  PLANE_FLY = 480, PLANE_HOME = 900, PLANE_ASK = 45, PLANE_QUEUE = 150, FORM_UP = 40,   -- s in the air, s until parked again, s before asking again (over the zone; still on the ground: it waits for the runway), s per plane to form up
+  PLANE_FLY = 480, PLANE_HOME = 900, PLANE_ASK = 45, PLANE_QUEUE = 150, PLANE_JOIN = 40,   -- s in the air, s until parked again, s before asking again (over the zone; still on the ground: it waits for the runway), s the helis wait for planes that are still loading
   BASE_GAP = 0.5,        -- server menerima 3 perintah helipad per detik
   BUY_WAIT = 12, BOARD_WAIT = 12,
   FLY_WAIT = 240, HOME_WAIT = 240,
@@ -5459,48 +5459,60 @@ local function advance(z, squads)   -- the troops of a group walk to the zone to
   end
   if #go > 0 then pcall(GameActions.OrderUnits, go, "AttackMove") end
 end
+-- measured in the log: an Osprey does 7100 studs in 118 s including take-off and landing
+local SYNC = { OUT = 1300, PLANE_NEAR = 650, WAIT = 100, HELI = 66, LAND = 10, PLANE = 78, CHUTE = 5 }
 local function deliver(pad, h, z)
   log(("%s: terbang ke %s dengan %d unit%s"):format(pad.tag, z.label, aboard(h), z.backup and " (Osprey kedua)" or ""))
   note[pad.key] = "On the way to " .. z.label
   local t0, asked = os.clock(), 0
   local w = z.wave
-  if w and w.planes > 0 and #w.pads > 1 then   -- one runway: planes take off one by one and circle over the city until all are up, helis wait on the ground
-    local limit = w.left + 30 + K.FORM_UP * w.planes
-    if pad.plane then
-      local a = (z.spot or 1) * 1.3
-      pcall(Order.FireServer, Order, { action = "Move", orders = { { unit = h, position = pad.pos + Vector3.new(math.cos(a) * 300, 0, math.sin(a) * 300) } } })
-      note[pad.key] = "Taking off, forming up with the group"
-      waitFor(limit - os.clock(), function()
-        local _, now = wing(pad)
-        h = now or h
-        local p = now and posOf(now)
-        return p ~= nil and attr(now, "HeliMode") ~= "Parked" and Vector3.new(p.X - pad.pos.X, 0, p.Z - pad.pos.Z).Magnitude > 150
-      end)
-      w.up += 1
-    end
-    if not waitFor(limit - os.clock(), function()
-      note[pad.key] = ("The group forms up (%d of %d planes in the air)"):format(w.up, w.planes)
-      return w.up >= w.planes
-    end) then log(pad.tag .. ": tidak semua pesawat sempat naik, berangkat dengan yang ada") end
-    note[pad.key] = "On the way to " .. z.label
-  end
   local safe = landSafe(z, pad)
-  if safe and z.wave.via then   -- around the air defence: first to a point on the safe side
-    local via = z.wave.via
-    note[pad.key] = "Flying around their air defence"
-    local at, still = os.clock(), true
-    pcall(Order.FireServer, Order, { action = "Move", orders = { { unit = h, position = via } } })
+  w = z.wave
+  local target = safe or landing(pad, z)
+  local many = w and w.pads and #w.pads > 1
+  local meet = w and w.via
+  if many and not meet and w.planes > 0 then   -- helis and planes fly at different speeds: a meeting point before the zone, on the side they come from
+    w.meet = w.meet or (function()
+      local from, to = w.pads[1].pos, z.pos
+      local d = Vector3.new(from.X - to.X, 0, from.Z - to.Z)
+      local k = SYNC.OUT / math.max(d.Magnitude, 1)
+      return d.Magnitude > SYNC.OUT * 1.5 and Vector3.new(to.X + d.X * k, to.Y, to.Z + d.Z * k) or false
+    end)()
+    meet = w.meet or nil
+  end
+  if meet then
+    note[pad.key] = many and "Flying to the meeting point" or "Flying around their air defence"
+    local function go() pcall(Order.FireServer, Order, { action = "Move", orders = { { unit = h, position = meet } } }) end
+    local at, again = os.clock(), false
+    go()
     waitFor(300, function()
       local _, now = wing(pad)
       if not now then return wing(pad) == nil end
       h = now
       local p = posOf(now)
-      if still and attr(now, "HeliMode") == "Parked" and os.clock() - at > 150 then still = false pcall(Order.FireServer, Order, { action = "Move", orders = { { unit = h, position = via } } }) end
-      return p ~= nil and Vector3.new(p.X - via.X, 0, p.Z - via.Z).Magnitude < 260
+      if not again and attr(now, "HeliMode") == "Parked" and os.clock() - at > 150 then again = true go() end
+      return p ~= nil and Vector3.new(p.X - meet.X, 0, p.Z - meet.Z).Magnitude < (pad.plane and SYNC.PLANE_NEAR or 260)
     end)
-    note[pad.key] = "On the way to " .. z.label
+    if many then   -- everybody is here: each one leaves so that all of them drop in the same second
+      w.met, w.metAt = (w.met or 0) + 1, w.metAt or os.clock()
+      local function eta()   -- seconds from here until its troops are out
+        local _, now = wing(pad)
+        local p = now and posOf(now)
+        if not p then return 0 end
+        local d = Vector3.new(p.X - target.X, 0, p.Z - target.Z).Magnitude
+        return pad.plane and d / SYNC.PLANE + SYNC.CHUTE or d / SYNC.HELI + SYNC.LAND
+      end
+      waitFor(SYNC.WAIT, function()
+        note[pad.key] = ("At the meeting point (%d of %d)"):format(w.met, #w.pads)
+        return w.met >= #w.pads or os.clock() - w.metAt > SYNC.WAIT
+      end)
+      w.dropAt = math.max(w.dropAt or 0, os.clock() + eta())
+      task.wait(1)   -- the slowest one sets the time
+      while current() and os.clock() + eta() < w.dropAt and os.clock() < w.dropAt do task.wait(0.25) end
+    end
   end
-  local target, sent = safe or landing(pad, z), os.clock()
+  note[pad.key] = "On the way to " .. z.label
+  local sent = os.clock()
   heliOrder("Unload", h, target)
   local function current_h()   -- the model is replaced when it streams out and in again
     local _, now = wing(pad)
@@ -5527,7 +5539,7 @@ local function deliver(pad, h, z)
         heliOrder("Unload", now, target)
       end
     elseif pad.plane then   -- it never stands still: over the zone and still full = ask again
-      if here and now and aboard(now) > 0 and attr(now, "HeliMode") ~= "Parked" and os.clock() - sent > K.PLANE_ASK and Vector3.new(here.X - z.pos.X, 0, here.Z - z.pos.Z).Magnitude < 700 then
+      if here and now and aboard(now) > 0 and attr(now, "HeliMode") ~= "Parked" and os.clock() - sent > K.PLANE_ASK and Vector3.new(here.X - target.X, 0, here.Z - target.Z).Magnitude < 700 then
         sent = os.clock()
         log(pad.tag .. ": belum menerjunkan pasukan, perintah diulang")
         heliOrder("Unload", now, target)
@@ -5565,6 +5577,10 @@ local function deliver(pad, h, z)
   if not out then return fail(pad, "Troops not dropped yet at " .. z.label .. ": " .. reason(t0)) end
   if not current() then return end
   droppedAt[z.key] = os.clock()
+  if many then
+    w.first, w.outs = w.first or os.clock(), (w.outs or 0) + 1
+    if w.outs == #w.pads then log(("rombongan %s: semua turun dalam selisih %.0f detik"):format(z.label, os.clock() - w.first)) end
+  end
   dropped[z.key] = (dropped[z.key] or 0) + weight(pad)
   drops[z.key] = drops[z.key] or {}
   table.insert(drops[z.key], { at = os.clock(), n = seats(pad.kind) })
@@ -5648,16 +5664,31 @@ local function depart(w)   -- everybody there (or nobody new for K.GATHER second
   if z.again then missing = helisFor(z.key) end
   w.want = math.max(math.min(missing, n), 1)
   if out then w.at = os.clock() end
-  local there, planes = 0, 0
-  for _, p in ipairs(w.pads) do there += weight(p) planes += p.plane and 1 or 0 end
-  if there < w.want and os.clock() - w.at < K.GATHER then return end
-  w.go, wave, w.planes, w.up, w.left = z, nil, planes, 0, os.clock()
+  local there, planes, helis = 0, 0, 0
+  for _, p in ipairs(w.pads) do there += weight(p) if p.plane then planes += 1 else helis += 1 end end
+  local flyers, spare = 0, 0   -- helipads in use; transport planes that could still come along
+  for _, p in ipairs(S.pads) do
+    local id = C.pads[p.key]
+    if id and id ~= "off" and (unusable[p.key] or 0) < 3 then
+      if not p.plane then flyers += 1 elseif os.clock() - (refusedAt[p.key] or -1e9) > 300 then spare += 1 end
+    end
+  end
+  local full
+  if flyers > 0 then   -- the planes come on top of the helis you asked for: more troops at once
+    w.want = math.max(math.min(missing, flyers), 1)
+    full = helis >= w.want
+    w.fullAt = full and (w.fullAt or os.clock()) or nil
+    if full and planes < spare and os.clock() - w.fullAt < K.PLANE_JOIN then return end
+  else full = there >= w.want end
+  if not full and os.clock() - w.at < K.GATHER then return end
+  w.go, wave, w.planes = z, nil, planes
   promised[z.key], inflight[z.key] = "way", (inflight[z.key] or 0) + there
-  log(("rombongan %d dari %d Osprey berangkat bersama ke %s"):format(there, w.want, z.label) .. (planes > 0 and (", %d di antaranya pesawat"):format(planes) or ""))
+  log(("rombongan %d dari %d Osprey berangkat bersama ke %s"):format(flyers > 0 and helis or there, w.want, z.label) .. (planes > 0 and (", dengan %d pesawat"):format(planes) or ""))
 end
 local function join(pad, z)   -- returns the zone (already counted as under way) or nil: look again
   wave = wave or { key = z.key, label = z.label, pads = {}, want = 0 }
   local w = wave
+  if w.fullAt and not pad.plane then note[pad.key] = "In reserve, the group is full" return nil end   -- it only waits for the planes now
   table.insert(w.pads, pad)
   w.at = os.clock()
   local spot, looked = #w.pads, os.clock()
@@ -5668,7 +5699,7 @@ local function join(pad, z)   -- returns the zone (already counted as under way)
       if wave == w then wave = nil end
       break
     end
-    note[pad.key] = ("Waiting for the group to %s (%d of %d ready)"):format(w.label, #w.pads, w.want)
+    note[pad.key] = ("Waiting for the group to %s (%d ready, %d wanted)"):format(w.label, #w.pads, w.want)
     task.wait(0.25)
     if spot == 1 and not w.go and not w.dead and os.clock() - looked >= 2 then looked = os.clock() depart(w) end
   end
