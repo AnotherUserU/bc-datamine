@@ -8,7 +8,8 @@ local G = (getgenv and getgenv()) or _G
 G.BC_RIVERMAP_RUN = (G.BC_RIVERMAP_RUN or 0) + 1   -- running it again stops the older one
 local RUN = G.BC_RIVERMAP_RUN
 local X0, Z0, X1, Z1, CELL, STEP, WORKERS, WAIT = -4000, -2000, 2800, 4000, 400, 10, 4, 9
-local OUT, CODE = "bc_rivermap.txt", "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+if G.BC_RIVERMAP_AREA == "city" then X0, Z0, X1, Z1, STEP = -2400, 400, 0, 2400, 4 end   -- around City only, close enough for narrow bridges
+local OUT, CODE = G.BC_RIVERMAP_AREA == "city" and "bc_rivermap_city.txt" or "bc_rivermap.txt", "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 local lp = game:GetService("Players").LocalPlayer
 local function say(text)
   print("bc_rivermap: " .. text)
@@ -28,6 +29,7 @@ local function wet(hit) return hit.Material == Enum.Material.Water end
 local names, index = {}, {}
 local function nameOf(part)
   local model = part:FindFirstAncestorOfClass("Model")
+  if part.Name:sub(1, 11) == "TerrainCol_" then return "-" end   -- plain ground
   local n = (model and model ~= workspace and model.Name .. "/" or "") .. part.Name
   if not index[n] and #names < #CODE then names[#names + 1] = n index[n] = #names end
   return index[n] and CODE:sub(index[n], index[n]) or "-"
@@ -82,7 +84,7 @@ local function pass(list, wait_)
         if ok and missing < c.missing then c.text, c.missing = text, missing end
         if not ok then warn("bc_rivermap: " .. tostring(text)) end
         done += 1
-        if done % 40 == 0 then say(("%d of %d"):format(done, #list)) save() end
+        if done % (STEP < 10 and 10 or 40) == 0 then say(("%d of %d"):format(done, #list)) save() end
       end
       live -= 1
     end)
@@ -90,7 +92,7 @@ local function pass(list, wait_)
   while live > 0 do task.wait(0.5) end
 end
 task.spawn(function()
-  say("Started, about 7 minutes. Keep playing, only do not leave the server.")
+  say("Started, about " .. (STEP < 10 and 2 or 7) .. " minutes. Keep playing, only do not leave the server.")
   pass(cells, WAIT)
   local again = {}
   for _, c in ipairs(cells) do if c.missing > 0 then again[#again + 1] = c end end
