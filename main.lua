@@ -958,6 +958,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_WAR", "BCWar", "attack", "jets", "Protect my city", "intercept jet pertahanan udara amraam cegat pesawat musuh centang", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Intercept enemy aircraft", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Whose aircraft", "", "War  >  Attack  >  Jets" },
+  { "BC_WAR", "BCWar", "attack", "jets", "How far", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Jets on patrol", "The others wait on the ground", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Shoot down", "", "War  >  Attack  >  Jets" },
   { "BC_WAR", "BCWar", "attack", "jets", "Right now", "", "War  >  Attack  >  Jets" },
