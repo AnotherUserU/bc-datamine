@@ -974,7 +974,6 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_WAR", "BCWar", "attack", "auto", "During an attack", "", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Your warships", "", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Hold the camera on the enemy", "Keeps the city loaded while missiles fly", "War  >  Attack  >  Auto" },
-  { "BC_WAR", "BCWar", "attack", "auto", "Missile effects on your screen", "Less to draw means a smoother game", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "War", "", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Surrender when losing", "", "War  >  Attack  >  Auto" },
   { "BC_WAR", "BCWar", "attack", "auto", "Enemy lead", "In war points", "War  >  Attack  >  Auto" },
@@ -1093,7 +1092,8 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_SETTINGS", "BCSettings", "main", "general", "Factions", "Separate names with a comma", "Settings  >  Comfort" },
   { "BC_SETTINGS", "BCSettings", "main", "general", "Surrender when attacked", "menyerah declare war perang", "Settings  >  Comfort" },
   { "BC_SETTINGS", "BCSettings", "main", "general", "Quiet server", "hop pindah sepi", "Settings  >  Comfort" },
-  { "BC_SETTINGS", "BCSettings", "main", "general", "Hide buildings", "hide city kota sembunyikan lag", "Settings  >  Comfort" }
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Hide buildings", "hide city kota sembunyikan lag", "Settings  >  Comfort" },
+  { "BC_SETTINGS", "BCSettings", "main", "general", "Missile smoke and effects", "asap smoke missile effects efek rudal lag Less to draw means a smoother game. Works while the War window is loaded", "Settings  >  Comfort" }
 }
 -- ===== panel =====
 local win
