@@ -152,8 +152,9 @@ if G.BC_RESUMED then task.spawn(autoClaim) end
 -- Faksi tiap pemain dibaca dari jendela Diplomacy (DiplomacyRemotes.State.players[].factionName). Keluar saat bertempur kena
 -- penalti game (30% uang, pendapatan diblokir sampai 7 hari): selama atribut CombatLogWarning menyala, ditunggu dulu.
 -- G.BC_LEAVE dipakai panel Settings; tersimpan di bc_leave_faction.txt (baris 1 = 1/0, baris 2 = nama, pisah koma, baris 3 = menyerah ke semua 1/0).
-local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800, SURRENDER_GAP = 10, SURRENDER_TRIES = 6, SURRENDER_SLOW = 60 }
-local leave = { on = false, names = "Black Aurum", status = "", dirty = false, surrender = false, v = 3 }   -- v: a window that needs a newer util.lua reloads it (bundle.py)
+local LV = { FILE = "bc_leave_faction.txt", SEEN = "bc_leave_seen.txt", ASK = 15, NOTICE = 5, RETRY = 20, AVOID = 1800, SURRENDER_GAP = 10, SURRENDER_TRIES = 6, SURRENDER_SLOW = 60,
+  LEAST = 2, PAGES = 5 }   -- LEAST: servers with one player refuse you (restricted), so at least this many are already there
+local leave = { on = false, names = "Black Aurum", status = "", dirty = false, surrender = false, v = 4 }   -- v: a window that needs a newer util.lua reloads it (bundle.py)
 pcall(function()
   local on, names, sur = readfile(LV.FILE):match("^(%d)[^\n]*\n([^\n]*)\n?(%d?)")
   if on then leave.on, leave.names, leave.surrender = on == "1", names, sur == "1" end
@@ -182,16 +183,21 @@ local function seenServers()   -- servers left in the last half hour: do not go 
   return list
 end
 local failedServers = {}   -- asked for once already: full or gone
-local function hop(onlyQuieter)   -- to the server with the fewest players; false = none is quieter than this one
+local function hop(onlyQuieter)   -- to the server with the fewest players, but at least LV.LEAST; false = none is quieter than this one
   local seen, lines, free, fewest = seenServers(), {}, {}, onlyQuieter and #Players:GetPlayers() - 1 or math.huge
   pcall(function()
-    local d = game:GetService("HttpService"):JSONDecode(game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"):format(game.PlaceId)))
-    for _, s in ipairs(d.data) do
-      local n = tonumber(s.playing) or 0
-      if s.id ~= game.JobId and not seen[s.id] and not failedServers[s.id] and n < s.maxPlayers - 1 and n <= fewest then
-        if n < fewest then free, fewest = {}, n end
-        free[#free + 1] = s.id
+    local cursor = ""
+    for _ = 1, LV.PAGES do   -- fewest first: a page may hold only servers with one player
+      local d = game:GetService("HttpService"):JSONDecode(game:HttpGet(("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100&cursor=%s"):format(game.PlaceId, cursor)))
+      for _, s in ipairs(d.data) do
+        local n = tonumber(s.playing) or 0
+        if n >= LV.LEAST and s.id ~= game.JobId and not seen[s.id] and not failedServers[s.id] and n < s.maxPlayers - 1 and n <= fewest then
+          if n < fewest then free, fewest = {}, n end
+          free[#free + 1] = s.id
+        end
       end
+      cursor = d.nextPageCursor
+      if #free > 0 or type(cursor) ~= "string" then break end
     end
   end)
   if #free == 0 and onlyQuieter then return false end
