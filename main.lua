@@ -1020,7 +1020,7 @@ local INDEX = {   -- window key, window name, section, page, title, words, path
   { "BC_WAR", "BCWar", "intel", "main", "Back", "", "War  >  Intel" },
   { "BC_WAR", "BCWar", "intel", "main", "Attack this country", "", "War  >  Intel" },
   { "BC_PRODUCTION", "BCProduction", "order", "targets", "Weapons with a target", "Clear a box to stop ordering that weapon.", "Production  >  Order weapons  >  Targets" },
-  { "BC_PRODUCTION", "BCProduction", "order", "targets", "Factories", "", "Production  >  Order weapons  >  Targets" },
+  { "BC_PRODUCTION", "BCProduction", "order", "targets", "Factories", "clear all large military queue antrian pesanan militer hapus kosongkan", "Production  >  Order weapons  >  Targets" },
   { "BC_PRODUCTION", "BCProduction", "order", "targets", "Longest queue per factory", "1 to 50", "Production  >  Order weapons  >  Targets" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Being produced", "Tick what should stop.", "Production  >  Factories" },
   { "BC_PRODUCTION", "BCProduction", "factories", "main", "Start again", "", "Production  >  Factories" },

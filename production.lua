@@ -858,7 +858,7 @@ end)()
 local group = UI.group({ name = "BCProduction", title = "Production", order = 62, x = 0.38, y = 0.08, conns = conns, current = function() return alive end,
   keyFile = "bc_key_production.txt", blocked = {}, resume = type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] == true,
   sections = { { "order", "Order weapons" }, { "factories", "Factories" }, { "air", "Airfields" } },
-  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its weapons", "loadout peralatan senjata bom amraam jdam harm alcm custom", "main", "" }, { "Back to all places", "", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
+  index = { order = { { "Weapons with a target", "Clear a box to stop ordering that weapon.", "targets", "Targets" }, { "Factories", "clear all large military queue antrian pesanan militer hapus kosongkan", "targets", "Targets" }, { "Longest queue per factory", "1 to 50", "targets", "Targets" } }, factories = { { "Being produced", "Tick what should stop.", "main", "" }, { "Start again", "", "main", "" }, { "Start all factories", "resume idle", "main", "" }, { "Upgrade", "", "main", "" }, { "Upgrade all industry", "Factories, refineries, pumps, mines and steel to the highest level. Costs game money", "main", "" }, { "Upgrade all shops", "commercial toko kantor building Shops, offices and other commercial buildings to level 10. The first click only shows the price", "main", "" } }, air = { { "Where", "jet apron hangar helipad airport pesawat bandara Only finished buildings count.", "main", "" }, { "Which aircraft", "bomber fighter jet b-52 f-35 f-15 f-16 a-10 Mix as many kinds as you like. Click one to set how many and its equipment. They come from your stock.", "main", "" }, { "Back to all aircraft", "", "main", "" }, { "How many", "In total, those already there count", "main", "" }, { "One more", "", "main", "" }, { "Fill the rest", "", "main", "" }, { "None", "", "main", "" }, { "Its weapons", "loadout peralatan senjata bom amraam jdam harm alcm custom", "main", "" }, { "Back to all places", "", "main", "" }, { "Replace aircraft outside the plan", "When no place is empty. They are scrapped for half their price", "main", "" } } } })
 function group.start.order()
 local UI = { at = group.ui("order") }
 -- Build and Conquer: AUTO ORDER produksi militer. INTERNAL (Potassium).
@@ -1327,6 +1327,7 @@ if V.err then error(V.err, 0) end
 LOAD.step(#V.shown .. " pesanan, membuat panel")
 local UI = UI.at
 -- ===== panel =====
+V.mil = { count = 0, orders = 0, used = 0, list = "", status = "", at = -math.huge }   -- queues of the Large Military Factories: written by milclear.lua
 local win
 win = UI.window({ name = "BCOrder", title = "Auto Order", order = 62, x = 0.35, y = 0.08, w = 460, h = 640, conns = conns, current = current, keyFile = "bc_key_order.txt",
   sub = function() return running and "Ordering until every target is met" or "Stopped" end,
@@ -1365,17 +1366,29 @@ do
   s = p:section("Weapons with a target", { help = "Clear a box to stop ordering that weapon." })
   s:note({ when = function() return next(state.targets) == nil end, text = "No target yet. Set one in the Weapons tab." })
   for _, w in ipairs(V.shown) do targetField(s, w, function() return state.targets[w.id] ~= nil end) end
-  s = p:section("Factories", { help = function() return V.stats end })
+  s = p:section("Factories", { find = "clear all large military queue antrian pesanan militer hapus kosongkan", help = function() return V.stats end })
   s:field({ label = "Longest queue per factory", help = "1 to 50", width = 80, get = function() return state.depth end, set = function(t)
     state.depth = math.clamp(parseCount(t) or state.depth, 1, K.QUEUE_MAX)
     saveState()
     return state.depth
   end })
-  win.footer:note({ max = 70, text = function()
+  -- Clear all sits next to Start: it undoes what Start does, and is there on both tabs
+  local M = V.mil
+  local function sure() return M.armed ~= nil and os.clock() - M.armed < 8 end
+  win.footer:note({ max = 88, text = function()
+    if M.busy then return M.status end
+    if sure() then return ("Empties %d Large Military Factories: %s. Ordering stops. Your stock and targets stay."):format(M.used, M.list) end
+    if os.clock() - M.at < 12 then return M.status end
     if os.clock() - st.msgAt > 10 then st.msg = "" end
     return st.status .. (st.msg ~= "" and ("\n" .. st.msg) or "")
   end })
-  win.footer:buttons({ { text = function() return running and "Stop ordering" or next(state.targets) and "Start ordering" or "Set a target first" end,
+  win.footer:buttons({ { text = function() return M.busy and "Stop clearing" or sure() and ("Clear %d?"):format(M.orders) or M.orders > 0 and ("Clear all (%d)"):format(M.orders) or "Clear all" end,
+    kind = function() return (M.busy or sure()) and "danger" or M.orders > 0 and "plain" or "off" end, click = function()
+      if M.busy then M.stop = true
+      elseif M.orders == 0 then M.status, M.at = M.count == 0 and "No Large Military Factory is loaded. Look at your city for a moment" or "The Large Military Factories have no orders waiting", os.clock()
+      elseif sure() then M.armed, M.want = nil, true
+      else M.armed = os.clock() end
+    end }, { text = function() return running and "Stop ordering" or next(state.targets) and "Start ordering" or "Set a target first" end,
     kind = function() return running and "danger" or next(state.targets) and "primary" or "off" end, click = function()
       if not current() then return end
       if not running and not next(state.targets) then win.tab = "weapons" return end
@@ -1393,7 +1406,78 @@ local function stop()
   for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
   pcall(function() gui:Destroy() end)
 end
-G.BC_ORDER = { stop = stop, show = function() win.visible = not win.visible end, shown = function() return win.visible end }
+
+-- Large Military Factories: empties their queues, with the game's own button: MilitaryAction("ClearQueue", factory, "", request id, 0). That also
+-- switches off the automatic repeat of a factory. The queue is the attribute WeaponOrderQueue ("a|b|c")
+task.spawn(function()
+  local M, T = V.mil, "LargeMilitaryFactory"
+  local act = RS:WaitForChild("MilitaryRemotes", 20)
+  act = act and act:WaitForChild("MilitaryAction", 20)
+  local names, id = {}, 1879048192   -- request numbers of our own, away from those of the game's windows and of Order weapons
+  task.spawn(function()   -- own thread: it calls a game module
+    local ok, O = pcall(function() return require(RS:WaitForChild("WeaponOrders", 10)) end)
+    if ok and type(O) == "table" and type(O.GetOrderedItems) == "function" then for _, o in ipairs(O.GetOrderedItems()) do names[o.id] = o.displayName end end
+  end)
+  local function look()
+    local by, full, orders, count = {}, {}, 0, 0
+    for _, m in ipairs(Mine.list(T)) do
+      if m.Parent then
+        count += 1
+        local n = 0
+        for o in tostring(m:GetAttribute("WeaponOrderQueue") or ""):gmatch("[^|]+") do n += 1 by[o] = (by[o] or 0) + 1 end
+        if n > 0 or (m:GetAttribute("WeaponAutoOrders") or "") ~= "" then full[#full + 1] = m end
+        orders += n
+      end
+    end
+    local kinds = {}
+    for o, n in pairs(by) do kinds[#kinds + 1] = { o, n } end
+    table.sort(kinds, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
+    local text = {}
+    for i = 1, math.min(#kinds, 3) do text[i] = kinds[i][2] .. " " .. (names[kinds[i][1]] or kinds[i][1]) end
+    if #kinds > 3 then text[#text + 1] = #kinds - 3 .. (#kinds == 4 and " more kind" or " more kinds") end
+    M.count, M.orders, M.used, M.list = count, orders, #full, table.concat(text, ", ")
+    return full
+  end
+  local function clear()
+    M.status = "Clearing"
+    local paused = G.BC_ORDER and G.BC_ORDER.pause and G.BC_ORDER.pause()
+    look()
+    local before = M.orders
+    for round = 1, 3 do   -- the game may drop some when many come at once
+      local left = look()
+      if #left == 0 then break end
+      for i, m in ipairs(left) do
+        if not current() or M.stop then break end
+        M.status = ("Clearing factory %d of %d"):format(i, #left)
+        id += 1
+        pcall(act.FireServer, act, "ClearQueue", m, "", id, 0)
+        task.wait(0.12 * round)
+      end
+      if M.stop then break end
+      task.wait(1.5)
+    end
+    local left = look()
+    M.status = (M.stop and "Stopped. " or "") .. ("%d orders cleared"):format(math.max(before - M.orders, 0))
+      .. (#left > 0 and not M.stop and (", %d factories did not do it"):format(#left) or "") .. (paused and ". Ordering is stopped" or "")
+  end
+  local at = -math.huge
+  while current() and gui.Parent do
+    if M.want then
+      M.want, M.stop, M.busy = false, false, true
+      local ok, err = pcall(clear)
+      if not ok then M.status = "Error: " .. tostring(err) end
+      M.busy, M.at, at = false, os.clock(), -math.huge
+    end
+    if act and os.clock() - at > 2 then at = os.clock() pcall(look) end
+    task.wait(0.2)
+  end
+end)
+G.BC_ORDER = { pause = function()   -- Clear all empties the queues: do not fill them again. The targets stay
+  local was = running
+  running, state.auto = false, false
+  saveState()
+  return was
+end, stop = stop, show = function() win.visible = not win.visible end, shown = function() return win.visible end }
 -- after a rejoin: go on only if it was running before (E.safe still waits for the factories to load)
 if type(G.BC_RESUME) == "table" and G.BC_RESUME["production.lua"] then
   G.BC_RESUME["production.lua"] = nil
